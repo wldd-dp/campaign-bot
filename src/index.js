@@ -14,6 +14,13 @@ export default {
 
     const body = await request.text();
     if (!(await verifySlack(request, body, env.SLACK_SIGNING_SECRET))) {
+      // For /ctrack, tell the person what is wrong instead of failing silently.
+      if (url.pathname === "/slack/commands" && request.headers.get("x-slack-signature")) {
+        const why = !env.SLACK_SIGNING_SECRET
+          ? "SLACK_SIGNING_SECRET is not set in Cloudflare."
+          : "SLACK_SIGNING_SECRET in Cloudflare does not match the app's Signing Secret.";
+        return reply("Campaign Tracker setup problem: " + why);
+      }
       return new Response("Bad signature", { status: 401 });
     }
 
