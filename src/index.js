@@ -62,22 +62,43 @@ function toRow(ev) {
 }
 
 // ---------- /ctrack command ----------
+// Slack needs an answer within 3 seconds, so we reply at once and send the
+// real result a moment later through Slack's response_url (only the user sees it).
 async function handleCommand(body, env, ctx) {
   const p = new URLSearchParams(body);
   const args = (p.get("text") || "").trim().split(/\s+/);
   const sub = (args[0] || "help").toLowerCase();
+  const responseUrl = p.get("response_url");
 
   if (sub === "backfill") {
-    const from = toIsoDate(args[1] || "01-10-2026");
+    const shown = args[1] || "01-10-2026";
+    const from = toIsoDate(shown);
     if (!from) return reply("Use: /ctrack backfill DD-MM-YYYY  (e.g. /ctrack backfill 01-10-2026)");
-    const res = await sendToSheet(env, { action: "startBackfill", from });
-    return reply(res.ok ? `Backfill from ${args[1] || "01-10-2026"} started. It runs in the background in the sheet; check with /ctrack status.` : `Could not start: ${res.error || "sheet did not answer"}`);
+    ctx.waitUntil((async () => {
+      const res = await sendToSheet(env, { action: "startBackfill", from });
+      await later(responseUrl, res.ok
+        ? `Backfill from ${shown} started for ${res.channels} channel(s). It runs in the background; check with /ctrack status.`
+        : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+    })());
+    return reply(`Starting backfill from ${shown}…`);
   }
   if (sub === "status") {
-    const res = await sendToSheet(env, { action: "status" });
-    return reply(res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
+    ctx.waitUntil((async () => {
+      const res = await sendToSheet(env, { action: "status" });
+      await later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
+    })());
+    return reply("Checking…");
   }
   return reply("Commands: /ctrack backfill DD-MM-YYYY · /ctrack status");
+}
+
+async function later(responseUrl, text) {
+  if (!responseUrl) return;
+  await fetch(responseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ response_type: "ephemeral", text }),
+  });
 }
 
 // Accepts DD-MM-YYYY (also DD/MM/YYYY) or YYYY-MM-DD; returns YYYY-MM-DD or null.
