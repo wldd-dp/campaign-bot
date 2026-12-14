@@ -1,0 +1,8 @@
+name = "campaign-bot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Secrets (set in Cloudflare → Worker → Settings → Variables and Secrets):
+#   SLACK_SIGNING_SECRET  – from the Slack app's Basic Information page
+#   APPS_SCRIPT_URL       – the Apps Script web app URL (ends with /exec)
+#   SHARED_SECRET         – any long random text; the same value goes in Code.gs

@@ -1,0 +1,255 @@
+/**
+ * Campaign Tracker — sheet side.
+ * Paste this whole file into the sheet: Extensions → Apps Script → Code.gs.
+ * Fill the two values in CONFIG, then Deploy → New deployment → Web app
+ * (Execute as: Me, Who has access: Anyone). Copy the web app URL into Cloudflare.
+ *
+ * What it does:
+ *  - Receives messages from the Cloudflare bot and writes them to the "Slack log" tab.
+ *  - Runs the one-time backfill (old messages + thread replies) in the background.
+ * It only writes to the "Slack log" tab. It never touches any other tab.
+ */
+const CONFIG = {
+  SHARED_SECRET: 'PASTE_SHARED_SECRET_HERE',  // same value as SHARED_SECRET in Cloudflare
+  SLACK_BOT_TOKEN: 'PASTE_xoxb_TOKEN_HERE',   // Bot User OAuth Token of the Campaign Tracker app
+  WORKSPACE: 'wldd-world',
+  TAB: 'Slack log',
+  TZ: 'Asia/Kolkata',
+};
+
+// Channel name → page(s). Used only to fill the "Page" column.
+const PAGE_BY_CHANNEL = {
+  'theindianmemes-campaign-dp-team': 'theindianmemes',
+  'sarcaxmic-campaigns-dp-archived': 'sarcaxmic',
+  'indiansavagetexts-camapaigns-dp': 'indiansavagetexts',
+  'relateablegram-campaigns-dp': '_relatablegram_',
+  'freshindianmemes-campaigns-dp': 'freshindianmemes / sarcaxmind / tandoorimemes / totalchutzpa',
+  'unemployed-graduate-campaigns': 'unemployed.graduate_',
+  'indian-standup-campaigns-dp': 'indian.standup',
+  'thedopeindian-campaigns': 'thedopeindian',
+  'newsparody-campaigns': 'news.parody',
+  'jhalla-wallah': 'jhalla.wallah',
+  'the-internet-club-campaigns': 'theinternet.club',
+};
+
+const HEADERS = ['Key', 'Date & time (IST)', 'Channel', 'Page', 'From', 'Text', 'Instagram links',
+  'Other links', 'Files', 'Thread', 'Is reply', 'Event', 'Slack link', 'Logged at'];
+
+// ---------------- web entry ----------------
+function doPost(e) {
+  let body;
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
+  if (body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
+
+  if (body.action === 'append') {
+    const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
+    return out({ ok: true, added: n });
+  }
+  if (body.action === 'startBackfill') return out(startBackfill(body.from));
+  if (body.action === 'status') return out({ ok: true, status: backfillStatus() });
+  return out({ ok: false, error: 'unknown action' });
+}
+
+function out(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------- writing to the tab ----------------
+function sheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(CONFIG.TAB);
+  if (!sh) {
+    sh = ss.insertSheet(CONFIG.TAB);
+    sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function appendRows(raw) {
+  if (!raw.length) return 0;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sh = sheet();
+    const last = sh.getLastRow();
+    const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
+    const rows = [];
+    raw.forEach(r => {
+      const key = rowKey(r);
+      if (have.has(key)) return;
+      have.add(key);
+      rows.push(buildRow(r, key));
+    });
+    if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
+    return rows.length;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function rowKey(r) {
+  let k = r.channel + '|' + r.ts;
+  if (r.source === 'edited' || r.source === 'deleted') {
+    const h = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, r.text || '')
+      .map(b => ((b + 256) % 256).toString(16)).join('').slice(0, 8);
+    k += '|' + r.source + '|' + h;
+  }
+  return k;
+}
+
+function buildRow(r, key) {
+  const chName = channelName(r.channel);
+  const when = Utilities.formatDate(new Date(Number(r.ts) * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
+  const text = cleanText(r.text || '');
+  const links = (r.text || '').match(/https?:\/\/[^\s|>]+/g) || [];
+  const ig = links.filter(l => /instagram\.com/.test(l)).map(l => l.split('?')[0]);
+  const other = links.filter(l => !/instagram\.com/.test(l));
+  const isReply = r.thread_ts && r.thread_ts !== r.ts;
+  let link = `https://${CONFIG.WORKSPACE}.slack.com/archives/${r.channel}/p${String(r.ts).replace('.', '')}`;
+  if (isReply) link += `?thread_ts=${r.thread_ts}&cid=${r.channel}`;
+  return [key, when, '#' + chName, PAGE_BY_CHANNEL[chName] || '', userName(r.user), text,
+    ig.join('\n'), other.join('\n'), r.files || '', r.thread_ts || '', isReply ? 'Yes' : 'No',
+    r.source, link, Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')];
+}
+
+// Slack writes links and mentions as <url|label> and <@U123>; make them readable.
+function cleanText(t) {
+  return t
+    .replace(/<@([A-Z0-9]+)(\|[^>]+)?>/g, (m, id) => '@' + userName(id))
+    .replace(/<#([A-Z0-9]+)(\|([^>]*))?>/g, (m, id, x, nm) => '#' + (nm || channelName(id)))
+    .replace(/<(https?:\/\/[^|>]+)(\|[^>]+)?>/g, '$1')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .slice(0, 5000);
+}
+
+// ---------------- Slack API ----------------
+function slack(method, params) {
+  const qs = Object.keys(params || {}).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = UrlFetchApp.fetch(`https://slack.com/api/${method}?${qs}`, {
+      headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() === 429) {
+      const wait = Number(res.getHeaders()['Retry-After'] || 5);
+      Utilities.sleep((wait + 1) * 1000);
+      continue;
+    }
+    const j = JSON.parse(res.getContentText());
+    if (!j.ok) throw new Error(method + ': ' + j.error);
+    return j;
+  }
+  throw new Error(method + ': rate limited');
+}
+
+function userName(id) {
+  if (!id) return '';
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('u_' + id);
+  if (hit) return hit;
+  try {
+    const u = slack('users.info', { user: id }).user;
+    const name = (u.profile && (u.profile.real_name || u.profile.display_name)) || u.name || id;
+    cache.put('u_' + id, name, 21600);
+    return name;
+  } catch (e) { return id; }
+}
+
+function channelName(id) {
+  if (!id) return '';
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('c_' + id);
+  if (hit) return hit;
+  try {
+    const name = slack('conversations.info', { channel: id }).channel.name;
+    cache.put('c_' + id, name, 21600);
+    return name;
+  } catch (e) { return id; }
+}
+
+// ---------------- backfill ----------------
+// Reads every channel the bot is in, from the start date to now, including all thread replies.
+// Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
+function startBackfill(from) {
+  const oldest = Math.floor(new Date(from + 'T00:00:00+05:30').getTime() / 1000);
+  const chans = [];
+  let cursor = '';
+  do {
+    const j = slack('users.conversations', { types: 'public_channel,private_channel', exclude_archived: true, limit: 200, cursor });
+    j.channels.forEach(c => chans.push(c.id));
+    cursor = (j.response_metadata && j.response_metadata.next_cursor) || '';
+  } while (cursor);
+  const state = { from, oldest, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString() };
+  PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
+  scheduleNext(5);
+  return { ok: true, channels: chans.length };
+}
+
+function runBackfill() {
+  const props = PropertiesService.getScriptProperties();
+  const state = JSON.parse(props.getProperty('BACKFILL') || '{}');
+  if (!state.chans || state.done) { clearTriggers(); return; }
+  const t0 = Date.now();
+  while (state.i < state.chans.length) {
+    if (Date.now() - t0 > 4 * 60 * 1000) break;
+    const ch = state.chans[state.i];
+    const j = slack('conversations.history', { channel: ch, oldest: state.oldest, limit: 100, cursor: state.cursor });
+    const rows = [];
+    (j.messages || []).forEach(m => {
+      if (m.subtype && ['channel_join', 'channel_leave', 'bot_message'].includes(m.subtype)) return;
+      rows.push(fromMsg(ch, m));
+      if (m.reply_count) {
+        let rc = '';
+        do {
+          const r = slack('conversations.replies', { channel: ch, ts: m.ts, limit: 200, cursor: rc });
+          (r.messages || []).forEach(x => { if (x.ts !== m.ts) rows.push(fromMsg(ch, x)); });
+          rc = (r.response_metadata && r.response_metadata.next_cursor) || '';
+          Utilities.sleep(1100);
+        } while (rc);
+      }
+    });
+    state.added += appendRows(rows);
+    state.cursor = (j.response_metadata && j.response_metadata.next_cursor) || '';
+    if (!state.cursor) state.i++;
+    props.setProperty('BACKFILL', JSON.stringify(state));
+    Utilities.sleep(1100);
+  }
+  if (state.i >= state.chans.length) {
+    state.done = true;
+    state.finished = new Date().toISOString();
+    props.setProperty('BACKFILL', JSON.stringify(state));
+    clearTriggers();
+  } else {
+    scheduleNext(60);
+  }
+}
+
+function fromMsg(ch, m) {
+  return {
+    channel: ch, ts: m.ts, thread_ts: m.thread_ts || '', user: m.user || '', text: m.text || '',
+    files: (m.files || []).map(f => f.name || f.title || 'file').join(', '), source: 'backfill',
+  };
+}
+
+function backfillStatus() {
+  const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('BACKFILL') || '{}');
+  if (!s.chans) return 'No backfill has been started.';
+  if (s.done) return `Backfill from ${s.from} finished: ${s.added} messages added from ${s.chans.length} channels.`;
+  return `Backfill from ${s.from} running: channel ${s.i + 1} of ${s.chans.length}, ${s.added} messages added so far.`;
+}
+
+function scheduleNext(seconds) {
+  clearTriggers();
+  ScriptApp.newTrigger('runBackfill').timeBased().after(seconds * 1000).create();
+}
+
+function clearTriggers() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runBackfill') ScriptApp.deleteTrigger(t); });
+}
+
+// Run this once from the editor (select "setupCheck" → Run) to grant permissions and test the token.
+function setupCheck() {
+  const who = slack('auth.test', {});
+  sheet();
+  Logger.log('Token OK for bot "' + who.user + '" in ' + who.team + '. Tab "' + CONFIG.TAB + '" is ready.');
+}
