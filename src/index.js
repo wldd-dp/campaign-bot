@@ -68,16 +68,24 @@ async function handleCommand(body, env, ctx) {
   const sub = (args[0] || "help").toLowerCase();
 
   if (sub === "backfill") {
-    const from = args[1] || "2026-10-01";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return reply("Use: /ctrack backfill 2026-10-01");
+    const from = toIsoDate(args[1] || "01-10-2026");
+    if (!from) return reply("Use: /ctrack backfill DD-MM-YYYY  (e.g. /ctrack backfill 01-10-2026)");
     const res = await sendToSheet(env, { action: "startBackfill", from });
-    return reply(res.ok ? `Backfill from ${from} started. It runs in the background in the sheet; check with /ctrack status.` : `Could not start: ${res.error || "sheet did not answer"}`);
+    return reply(res.ok ? `Backfill from ${args[1] || "01-10-2026"} started. It runs in the background in the sheet; check with /ctrack status.` : `Could not start: ${res.error || "sheet did not answer"}`);
   }
   if (sub === "status") {
     const res = await sendToSheet(env, { action: "status" });
     return reply(res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
   }
-  return reply("Commands: /ctrack backfill 2026-10-01 · /ctrack status");
+  return reply("Commands: /ctrack backfill DD-MM-YYYY · /ctrack status");
+}
+
+// Accepts DD-MM-YYYY (also DD/MM/YYYY) or YYYY-MM-DD; returns YYYY-MM-DD or null.
+function toIsoDate(t) {
+  let m = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? t : null;
 }
 
 function reply(text) {

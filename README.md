@@ -8,5 +8,5 @@ added to goes into the **Slack log** tab of the "Instagram Posting Data" sheet. 
 - `slack-manifest.json` – Slack app manifest.
 
 Commands (reply only to the person who typed them):
-- `/ctrack backfill 2026-10-01` – load old messages and all thread replies from that date
+- `/ctrack backfill 01-10-2026` – load old messages and all thread replies from that date
 - `/ctrack status` – backfill progress

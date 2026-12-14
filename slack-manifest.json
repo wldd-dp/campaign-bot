@@ -11,7 +11,7 @@
         "command": "/ctrack",
         "url": "https://campaign-bot.ritiksahu-dbb.workers.dev/slack/commands",
         "description": "Backfill or check status of the campaign log",
-        "usage_hint": "backfill 2026-10-01 | status",
+        "usage_hint": "backfill DD-MM-YYYY | status",
         "should_escape": false
       }
     ]
