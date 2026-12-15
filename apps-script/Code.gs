@@ -1,6 +1,6 @@
 /**
  * Campaign Tracker — sheet side.
- * Paste this whole file into the sheet: Extensions → Apps Script → Code.gs.
+ * Paste this whole file into the "DP Campaign Tracker – Slack log" sheet: Extensions → Apps Script → Code.gs.
  * Fill the two values in CONFIG, then Deploy → New deployment → Web app
  * (Execute as: Me, Who has access: Anyone). Copy the web app URL into Cloudflare.
  *
@@ -102,15 +102,16 @@ function buildRow(r, key) {
   const chName = channelName(r.channel);
   const when = Utilities.formatDate(new Date(Number(r.ts) * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
   const text = cleanText(r.text || '');
-  const links = (r.text || '').match(/https?:\/\/[^\s|>]+/g) || [];
-  const ig = links.filter(l => /instagram\.com/.test(l)).map(l => l.split('?')[0]);
+  const links = [...new Set(((r.text || '').match(/https?:\/\/[^\s|>]+/g) || []).map(l => l.replace(/&amp;/g, '&')))];
+  const ig = [...new Set(links.filter(l => /instagram\.com/.test(l)).map(l => l.split('?')[0]))];
   const other = links.filter(l => !/instagram\.com/.test(l));
   const isReply = r.thread_ts && r.thread_ts !== r.ts;
   let link = `https://${CONFIG.WORKSPACE}.slack.com/archives/${r.channel}/p${String(r.ts).replace('.', '')}`;
   if (isReply) link += `?thread_ts=${r.thread_ts}&cid=${r.channel}`;
-  return [key, when, '#' + chName, PAGE_BY_CHANNEL[chName] || '', userName(r.user), text,
-    ig.join('\n'), other.join('\n'), r.files || '', r.thread_ts || '', isReply ? 'Yes' : 'No',
-    r.source, link, Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')];
+  // A leading ' keeps the sheet from turning dates and Slack ids into numbers.
+  return [key, "'" + when, '#' + chName, PAGE_BY_CHANNEL[chName] || '', userName(r.user), text,
+    ig.join('\n'), other.join('\n'), r.files || '', r.thread_ts ? "'" + r.thread_ts : '', isReply ? 'Yes' : 'No',
+    r.source, link, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')];
 }
 
 // Slack writes links and mentions as <url|label> and <@U123>; make them readable.
