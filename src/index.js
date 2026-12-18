@@ -193,6 +193,12 @@ function formBlocks(env, sel = [], days = 7, info = null) {
   return blocks;
 }
 
+// "17 Dec 2026, 9:02 PM" → "2026-12-17"
+function msgDate(t) {
+  const m = /^(\d{1,2}) (\w{3}) (\d{4})/.exec(t || "");
+  return m ? `${m[3]}-${String(MONTHS[m[2].toLowerCase()]).padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
+}
+
 // Replace the form in place: response_url first, chat.update as backup.
 async function redraw(env, payload, blocks) {
   const msg = { text: "Recheck form", blocks };
@@ -254,7 +260,7 @@ async function handleInteraction(body, env, ctx) {
     if (days === 0) {
       // Since last sync: start from the oldest "latest message" among the ticked pages.
       const st = await sendToSheet(env, { action: "status", channels: all ? PAGES.map(([, id]) => id) : ids });
-      const dates = Object.values((st && st.perChannel) || {}).map((p) => p.latestDate).filter(Boolean).sort();
+      const dates = Object.values((st && st.perChannel) || {}).map((p) => p.latestDate || msgDate(p.latestMessage)).filter(Boolean).sort();
       if (dates.length) iso = dates[0];
       else iso = new Date(Date.now() + 5.5 * 3600 * 1000 - 7 * 86400000).toISOString().slice(0, 10);
     }
