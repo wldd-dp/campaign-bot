@@ -88,7 +88,7 @@ async function handleCommand(body, env, ctx) {
     // The form needs the sheet's last-sync info, which can take a few seconds, so send it right after.
     ctx.waitUntil((async () => {
       await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: await formBlocks(env) }) });
+        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: formBlocks(env) }) });
     })());
     return reply("Opening the recheck form…");
   }
@@ -164,37 +164,65 @@ function reply(text) {
 
 
 // ---------- backfill form (page multi-select + date picker + Start) ----------
-async function formBlocks(env) {
-  const res = await sendToSheet(env, { action: "status" });
-  const info = (res && res.info) || {};
-  const running = res && res.ok && /running/.test(res.status || "") ? `\n:hourglass: ${res.status}` : "";
+// The recheck form. Per-page sync info appears only after pages are ticked.
+function formBlocks(env, sel = [], days = 7, info = null) {
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
     .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
   const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }));
-  return [
-    { type: "section", text: { type: "mrkdwn", text:
-      `*Recheck campaign channels*\nLast backfill: ${info.lastBackfill || "unknown"}\nLatest message in log: ${info.latestMessage || "unknown"}${running}\n_Threads started up to 10 days before that are also checked for new replies. Already-logged messages are skipped._` } },
-    { type: "section", text: { type: "mrkdwn", text: "*Pages* (tick one or more)" } },
-    { type: "actions", block_id: "pages", elements: [
-      { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
-      { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
-    ] },
+  const box = (id, opts) => {
+    const el = { type: "checkboxes", action_id: id, options: opts };
+    const picked = opts.filter((o) => sel.includes(o.value));
+    if (picked.length) el.initial_options = picked;
+    return el;
+  };
+  const blocks = [
+    { type: "section", text: { type: "mrkdwn", text: "*Recheck* – tick the pages" } },
+    { type: "actions", block_id: "pages", elements: [box("pages1", options.slice(0, 6)), box("pages2", options.slice(6))] },
+  ];
+  if (info && info.length) {
+    blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: info.map((x) =>
+      `*${x.name}* – last backfill: ${x.lastBackfill} · latest message in log: ${x.latestMessage}`).join("\n").slice(0, 2900) }] });
+  }
+  blocks.push(
     { type: "section", block_id: "pick", text: { type: "mrkdwn", text: "*How far back*" },
-      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+      accessory: { type: "static_select", action_id: "range", initial_option: ranges.find((r) => r.value === String(days)) || ranges[0], options: ranges } },
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start recheck" } },
-    ] },
-  ];
+    ] });
+  return blocks;
+}
+
+// Info lines for the ticked pages, from the sheet.
+async function pageInfo(env, sel) {
+  const ids = sel.includes("ALL") ? PAGES.map(([, id]) => id) : sel;
+  if (!ids.length) return null;
+  const res = await sendToSheet(env, { action: "status", channels: ids });
+  const per = (res && res.perChannel) || {};
+  return ids.map((id) => {
+    const name = (PAGES.find(([, i]) => i === id) || [, , id])[2].replace(/ channel \(.*\)/, "");
+    const p = per[id] || {};
+    return { name, lastBackfill: p.lastBackfill || "not known", latestMessage: p.latestMessage || "none yet" };
+  });
 }
 
 async function handleInteraction(body, env, ctx) {
   const payload = JSON.parse(new URLSearchParams(body).get("payload") || "{}");
   const act = (payload.actions || [])[0] || {};
-  if (payload.type !== "block_actions" || act.action_id !== "start") return new Response(""); // picking pages/date needs no reply
+  if (payload.type !== "block_actions") return new Response("");
   const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
   const pv = (payload.state && payload.state.values && payload.state.values.pages) || {};
   const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
   const days = Number((v.range && v.range.selected_option && v.range.selected_option.value) || 7);
+  if (act.action_id === "pages1" || act.action_id === "pages2") {
+    // Pages ticked/unticked: redraw the form with each ticked page's last sync.
+    ctx.waitUntil((async () => {
+      const info = await pageInfo(env, chosen);
+      await fetch(payload.response_url, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ replace_original: true, text: "Recheck form", blocks: formBlocks(env, chosen, days, info) }) });
+    })());
+    return new Response("");
+  }
+  if (act.action_id !== "start") return new Response("");
   const iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
   ctx.waitUntil((async () => {
@@ -268,7 +296,7 @@ async function handleDm(ev, env) {
 
 async function postForm(env, channel, say) {
   let blocks;
-  try { blocks = await formBlocks(env); } catch (e) { return say("Could not build the recheck form: " + e.message); }
+  try { blocks = formBlocks(env); } catch (e) { return say("Could not build the recheck form: " + e.message); }
   const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck form", blocks });
   if (!r.ok) {
     const why = (r.response_metadata && r.response_metadata.messages || []).join("; ");

@@ -46,7 +46,7 @@ function doPost(e) {
     return out({ ok: true, added: n });
   }
   if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels));
-  if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo() });
+  if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
 
@@ -235,6 +235,7 @@ function runBackfill() {
     props.setProperty('BACKFILL', JSON.stringify(state));
     props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
+    state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
     clearTriggers();
   } else {
     scheduleNext(60);
@@ -268,6 +269,29 @@ function syncInfo() {
     latestMessage: latest ? fmt(new Date(latest * 1000)) : 'none yet',
     latestDate: latest ? Utilities.formatDate(new Date(latest * 1000), CONFIG.TZ, 'yyyy-MM-dd') : '',
   };
+}
+
+// Per page: when it was last backfilled, and the newest message the log has for it.
+function perChannelInfo(ids) {
+  if (!ids.length) return {};
+  const p = PropertiesService.getScriptProperties();
+  const fmt = d => Utilities.formatDate(d, CONFIG.TZ, 'd MMM yyyy, h:mm a');
+  const sh = sheet();
+  const last = sh.getLastRow();
+  const latest = {};
+  if (last > 1) sh.getRange(2, 1, last - 1, 1).getValues().forEach(r => {
+    const [ch, ts] = String(r[0]).split('|');
+    if (ts && (!latest[ch] || Number(ts) > latest[ch])) latest[ch] = Number(ts);
+  });
+  const res = {};
+  ids.forEach(id => {
+    const bf = JSON.parse(p.getProperty('LAST_BF_' + id) || 'null');
+    res[id] = {
+      lastBackfill: bf ? `from ${bf.from.split('-').reverse().join('-')}, done ${fmt(new Date(bf.finished))}` : '',
+      latestMessage: latest[id] ? fmt(new Date(latest[id] * 1000)) : '',
+    };
+  });
+  return res;
 }
 
 function scheduleNext(seconds) {
