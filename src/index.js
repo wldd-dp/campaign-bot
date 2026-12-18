@@ -2,7 +2,8 @@
 // Slack sends every message from channels the bot is in to /slack/events.
 // The bot checks Slack's signature, then hands the message to the Apps Script
 // in the Google Sheet, which writes it to the "Slack log" tab.
-// The bot never posts in channels. /ctrack replies only to the person who typed it.
+// The bot never posts in channels. /ctrack replies only to the person who typed it,
+// and in a DM with the bot you can type plain English ("backfill from 01/10/2026", "status").
 
 export default {
   async fetch(request, env, ctx) {
@@ -40,6 +41,11 @@ async function handleEvent(body, request, env, ctx) {
   if (request.headers.get("x-slack-retry-num")) return new Response("ok");
 
   const ev = data.event || {};
+  if (data.type === "event_callback" && ev.type === "message" && ev.channel_type === "im") {
+    // A DM to the bot = a command. Ignore the bot's own messages and edits.
+    if (!ev.bot_id && !ev.subtype && ev.text) ctx.waitUntil(handleDm(ev, env));
+    return new Response("ok");
+  }
   if (data.type === "event_callback" && ev.type === "message") {
     const row = toRow(ev);
     if (row) ctx.waitUntil(sendToSheet(env, { action: "append", rows: [row] }));
@@ -120,6 +126,128 @@ function reply(text) {
   return new Response(JSON.stringify({ response_type: "ephemeral", text }), {
     headers: { "content-type": "application/json" },
   });
+}
+
+
+// ---------- plain-language commands in a DM ----------
+// 1) Fixed rules first (free, exact on dates). 2) If they don't understand, Cloudflare AI.
+// Anything the AI understood is confirmed first ("Reply yes").
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+async function handleDm(ev, env) {
+  const text = ev.text.trim();
+  const low = text.toLowerCase();
+  const say = (t) => slackApi(env, "chat.postMessage", { channel: ev.channel, text: t });
+
+  if (/^(yes|y|yep|haan|ha|ok|okay|confirm|go|do it|kar do|start)\b/.test(low)) {
+    const pending = await lastPending(env, ev.channel);
+    if (!pending) return say("Nothing to confirm. Try: `backfill from 01/10/2026` or `status`.");
+    return startBackfill(env, pending, say);
+  }
+  if (/^(no|nahi|cancel|stop)\b/.test(low)) return say("Okay, not starting.");
+
+  const rule = ruleParse(low);
+  if (rule.action === "status") return status(env, say);
+  if (rule.action === "backfill" && rule.date) return startBackfill(env, rule.date, say);
+
+  const ai = await aiParse(env, text);
+  if (ai.action === "status") return status(env, say);
+  if (ai.action === "backfill" && ai.date) {
+    return say(`Backfill from ${ai.date} (${pretty(ai.date)})? Reply *yes* to start.`);
+  }
+  if (rule.action === "backfill" || ai.action === "backfill") {
+    return say("From which date? e.g. `backfill from 01/10/2026`");
+  }
+  return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date\n• `status` – how far the backfill has got");
+}
+
+function ruleParse(low) {
+  const wantsStatus = /\b(status|progress|done\??|finished|kitna|kaha tak|how far)\b/.test(low);
+  const wantsData = /\b(backfill|back fill|get|fetch|pull|load|sync|import|bring|data|le aa|la do|nikal|bhar)\b/.test(low);
+  const date = findDate(low);
+  if (wantsData && !wantsStatus) return { action: "backfill", date };
+  if (wantsStatus && !date) return { action: "status" };
+  if (date && wantsData) return { action: "backfill", date };
+  return {};
+}
+
+// Returns DD-MM-YYYY or null. Day always comes first in numeric dates (Indian style).
+function findDate(low) {
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const fixYear = (d, m, y) => {
+    if (!y) { y = now.getUTCFullYear(); if (new Date(Date.UTC(y, m - 1, d)) > now) y -= 1; }
+    if (y < 100) y += 2000;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    return `${String(d).padStart(2, "0")}-${String(m).padStart(2, "0")}-${y}`;
+  };
+  let m = low.match(/\b(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?\b/);
+  if (m) return fixYear(+m[1], +m[2], m[3] ? +m[3] : 0);
+  m = low.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})?/);
+  if (m) return fixYear(+m[1], MONTHS[m[2]], m[3] ? +m[3] : 0);
+  m = low.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?/);
+  if (m) return fixYear(+m[2], MONTHS[m[1]], m[3] ? +m[3] : 0);
+  return null;
+}
+
+async function aiParse(env, text) {
+  if (!env.AI) return {};
+  const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  try {
+    const r = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+      messages: [
+        { role: "system", content: `Today is ${today} (India). The user talks to a Slack logging bot, in English or Hinglish. ` +
+          `Reply with ONLY a JSON object: {"action":"backfill"|"status"|"other","date":"DD-MM-YYYY" or null}. ` +
+          `"backfill" = they want old messages/data loaded from a start date; work out the start date (e.g. "last week" = 7 days before today, "start of October" = 01-10). ` +
+          `"status" = they ask about progress. Otherwise "other".` },
+        { role: "user", content: text },
+      ],
+      max_tokens: 60,
+    });
+    const j = JSON.parse((r.response || "").match(/\{[\s\S]*\}/)[0]);
+    if (j.date && !/^\d{2}-\d{2}-\d{4}$/.test(j.date)) j.date = null;
+    return j;
+  } catch (e) {
+    return {};
+  }
+}
+
+async function lastPending(env, channel) {
+  const h = await slackApi(env, "conversations.history", { channel, limit: 6 });
+  for (const m of h.messages || []) {
+    if (!m.bot_id) continue;
+    const x = (m.text || "").match(/^Backfill from (\d{2}-\d{2}-\d{4}) \(.*\)\? Reply/);
+    return x ? x[1] : null; // only the bot's latest message counts
+  }
+  return null;
+}
+
+async function startBackfill(env, dmy, say) {
+  const iso = toIsoDate(dmy);
+  if (!iso) return say("That date doesn't look right. Use DD/MM/YYYY.");
+  await say(`Starting backfill from ${dmy}…`);
+  const res = await sendToSheet(env, { action: "startBackfill", from: iso });
+  return say(res.ok
+    ? `Backfill from ${dmy} started for ${res.channels} channel(s). Ask me \`status\` anytime.`
+    : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+}
+
+async function status(env, say) {
+  const res = await sendToSheet(env, { action: "status" });
+  return say(res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
+}
+
+function pretty(dmy) {
+  const [d, m, y] = dmy.split("-").map(Number);
+  return `${d} ${Object.keys(MONTHS)[m - 1].replace(/^./, (c) => c.toUpperCase())} ${y}`;
+}
+
+async function slackApi(env, method, params) {
+  const r = await fetch(`https://slack.com/api/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8", authorization: `Bearer ${env.SLACK_BOT_TOKEN}` },
+    body: JSON.stringify(params),
+  });
+  return r.json();
 }
 
 // ---------- helpers ----------

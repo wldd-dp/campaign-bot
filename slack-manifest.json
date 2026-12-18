@@ -5,7 +5,10 @@
     "background_color": "#1f2a44"
   },
   "features": {
-    "bot_user": { "display_name": "Campaign Tracker", "always_online": true },
+    "bot_user": {
+      "display_name": "Campaign Tracker",
+      "always_online": true
+    },
     "slash_commands": [
       {
         "command": "/ctrack",
@@ -14,17 +17,35 @@
         "usage_hint": "backfill DD-MM-YYYY | status",
         "should_escape": false
       }
-    ]
+    ],
+    "app_home": {
+      "home_tab_enabled": false,
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": false
+    }
   },
   "oauth_config": {
     "scopes": {
-      "bot": ["channels:history", "groups:history", "channels:read", "groups:read", "users:read", "commands"]
+      "bot": [
+        "channels:history",
+        "groups:history",
+        "channels:read",
+        "groups:read",
+        "users:read",
+        "commands",
+        "im:history",
+        "chat:write"
+      ]
     }
   },
   "settings": {
     "event_subscriptions": {
       "request_url": "https://campaign-bot.ritiksahu-dbb.workers.dev/slack/events",
-      "bot_events": ["message.channels", "message.groups"]
+      "bot_events": [
+        "message.channels",
+        "message.groups",
+        "message.im"
+      ]
     },
     "org_deploy_enabled": false,
     "socket_mode_enabled": false,
