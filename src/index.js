@@ -266,10 +266,11 @@ async function handleInteraction(body, env, ctx) {
   ctx.waitUntil((async () => {
     if (!chosen.length) return later(url, "Pick at least one page (or All pages), then press Start again.", false);
     const all = chosen.includes("ALL");
-    const ids = all ? [] : chosen;
+    // "All pages" = every campaign channel in the list (channels the bot isn't in yet are skipped and named).
+    const ids = all ? PAGES.map(([, id]) => id) : chosen;
     const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => n);
     const dmy = iso.split("-").reverse().join("-");
-    const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids.length ? ids : undefined });
+    const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids });
     await later(url, `*${names.join(", ")}* · ${monthStart ? "month range" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (from ${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
   })());
   return new Response("");
