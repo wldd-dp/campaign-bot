@@ -45,7 +45,7 @@ function doPost(e) {
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
-  if (body.action === 'startBackfill') return out(startBackfill(body.from));
+  if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels));
   if (body.action === 'status') return out({ ok: true, status: backfillStatus() });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -171,19 +171,24 @@ function channelName(id) {
 // ---------------- backfill ----------------
 // Reads every channel the bot is in, from the start date to now, including all thread replies.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
-function startBackfill(from) {
+function startBackfill(from, only) {
   const oldest = Math.floor(new Date(from + 'T00:00:00+05:30').getTime() / 1000);
-  const chans = [];
+  const member = [];
   let cursor = '';
   do {
     const j = slack('users.conversations', { types: 'public_channel,private_channel', exclude_archived: true, limit: 200, cursor });
-    j.channels.forEach(c => chans.push(c.id));
+    j.channels.forEach(c => member.push(c.id));
     cursor = (j.response_metadata && j.response_metadata.next_cursor) || '';
   } while (cursor);
-  const state = { from, oldest, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString() };
+  // Only some pages asked for? Keep the channels the bot is in; report the others.
+  const chans = only && only.length ? only.filter(id => member.includes(id)) : member;
+  const missing = only && only.length ? only.filter(id => !member.includes(id)).map(id => '#' + channelName(id)) : [];
+  if (!chans.length) return { ok: false, error: 'the bot is not in that channel yet (' + missing.join(', ') + '). Add it with /invite @Campaign Tracker.' };
+  const state = { from, oldest, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
+    names: chans.map(id => '#' + channelName(id)) };
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
   scheduleNext(5);
-  return { ok: true, channels: chans.length };
+  return { ok: true, channels: chans.length, missing };
 }
 
 function runBackfill() {
@@ -235,8 +240,10 @@ function fromMsg(ch, m) {
 function backfillStatus() {
   const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('BACKFILL') || '{}');
   if (!s.chans) return 'No backfill has been started.';
-  if (s.done) return `Backfill from ${s.from} finished: ${s.added} messages added from ${s.chans.length} channels.`;
-  return `Backfill from ${s.from} running: channel ${s.i + 1} of ${s.chans.length}, ${s.added} messages added so far.`;
+  const which = s.names && s.names.length <= 3 ? ' (' + s.names.join(', ') + ')' : '';
+  if (s.done) return `Backfill from ${s.from}${which} finished: ${s.added} messages added from ${s.chans.length} channel(s).`;
+  const now = s.names ? ' – now reading ' + s.names[s.i] : '';
+  return `Backfill from ${s.from}${which} running: channel ${s.i + 1} of ${s.chans.length}${now}, ${s.added} messages added so far.`;
 }
 
 function scheduleNext(seconds) {

@@ -87,13 +87,12 @@ async function handleCommand(body, env, ctx) {
     const shown = args[1] || "01-10-2026";
     const from = toIsoDate(shown);
     if (!from) return reply("Use: /ctrack backfill DD-MM-YYYY  (e.g. /ctrack backfill 01-10-2026)");
+    const pages = findPages(args.slice(2).join(" ").toLowerCase());
     ctx.waitUntil((async () => {
-      const res = await sendToSheet(env, { action: "startBackfill", from });
-      await later(responseUrl, res.ok
-        ? `Backfill from ${shown} started for ${res.channels} channel(s). It runs in the background; check with /ctrack status.`
-        : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+      const res = await sendToSheet(env, { action: "startBackfill", from, channels: pages.ids.length ? pages.ids : undefined });
+      await later(responseUrl, backfillMsg(res, shown, "It runs in the background; check with /ctrack status."));
     })());
-    return reply(`Starting backfill from ${shown}…`);
+    return reply(`Starting backfill from ${shown}${pages.ids.length ? " for " + pages.names.join(", ") : " for all channels"}…`);
   }
   if (sub === "status") {
     ctx.waitUntil((async () => {
@@ -111,11 +110,10 @@ async function handleCommand(body, env, ctx) {
       const res = await sendToSheet(env, { action: "status" });
       return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
     }
+    const pages = findPages(text.toLowerCase());
     if (rule.action === "backfill" && rule.date) {
-      const res = await sendToSheet(env, { action: "startBackfill", from: toIsoDate(rule.date) });
-      return later(responseUrl, res.ok
-        ? `Backfill from ${rule.date} started for ${res.channels} channel(s). Check with /ctrack status.`
-        : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+      const res = await sendToSheet(env, { action: "startBackfill", from: toIsoDate(rule.date), channels: pages.ids.length ? pages.ids : undefined });
+      return later(responseUrl, (pages.ids.length ? `(${pages.names.join(", ")}) ` : "") + backfillMsg(res, rule.date, "Check with /ctrack status."));
     }
     const ai = await aiParse(env, text);
     if (ai.action === "status") {
@@ -123,7 +121,8 @@ async function handleCommand(body, env, ctx) {
       return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
     }
     if (ai.action === "backfill" && ai.date) {
-      return later(responseUrl, `I understood: backfill from ${ai.date} (${pretty(ai.date)}). To start, type: /ctrack backfill ${ai.date}`);
+      const pg = pages.ids.length ? " " + text.toLowerCase().match(PAGES.find(([re, id]) => id === pages.ids[0])[0])[0] : "";
+      return later(responseUrl, `I understood: backfill from ${ai.date} (${pretty(ai.date)})${pages.ids.length ? " for " + pages.names.join(", ") : ""}. To start, type: /ctrack backfill ${ai.date}${pg}`);
     }
     return later(responseUrl, "Sorry, I didn't get that. Try: `/ctrack get data from 01/10/2026` or `/ctrack status`");
   })());
@@ -157,6 +156,27 @@ function reply(text) {
 // ---------- plain-language commands in a DM ----------
 // 1) Fixed rules first (free, exact on dates). 2) If they don't understand, Cloudflare AI.
 // Anything the AI understood is confirmed first ("Reply yes").
+// Page name → its Slack campaign channel. Longest names first so "indian memes" isn't mistaken for "indian standup".
+const PAGES = [
+  [/\b(the ?indian ?memes|theindianmemes|tim)\b/, "C0970SVTHS9", "The Indian Memes"],
+  [/\b(indian ?savage ?texts?|indiansavagetexts|savage ?texts?|ist)\b/, "C0971847X1B", "Indian Savage Texts"],
+  [/\b(indian\.? ?stand ?up|standup|stand up)\b/, "C098VJEN4GP", "Indian Standup"],
+  [/\b(sarcaxmic)\b/, "C096ZNXCRPG", "Sarcaxmic"],
+  [/\b(relat[ea]*blegram)\b/, "C0972EVDQJE", "Relatablegram"],
+  [/\b(fresh ?indian ?memes|freshindianmemes|fim|sarcaxmind|tandoori ?memes|tandoorimemes|total ?chutzpa|totalchutzpa|chutzpa)\b/, "C0986E9FH17", "Fresh Indian Memes channel (FIM, Sarcaxmind, Tandoori, Total Chutzpa)"],
+  [/\b(unemployed ?graduate_?|unemployed|ug)\b/, "C0989V1B3UJ", "Unemployed Graduate"],
+  [/\b(the ?dope ?indian|thedopeindian|dope ?indian|tdi)\b/, "C09H752V9FF", "The Dope Indian"],
+  [/\b(news ?parody|newsparody)\b/, "C0BQPGRQKBK", "News Parody"],
+  [/\b(jhalla ?wall?ah?|jhalla)\b/, "C0BULB2AUR3", "Jhalla Wallah"],
+  [/\b(the ?internet ?club|theinternet\.?club|internet club|tic)\b/, "C0CMV9DQK0E", "The Internet Club"],
+];
+
+function findPages(low) {
+  const ids = [], names = [];
+  for (const [re, id, name] of PAGES) if (re.test(low) && !ids.includes(id)) { ids.push(id); names.push(name); }
+  return { ids, names };
+}
+
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 
 async function handleDm(ev, env) {
@@ -167,23 +187,25 @@ async function handleDm(ev, env) {
   if (/^(yes|y|yep|haan|ha|ok|okay|confirm|go|do it|kar do|start)\b/.test(low)) {
     const pending = await lastPending(env, ev.channel);
     if (!pending) return say("Nothing to confirm. Try: `backfill from 01/10/2026` or `status`.");
-    return startBackfill(env, pending, say);
+    return startBackfill(env, pending.date, say, findPages(pending.forText.toLowerCase()));
   }
   if (/^(no|nahi|cancel|stop)\b/.test(low)) return say("Okay, not starting.");
 
   const rule = ruleParse(low);
+  const pages = findPages(low);
   if (rule.action === "status") return status(env, say);
-  if (rule.action === "backfill" && rule.date) return startBackfill(env, rule.date, say);
+  if (rule.action === "backfill" && rule.date) return startBackfill(env, rule.date, say, pages);
 
   const ai = await aiParse(env, text);
   if (ai.action === "status") return status(env, say);
   if (ai.action === "backfill" && ai.date) {
-    return say(`Backfill from ${ai.date} (${pretty(ai.date)})? Reply *yes* to start.`);
+    const forWhat = pages.ids.length ? ` for ${pages.names.join(", ")}` : " for all channels";
+    return say(`Backfill from ${ai.date} (${pretty(ai.date)})${forWhat}? Reply *yes* to start.`);
   }
   if (rule.action === "backfill" || ai.action === "backfill") {
     return say("From which date? e.g. `backfill from 01/10/2026`");
   }
-  return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date\n• `status` – how far the backfill has got");
+  return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
 }
 
 function ruleParse(low) {
@@ -240,20 +262,26 @@ async function lastPending(env, channel) {
   const h = await slackApi(env, "conversations.history", { channel, limit: 6 });
   for (const m of h.messages || []) {
     if (!m.bot_id) continue;
-    const x = (m.text || "").match(/^Backfill from (\d{2}-\d{2}-\d{4}) \(.*\)\? Reply/);
-    return x ? x[1] : null; // only the bot's latest message counts
+    const x = (m.text || "").match(/^Backfill from (\d{2}-\d{2}-\d{4}) \([^)]*\)( for (.*))?\? Reply/);
+    return x ? { date: x[1], forText: x[3] && x[3] !== "all channels" ? x[3] : "" } : null; // only the bot's latest message counts
   }
   return null;
 }
 
-async function startBackfill(env, dmy, say) {
+async function startBackfill(env, dmy, say, pages) {
   const iso = toIsoDate(dmy);
   if (!iso) return say("That date doesn't look right. Use DD/MM/YYYY.");
-  await say(`Starting backfill from ${dmy}…`);
-  const res = await sendToSheet(env, { action: "startBackfill", from: iso });
-  return say(res.ok
-    ? `Backfill from ${dmy} started for ${res.channels} channel(s). Ask me \`status\` anytime.`
-    : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+  const forWhat = pages && pages.ids.length ? ` for ${pages.names.join(", ")}` : " for all channels";
+  await say(`Starting backfill from ${dmy}${forWhat}…`);
+  const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: pages && pages.ids.length ? pages.ids : undefined });
+  return say(backfillMsg(res, dmy, "Ask me `status` anytime."));
+}
+
+function backfillMsg(res, dmy, tail) {
+  if (!res.ok) return `Could not start backfill: ${res.error || "sheet did not answer"}`;
+  let t = `Backfill from ${dmy} started for ${res.channels} channel(s). ${tail}`;
+  if (res.missing && res.missing.length) t += `\nThe bot isn't in these channels yet, so they were skipped: ${res.missing.join(", ")}. Add it with /invite @Campaign Tracker.`;
+  return t;
 }
 
 async function status(env, say) {
