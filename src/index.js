@@ -168,8 +168,16 @@ function reply(text) {
 function formBlocks(env, sel = [], days = 7, info = null) {
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
     .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
-  const ranges = [{ text: { type: "plain_text", text: "Since last sync (till date)" }, value: "0" }]
-    .concat([7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) })));
+  // Last 1–4 weeks, then this month and last month (from the 1st, till today). Changes by itself every month.
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const months = [0, 1].map((k) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
+    const name = d.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+    return { text: { type: "plain_text", text: k ? `${name} + ${now.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} (1 ${name.slice(0, 3)} – today)` : `${name} (1 ${name.slice(0, 3)} – today)` },
+      value: "m" + d.toISOString().slice(0, 10) };
+  });
+  const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }))
+    .concat(months);
   const box = (id, opts) => {
     const el = { type: "checkboxes", action_id: id, options: opts };
     const picked = opts.filter((o) => sel.includes(o.value));
@@ -238,8 +246,9 @@ async function handleInteraction(body, env, ctx) {
   const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
   const pv = (payload.state && payload.state.values && payload.state.values.pages) || {};
   const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
-  const rv = v.range && v.range.selected_option ? v.range.selected_option.value : "0";
-  const days = Number(rv);
+  const rv = v.range && v.range.selected_option ? v.range.selected_option.value : "7";
+  const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
+  const days = monthStart ? rv : Number(rv);
   if (act.action_id === "pages1" || act.action_id === "pages2") {
     // Pages ticked/unticked: redraw the form with each ticked page's last sync.
     ctx.waitUntil((async () => {
@@ -250,23 +259,16 @@ async function handleInteraction(body, env, ctx) {
     return new Response("");
   }
   if (act.action_id !== "start") return new Response("");
-  let iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+  let iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
   ctx.waitUntil((async () => {
     if (!chosen.length) return later(url, "Pick at least one page (or All pages), then press Start again.", false);
     const all = chosen.includes("ALL");
     const ids = all ? [] : chosen;
     const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => n);
-    if (days === 0) {
-      // Since last sync: start from the oldest "latest message" among the ticked pages.
-      const st = await sendToSheet(env, { action: "status", channels: all ? PAGES.map(([, id]) => id) : ids });
-      const dates = Object.values((st && st.perChannel) || {}).map((p) => p.latestDate || msgDate(p.latestMessage)).filter(Boolean).sort();
-      if (dates.length) iso = dates[0];
-      else iso = new Date(Date.now() + 5.5 * 3600 * 1000 - 7 * 86400000).toISOString().slice(0, 10);
-    }
     const dmy = iso.split("-").reverse().join("-");
     const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids.length ? ids : undefined });
-    await later(url, `*${names.join(", ")}* · ${days ? `last ${days / 7} week${days > 7 ? "s" : ""}` : "since last sync"} (from ${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
+    await later(url, `*${names.join(", ")}* · ${monthStart ? "month range" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (from ${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
   })());
   return new Response("");
 }
