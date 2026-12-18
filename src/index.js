@@ -164,7 +164,7 @@ function reply(text) {
 
 
 // ---------- backfill form (page multi-select + date picker + Start) ----------
-// The recheck form. Each page shows its latest logged message and last backfill under its name.
+// The recheck form. Each page shows its latest logged message under its name.
 function formBlocks(env, sel = [], days = 7, per = null) {
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
     .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
@@ -178,13 +178,13 @@ function formBlocks(env, sel = [], days = 7, per = null) {
   });
   const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }))
     .concat(months);
-  // Under each page name: when its latest message in the log is from, and its last backfill.
+  // Under each page name: when its latest message in the log is from.
   const short = (t) => (t || "").replace(/ \d{4},/, ",");
   options.forEach((o) => {
     if (!per || o.value === "ALL") return;
     const p = per[o.value];
     const d = !p ? "Sheet not readable right now" :
-      `Last msg: ${short(p.latestMessage) || "none yet"}` + (p.lastBackfill ? ` · backfill ${short(p.lastBackfill.split("done ")[1] || "")}` : "");
+      `Last msg: ${short(p.latestMessage) || "none yet"}`;
     o.description = { type: "plain_text", text: d.slice(0, 75) };
   });
   const box = (id, opts) => {
