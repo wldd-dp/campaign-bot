@@ -102,7 +102,32 @@ async function handleCommand(body, env, ctx) {
     })());
     return reply("Checking…");
   }
-  return reply("Commands: /ctrack backfill DD-MM-YYYY · /ctrack status");
+  // Anything else: understand it as plain language (rules first, then Cloudflare AI).
+  const text = (p.get("text") || "").trim();
+  if (!text || sub === "help") return reply("Try: `/ctrack get data from 01/10/2026` or `/ctrack status`");
+  ctx.waitUntil((async () => {
+    const rule = ruleParse(text.toLowerCase());
+    if (rule.action === "status") {
+      const res = await sendToSheet(env, { action: "status" });
+      return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
+    }
+    if (rule.action === "backfill" && rule.date) {
+      const res = await sendToSheet(env, { action: "startBackfill", from: toIsoDate(rule.date) });
+      return later(responseUrl, res.ok
+        ? `Backfill from ${rule.date} started for ${res.channels} channel(s). Check with /ctrack status.`
+        : `Could not start backfill: ${res.error || "sheet did not answer"}`);
+    }
+    const ai = await aiParse(env, text);
+    if (ai.action === "status") {
+      const res = await sendToSheet(env, { action: "status" });
+      return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
+    }
+    if (ai.action === "backfill" && ai.date) {
+      return later(responseUrl, `I understood: backfill from ${ai.date} (${pretty(ai.date)}). To start, type: /ctrack backfill ${ai.date}`);
+    }
+    return later(responseUrl, "Sorry, I didn't get that. Try: `/ctrack get data from 01/10/2026` or `/ctrack status`");
+  })());
+  return reply("Got it…");
 }
 
 async function later(responseUrl, text) {
