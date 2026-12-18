@@ -174,10 +174,10 @@ async function formBlocks(env) {
   return [
     { type: "section", text: { type: "mrkdwn", text:
       `*Recheck campaign channels*\nLast backfill: ${info.lastBackfill || "unknown"}\nLatest message in log: ${info.latestMessage || "unknown"}${running}\n_Threads started up to 10 days before that are also checked for new replies. Already-logged messages are skipped._` } },
-    { type: "actions", block_id: "pick", elements: [
-      { type: "multi_static_select", action_id: "pages", placeholder: { type: "plain_text", text: "Pick pages" }, options },
-      { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges },
-    ] },
+    { type: "section", block_id: "pages", text: { type: "mrkdwn", text: "*Pages*" },
+      accessory: { type: "multi_static_select", action_id: "pages", placeholder: { type: "plain_text", text: "Pick pages" }, options } },
+    { type: "section", block_id: "pick", text: { type: "mrkdwn", text: "*How far back*" },
+      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start recheck" } },
     ] },
@@ -189,7 +189,8 @@ async function handleInteraction(body, env, ctx) {
   const act = (payload.actions || [])[0] || {};
   if (payload.type !== "block_actions" || act.action_id !== "start") return new Response(""); // picking pages/date needs no reply
   const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
-  const chosen = ((v.pages && v.pages.selected_options) || []).map((o) => o.value);
+  const pv = (payload.state && payload.state.values && payload.state.values.pages && payload.state.values.pages.pages) || {};
+  const chosen = (pv.selected_options || []).map((o) => o.value);
   const days = Number((v.range && v.range.selected_option && v.range.selected_option.value) || 7);
   const iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
