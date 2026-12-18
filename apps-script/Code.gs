@@ -32,6 +32,16 @@ const PAGE_BY_CHANNEL = {
   'the-internet-club-campaigns': 'theinternet.club',
 };
 
+// The Fresh Indian Memes channel takes campaigns for 4 pages. The page is worked out from the
+// message text or any reply in the same thread; the whole thread gets the page(s) found.
+const FIM_CHANNEL = 'freshindianmemes-campaigns-dp';
+const FIM_PAGES = [
+  ['freshindianmemes', /fresh\s*indian\s*memes|freshindianmemes|\bfim\b/i],
+  ['sarcaxmind', /sarca?x?s?mind/i],
+  ['tandoorimemes', /tandoori/i],
+  ['totalchutzpa', /chutzpa|\btc\b/i],
+];
+
 const HEADERS = ['Key', 'Date & time (IST)', 'Channel', 'Page', 'From', 'Text', 'Instagram links',
   'Other links', 'Files', 'Thread', 'Is reply', 'Event', 'Slack link', 'Logged at'];
 
@@ -82,6 +92,7 @@ function appendRows(raw) {
       rows.push(buildRow(r, key));
     });
     if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
+    if (rows.some(x => x[2] === '#' + FIM_CHANNEL)) fixFimPages(sh);
     const props = PropertiesService.getScriptProperties();
     const maxTs = Math.max(Number(props.getProperty('LATEST_TS') || 0), ...raw.map(r => Number(r.ts) || 0));
     props.setProperty('LATEST_TS', String(maxTs));
@@ -269,6 +280,28 @@ function syncInfo() {
     latestMessage: latest ? fmt(new Date(latest * 1000)) : 'none yet',
     latestDate: latest ? Utilities.formatDate(new Date(latest * 1000), CONFIG.TZ, 'yyyy-MM-dd') : '',
   };
+}
+
+// Run by itself after new FIM rows arrive. Can also be run once from the editor to fix old rows.
+function fixFimPages(sh) {
+  sh = sh || sheet();
+  const last = sh.getLastRow();
+  if (last < 2) return;
+  const data = sh.getRange(2, 1, last - 1, 10).getValues(); // A..J
+  const groups = {};
+  data.forEach((r, i) => {
+    if (r[2] !== '#' + FIM_CHANNEL) return;
+    const ts = String(r[0]).split('|')[1];
+    const thread = String(r[9]).replace(/^'/, '') || ts;
+    (groups[thread] = groups[thread] || []).push(i);
+  });
+  const changes = [];
+  Object.values(groups).forEach(idx => {
+    const found = FIM_PAGES.filter(([, re]) => idx.some(i => re.test(String(data[i][5])))).map(([n]) => n);
+    const page = found.length ? found.join(' / ') : 'FIM channel – page not mentioned';
+    idx.forEach(i => { if (data[i][3] !== page) changes.push([i, page]); });
+  });
+  changes.forEach(([i, page]) => sh.getRange(i + 2, 4).setValue(page));
 }
 
 // Per page: when it was last backfilled, and the newest message the log has for it.
