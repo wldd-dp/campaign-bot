@@ -168,7 +168,8 @@ function reply(text) {
 function formBlocks(env, sel = [], days = 7, info = null) {
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
     .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
-  const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }));
+  const ranges = [{ text: { type: "plain_text", text: "Since last sync (till date)" }, value: "0" }]
+    .concat([7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) })));
   const box = (id, opts) => {
     const el = { type: "checkboxes", action_id: id, options: opts };
     const picked = opts.filter((o) => sel.includes(o.value));
@@ -192,12 +193,31 @@ function formBlocks(env, sel = [], days = 7, info = null) {
   return blocks;
 }
 
+// Replace the form in place: response_url first, chat.update as backup.
+async function redraw(env, payload, blocks) {
+  const msg = { text: "Recheck form", blocks };
+  try {
+    const r = await fetch(payload.response_url, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ replace_original: true, ...msg }) });
+    const j = await r.json().catch(() => ({ ok: r.ok }));
+    if (j.ok) return;
+  } catch (e) {}
+  const ch = payload.container && payload.container.channel_id, ts = payload.container && payload.container.message_ts;
+  if (ch && ts) {
+    const u = await slackApi(env, "chat.update", { channel: ch, ts, ...msg });
+    if (u.ok) return;
+    await slackApi(env, "chat.postMessage", { channel: ch, text: "Could not update the form: " + u.error });
+  }
+}
+
 // Info lines for the ticked pages, from the sheet.
 async function pageInfo(env, sel) {
   const ids = sel.includes("ALL") ? PAGES.map(([, id]) => id) : sel;
   if (!ids.length) return null;
   const res = await sendToSheet(env, { action: "status", channels: ids });
-  const per = (res && res.perChannel) || {};
+  if (!res || !res.ok) return ids.map((id) => ({ name: (PAGES.find(([, i]) => i === id) || [, , id])[2].replace(/ channel \(.*\)/, ""),
+    lastBackfill: "could not read the sheet", latestMessage: "-" }));
+  const per = res.perChannel || {};
   return ids.map((id) => {
     const name = (PAGES.find(([, i]) => i === id) || [, , id])[2].replace(/ channel \(.*\)/, "");
     const p = per[id] || {};
@@ -212,27 +232,35 @@ async function handleInteraction(body, env, ctx) {
   const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
   const pv = (payload.state && payload.state.values && payload.state.values.pages) || {};
   const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
-  const days = Number((v.range && v.range.selected_option && v.range.selected_option.value) || 7);
+  const rv = v.range && v.range.selected_option ? v.range.selected_option.value : "0";
+  const days = Number(rv);
   if (act.action_id === "pages1" || act.action_id === "pages2") {
     // Pages ticked/unticked: redraw the form with each ticked page's last sync.
     ctx.waitUntil((async () => {
-      const info = await pageInfo(env, chosen);
-      await fetch(payload.response_url, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ replace_original: true, text: "Recheck form", blocks: formBlocks(env, chosen, days, info) }) });
+      let info;
+      try { info = await pageInfo(env, chosen); } catch (e) { info = null; }
+      await redraw(env, payload, formBlocks(env, chosen, days, info));
     })());
     return new Response("");
   }
   if (act.action_id !== "start") return new Response("");
-  const iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+  let iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
   ctx.waitUntil((async () => {
     if (!chosen.length) return later(url, "Pick at least one page (or All pages), then press Start again.", false);
     const all = chosen.includes("ALL");
     const ids = all ? [] : chosen;
     const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => n);
+    if (days === 0) {
+      // Since last sync: start from the oldest "latest message" among the ticked pages.
+      const st = await sendToSheet(env, { action: "status", channels: all ? PAGES.map(([, id]) => id) : ids });
+      const dates = Object.values((st && st.perChannel) || {}).map((p) => p.latestDate).filter(Boolean).sort();
+      if (dates.length) iso = dates[0];
+      else iso = new Date(Date.now() + 5.5 * 3600 * 1000 - 7 * 86400000).toISOString().slice(0, 10);
+    }
     const dmy = iso.split("-").reverse().join("-");
     const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids.length ? ids : undefined });
-    await later(url, `*${names.join(", ")}* · last ${days / 7} week${days > 7 ? "s" : ""} (from ${dmy})\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
+    await later(url, `*${names.join(", ")}* · ${days ? `last ${days / 7} week${days > 7 ? "s" : ""}` : "since last sync"} (from ${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
   })());
   return new Response("");
 }

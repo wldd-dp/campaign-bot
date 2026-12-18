@@ -289,6 +289,7 @@ function perChannelInfo(ids) {
     res[id] = {
       lastBackfill: bf ? `from ${bf.from.split('-').reverse().join('-')}, done ${fmt(new Date(bf.finished))}` : '',
       latestMessage: latest[id] ? fmt(new Date(latest[id] * 1000)) : '',
+      latestDate: latest[id] ? Utilities.formatDate(new Date(latest[id] * 1000), CONFIG.TZ, 'yyyy-MM-dd') : '',
     };
   });
   return res;
