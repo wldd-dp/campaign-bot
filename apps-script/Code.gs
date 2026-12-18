@@ -46,7 +46,7 @@ function doPost(e) {
     return out({ ok: true, added: n });
   }
   if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels));
-  if (body.action === 'status') return out({ ok: true, status: backfillStatus() });
+  if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo() });
   return out({ ok: false, error: 'unknown action' });
 }
 
@@ -82,6 +82,9 @@ function appendRows(raw) {
       rows.push(buildRow(r, key));
     });
     if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
+    const props = PropertiesService.getScriptProperties();
+    const maxTs = Math.max(Number(props.getProperty('LATEST_TS') || 0), ...raw.map(r => Number(r.ts) || 0));
+    props.setProperty('LATEST_TS', String(maxTs));
     return rows.length;
   } finally {
     lock.releaseLock();
@@ -169,7 +172,8 @@ function channelName(id) {
 }
 
 // ---------------- backfill ----------------
-// Reads every channel the bot is in, from the start date to now, including all thread replies.
+// Reads every channel the bot is in, from the start date to now, including all thread replies,
+// plus any new replies (on/after the start date) in threads started up to 10 days before it.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
 function startBackfill(from, only) {
   const oldest = Math.floor(new Date(from + 'T00:00:00+05:30').getTime() / 1000);
@@ -184,8 +188,10 @@ function startBackfill(from, only) {
   const chans = only && only.length ? only.filter(id => member.includes(id)) : member;
   const missing = only && only.length ? only.filter(id => !member.includes(id)).map(id => '#' + channelName(id)) : [];
   if (!chans.length) return { ok: false, error: 'the bot is not in that channel yet (' + missing.join(', ') + '). Add it with /invite @Campaign Tracker.' };
-  const state = { from, oldest, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
-    names: chans.map(id => '#' + channelName(id)) };
+  // Also look at threads started up to 10 days earlier: people often reply late in old threads.
+  const scanFrom = oldest - 10 * 86400;
+  const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
+    names: chans.map(id => '#' + channelName(id)), all: !(only && only.length) };
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
   scheduleNext(5);
   return { ok: true, channels: chans.length, missing };
@@ -199,16 +205,19 @@ function runBackfill() {
   while (state.i < state.chans.length) {
     if (Date.now() - t0 > 4 * 60 * 1000) break;
     const ch = state.chans[state.i];
-    const j = slack('conversations.history', { channel: ch, oldest: state.oldest, limit: 100, cursor: state.cursor });
+    const from = state.scanFrom || state.oldest;
+    const j = slack('conversations.history', { channel: ch, oldest: from, limit: 100, cursor: state.cursor });
     const rows = [];
     (j.messages || []).forEach(m => {
       if (m.subtype && ['channel_join', 'channel_leave', 'bot_message'].includes(m.subtype)) return;
-      rows.push(fromMsg(ch, m));
-      if (m.reply_count) {
+      const isNew = Number(m.ts) >= state.oldest;
+      if (isNew) rows.push(fromMsg(ch, m));
+      // Older thread: only worth opening if it has a reply on/after the start date.
+      if (m.reply_count && (isNew || Number(m.latest_reply || 0) >= state.oldest)) {
         let rc = '';
         do {
           const r = slack('conversations.replies', { channel: ch, ts: m.ts, limit: 200, cursor: rc });
-          (r.messages || []).forEach(x => { if (x.ts !== m.ts) rows.push(fromMsg(ch, x)); });
+          (r.messages || []).forEach(x => { if (x.ts !== m.ts && Number(x.ts) >= state.oldest) rows.push(fromMsg(ch, x)); });
           rc = (r.response_metadata && r.response_metadata.next_cursor) || '';
           Utilities.sleep(1100);
         } while (rc);
@@ -224,6 +233,8 @@ function runBackfill() {
     state.done = true;
     state.finished = new Date().toISOString();
     props.setProperty('BACKFILL', JSON.stringify(state));
+    props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
+      pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     clearTriggers();
   } else {
     scheduleNext(60);
@@ -244,6 +255,19 @@ function backfillStatus() {
   if (s.done) return `Backfill from ${s.from}${which} finished: ${s.added} messages added from ${s.chans.length} channel(s).`;
   const now = s.names ? ' – now reading ' + s.names[s.i] : '';
   return `Backfill from ${s.from}${which} running: channel ${s.i + 1} of ${s.chans.length}${now}, ${s.added} messages added so far.`;
+}
+
+// Shown at the top of the backfill form in Slack.
+function syncInfo() {
+  const p = PropertiesService.getScriptProperties();
+  const fmt = d => Utilities.formatDate(d, CONFIG.TZ, 'd MMM yyyy, h:mm a');
+  const last = JSON.parse(p.getProperty('LAST_BACKFILL') || 'null');
+  const latest = Number(p.getProperty('LATEST_TS') || 0);
+  return {
+    lastBackfill: last ? `from ${last.from.split('-').reverse().join('-')} (${last.pages}), finished ${fmt(new Date(last.finished))}` : 'none yet',
+    latestMessage: latest ? fmt(new Date(latest * 1000)) : 'none yet',
+    latestDate: latest ? Utilities.formatDate(new Date(latest * 1000), CONFIG.TZ, 'yyyy-MM-dd') : '',
+  };
 }
 
 function scheduleNext(seconds) {

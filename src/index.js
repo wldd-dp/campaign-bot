@@ -27,6 +27,7 @@ export default {
 
     if (url.pathname === "/slack/events") return handleEvent(body, request, env, ctx);
     if (url.pathname === "/slack/commands") return handleCommand(body, env, ctx);
+    if (url.pathname === "/slack/interactions") return handleInteraction(body, env, ctx);
     return new Response("Not found", { status: 404 });
   },
 };
@@ -83,8 +84,16 @@ async function handleCommand(body, env, ctx) {
   const sub = (args[0] || "help").toLowerCase();
   const responseUrl = p.get("response_url");
 
+  if ((sub === "backfill" || sub === "fill" || sub === "read") && !args[1]) {
+    // The form needs the sheet's last-sync info, which can take a few seconds, so send it right after.
+    ctx.waitUntil((async () => {
+      await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: await formBlocks(env) }) });
+    })());
+    return reply("Opening the backfill form…");
+  }
   if (sub === "backfill") {
-    const shown = args[1] || "01-10-2026";
+    const shown = args[1];
     const from = toIsoDate(shown);
     if (!from) return reply("Use: /ctrack backfill DD-MM-YYYY  (e.g. /ctrack backfill 01-10-2026)");
     const pages = findPages(args.slice(2).join(" ").toLowerCase());
@@ -129,12 +138,12 @@ async function handleCommand(body, env, ctx) {
   return reply("Got it…");
 }
 
-async function later(responseUrl, text) {
+async function later(responseUrl, text, replace) {
   if (!responseUrl) return;
   await fetch(responseUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ response_type: "ephemeral", text }),
+    body: JSON.stringify(replace ? { replace_original: true, text } : { response_type: "ephemeral", text }),
   });
 }
 
@@ -152,6 +161,48 @@ function reply(text) {
   });
 }
 
+
+
+// ---------- backfill form (page multi-select + date picker + Start) ----------
+async function formBlocks(env) {
+  const res = await sendToSheet(env, { action: "status" });
+  const info = (res && res.info) || {};
+  const running = res && res.ok && /running/.test(res.status || "") ? `\n:hourglass: ${res.status}` : "";
+  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
+    .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.slice(0, 75) }, value: id })));
+  const initial = info.latestDate || new Date(Date.now() + 5.5 * 3600 * 1000 - 7 * 86400000).toISOString().slice(0, 10);
+  return [
+    { type: "section", text: { type: "mrkdwn", text:
+      `*Backfill campaign channels*\nLast backfill: ${info.lastBackfill || "unknown"}\nLatest message in log: ${info.latestMessage || "unknown"}${running}\n_Threads started up to 10 days before your date are also checked for new replies._` } },
+    { type: "actions", block_id: "pick", elements: [
+      { type: "multi_static_select", action_id: "pages", placeholder: { type: "plain_text", text: "Pick pages" }, options },
+      { type: "datepicker", action_id: "from", initial_date: initial, placeholder: { type: "plain_text", text: "From date" } },
+    ] },
+    { type: "actions", block_id: "go", elements: [
+      { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start backfill" } },
+    ] },
+  ];
+}
+
+async function handleInteraction(body, env, ctx) {
+  const payload = JSON.parse(new URLSearchParams(body).get("payload") || "{}");
+  const act = (payload.actions || [])[0] || {};
+  if (payload.type !== "block_actions" || act.action_id !== "start") return new Response(""); // picking pages/date needs no reply
+  const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
+  const chosen = ((v.pages && v.pages.selected_options) || []).map((o) => o.value);
+  const iso = v.from && v.from.selected_date;
+  const url = payload.response_url;
+  ctx.waitUntil((async () => {
+    if (!chosen.length || !iso) return later(url, "Pick at least one page and a date, then press Start again.", false);
+    const all = chosen.includes("ALL");
+    const ids = all ? [] : chosen;
+    const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => n);
+    const dmy = iso.split("-").reverse().join("-");
+    const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids.length ? ids : undefined });
+    await later(url, `*${names.join(", ")}* · from ${dmy}\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
+  })());
+  return new Response("");
+}
 
 // ---------- plain-language commands in a DM ----------
 // 1) Fixed rules first (free, exact on dates). 2) If they don't understand, Cloudflare AI.
@@ -202,15 +253,15 @@ async function handleDm(ev, env) {
     const forWhat = pages.ids.length ? ` for ${pages.names.join(", ")}` : " for all channels";
     return say(`Backfill from ${ai.date} (${pretty(ai.date)})${forWhat}? Reply *yes* to start.`);
   }
-  if (rule.action === "backfill" || ai.action === "backfill") {
-    return say("From which date? e.g. `backfill from 01/10/2026`");
+  if (rule.action === "backfill" || ai.action === "backfill" || /\b(fill|read|account)\b/.test(low)) {
+    return slackApi(env, "chat.postMessage", { channel: ev.channel, text: "Backfill form", blocks: await formBlocks(env) });
   }
   return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
 }
 
 function ruleParse(low) {
   const wantsStatus = /\b(status|progress|done\??|finished|kitna|kaha tak|how far)\b/.test(low);
-  const wantsData = /\b(backfill|back fill|get|fetch|pull|load|sync|import|bring|data|le aa|la do|nikal|bhar)\b/.test(low);
+  const wantsData = /\b(backfill|back fill|fill|read|get|fetch|pull|load|sync|import|bring|data|le aa|la do|nikal|bhar)\b/.test(low);
   const date = findDate(low);
   if (wantsData && !wantsStatus) return { action: "backfill", date };
   if (wantsStatus && !date) return { action: "status" };
