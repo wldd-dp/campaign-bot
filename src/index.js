@@ -88,7 +88,7 @@ async function handleCommand(body, env, ctx) {
     // The form needs the sheet's last-sync info, which can take a few seconds, so send it right after.
     ctx.waitUntil((async () => {
       await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: formBlocks(env) }) });
+        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: formBlocks(env, [], 7, await allInfo(env)) }) });
     })());
     return reply("Opening the recheck form…");
   }
@@ -164,8 +164,8 @@ function reply(text) {
 
 
 // ---------- backfill form (page multi-select + date picker + Start) ----------
-// The recheck form. Per-page sync info appears only after pages are ticked.
-function formBlocks(env, sel = [], days = 7, info = null) {
+// The recheck form. Each page shows its latest logged message and last backfill under its name.
+function formBlocks(env, sel = [], days = 7, per = null) {
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
     .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
   // Last 1–4 weeks, then this month and last month (from the 1st, till today). Changes by itself every month.
@@ -178,6 +178,15 @@ function formBlocks(env, sel = [], days = 7, info = null) {
   });
   const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }))
     .concat(months);
+  // Under each page name: when its latest message in the log is from, and its last backfill.
+  const short = (t) => (t || "").replace(/ \d{4},/, ",");
+  options.forEach((o) => {
+    if (!per || o.value === "ALL") return;
+    const p = per[o.value];
+    const d = !p ? "Sheet not readable right now" :
+      `Last msg: ${short(p.latestMessage) || "none yet"}` + (p.lastBackfill ? ` · backfill ${short(p.lastBackfill.split("done ")[1] || "")}` : "");
+    o.description = { type: "plain_text", text: d.slice(0, 75) };
+  });
   const box = (id, opts) => {
     const el = { type: "checkboxes", action_id: id, options: opts };
     const picked = opts.filter((o) => sel.includes(o.value));
@@ -188,10 +197,6 @@ function formBlocks(env, sel = [], days = 7, info = null) {
     { type: "section", text: { type: "mrkdwn", text: "*Recheck* – tick the pages" } },
     { type: "actions", block_id: "pages", elements: [box("pages1", options.slice(0, 6)), box("pages2", options.slice(6))] },
   ];
-  if (info && info.length) {
-    blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: info.map((x) =>
-      `*${x.name}* – last backfill: ${x.lastBackfill} · latest message in log: ${x.latestMessage}`).join("\n").slice(0, 2900) }] });
-  }
   blocks.push(
     { type: "section", block_id: "pick", text: { type: "mrkdwn", text: "*How far back*" },
       accessory: { type: "static_select", action_id: "range", initial_option: ranges.find((r) => r.value === String(days)) || ranges[0], options: ranges } },
@@ -224,6 +229,12 @@ async function redraw(env, payload, blocks) {
   }
 }
 
+// Sync info for every page, from the sheet (null if the sheet can't be read).
+async function allInfo(env) {
+  const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
+  return res && res.ok ? res.perChannel || {} : null;
+}
+
 // Info lines for the ticked pages, from the sheet.
 async function pageInfo(env, sel) {
   const ids = sel.includes("ALL") ? PAGES.map(([, id]) => id) : sel;
@@ -249,15 +260,6 @@ async function handleInteraction(body, env, ctx) {
   const rv = v.range && v.range.selected_option ? v.range.selected_option.value : "7";
   const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
   const days = monthStart ? rv : Number(rv);
-  if (act.action_id === "pages1" || act.action_id === "pages2") {
-    // Pages ticked/unticked: redraw the form with each ticked page's last sync.
-    ctx.waitUntil((async () => {
-      let info;
-      try { info = await pageInfo(env, chosen); } catch (e) { info = null; }
-      await redraw(env, payload, formBlocks(env, chosen, days, info));
-    })());
-    return new Response("");
-  }
   if (act.action_id !== "start") return new Response("");
   let iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
@@ -332,7 +334,7 @@ async function handleDm(ev, env) {
 
 async function postForm(env, channel, say) {
   let blocks;
-  try { blocks = formBlocks(env); } catch (e) { return say("Could not build the recheck form: " + e.message); }
+  try { blocks = formBlocks(env, [], 7, await allInfo(env)); } catch (e) { return say("Could not build the recheck form: " + e.message); }
   const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck form", blocks });
   if (!r.ok) {
     const why = (r.response_metadata && r.response_metadata.messages || []).join("; ");
