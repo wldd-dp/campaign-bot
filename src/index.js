@@ -247,6 +247,8 @@ async function handleDm(ev, env) {
   const pages = findPages(low);
   if (rule.action === "status") return status(env, say);
   if (rule.action === "backfill" && rule.date) return startBackfill(env, rule.date, say, pages);
+  // Just "backfill" / "recheck" / "fill" with no date → show the form straight away (no AI guess).
+  if (rule.action === "backfill" || /\b(recheck|re-check|fill|read|account)\b/.test(low)) return postForm(env, ev.channel, say);
 
   const ai = await aiParse(env, text);
   if (ai.action === "status") return status(env, say);
@@ -255,9 +257,20 @@ async function handleDm(ev, env) {
     return say(`Backfill from ${ai.date} (${pretty(ai.date)})${forWhat}? Reply *yes* to start.`);
   }
   if (rule.action === "backfill" || ai.action === "backfill" || /\b(recheck|re-check|fill|read|account)\b/.test(low)) {
-    return slackApi(env, "chat.postMessage", { channel: ev.channel, text: "Backfill form", blocks: await formBlocks(env) });
+    return postForm(env, ev.channel, say);
   }
   return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
+}
+
+async function postForm(env, channel, say) {
+  let blocks;
+  try { blocks = await formBlocks(env); } catch (e) { return say("Could not build the recheck form: " + e.message); }
+  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck form", blocks });
+  if (!r.ok) {
+    const why = (r.response_metadata && r.response_metadata.messages || []).join("; ");
+    return say(`Could not show the recheck form (Slack said: ${r.error}${why ? " – " + why : ""}). You can still type: \`backfill 01-12-2026 tim\``);
+  }
+  return r;
 }
 
 function ruleParse(low) {
