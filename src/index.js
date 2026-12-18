@@ -85,12 +85,10 @@ async function handleCommand(body, env, ctx) {
   const responseUrl = p.get("response_url");
 
   if (["backfill", "fill", "read", "recheck", "check"].includes(sub) && !args[1]) {
-    // The form needs the sheet's last-sync info, which can take a few seconds, so send it right after.
-    ctx.waitUntil((async () => {
-      await fetch(responseUrl, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ response_type: "ephemeral", text: "Backfill form", blocks: formBlocks(env, [], 7, await allInfo(env)) }) });
-    })());
-    return reply("Opening the recheck form…");
+    // Slash commands come with a trigger_id, so the pop-up opens straight away.
+    const r = await openModal(env, ctx, p.get("trigger_id"), { response_url: responseUrl });
+    if (r.ok) return new Response("");
+    return reply("Could not open the recheck pop-up. Type: `/ctrack backfill 01-12-2026 tim`");
   }
   if (sub === "backfill") {
     const shown = args[1];
@@ -164,46 +162,60 @@ function reply(text) {
 
 
 // ---------- backfill form (page multi-select + date picker + Start) ----------
-// The recheck form. Each page shows its latest logged message under its name.
-function formBlocks(env, sel = [], days = 7, per = null) {
-  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
-    .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
-  // Last 1–4 weeks, then this month and last month (from the 1st, till today). Changes by itself every month.
+// ---------- recheck pop-up (Slack modal) ----------
+// Messages can't hold a reliable multi-page picker, so the form opens as a pop-up.
+const pageLabel = (name) => name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)");
+
+function launcher() {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*Recheck campaign channels*" },
+      accessory: { type: "button", action_id: "open", style: "primary", text: { type: "plain_text", text: "Choose pages" } } },
+  ];
+}
+
+function rangeOptions() {
   const now = new Date(Date.now() + 5.5 * 3600 * 1000);
   const months = [0, 1].map((k) => {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
     const name = d.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
-    return { text: { type: "plain_text", text: k ? `${name} + ${now.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} (1 ${name.slice(0, 3)} – today)` : `${name} (1 ${name.slice(0, 3)} – today)` },
-      value: "m" + d.toISOString().slice(0, 10) };
+    const label = k ? `${name} + ${now.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} (1 ${name.slice(0, 3)} – today)` : `${name} (1 ${name.slice(0, 3)} – today)`;
+    return { text: { type: "plain_text", text: label }, value: "m" + d.toISOString().slice(0, 10) };
   });
-  const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }))
-    .concat(months);
-  // Under each page name: when its latest message in the log is from.
+  return [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) })).concat(months);
+}
+
+function modalView(per, meta) {
   const short = (t) => (t || "").replace(/ \d{4},/, ",");
-  options.forEach((o) => {
-    if (!per || o.value === "ALL") return;
-    const p = per[o.value];
-    const d = !p ? "Sheet not readable right now" :
-      `Last msg: ${short(p.latestMessage) || "none yet"}`;
-    o.description = { type: "plain_text", text: d.slice(0, 75) };
-  });
-  const box = (id, opts) => {
-    const el = { type: "checkboxes", action_id: id, options: opts };
-    const picked = opts.filter((o) => sel.includes(o.value));
-    if (picked.length) el.initial_options = picked;
-    return el;
+  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(PAGES.map(([, id, name]) => {
+    const p = per && per[id];
+    const tail = per ? ` · last msg ${p && p.latestMessage ? short(p.latestMessage) : "none yet"}` : "";
+    return { text: { type: "plain_text", text: (pageLabel(name) + tail).slice(0, 75) }, value: id };
+  }));
+  const ranges = rangeOptions();
+  return {
+    type: "modal", callback_id: "recheck", private_metadata: JSON.stringify(meta || {}),
+    title: { type: "plain_text", text: "Recheck" },
+    submit: { type: "plain_text", text: "Start recheck" },
+    close: { type: "plain_text", text: "Cancel" },
+    blocks: [
+      { type: "input", block_id: "pages", label: { type: "plain_text", text: "Pages" },
+        element: { type: "multi_static_select", action_id: "pages", placeholder: { type: "plain_text", text: "Pick one or more" }, options } },
+      { type: "input", block_id: "range", label: { type: "plain_text", text: "How far back" },
+        element: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+    ].concat(per ? [] : [{ type: "context", elements: [{ type: "mrkdwn", text: "_Loading last message dates…_" }] }]),
   };
-  const blocks = [
-    { type: "section", text: { type: "mrkdwn", text: "*Recheck* – tick the pages" } },
-    { type: "actions", block_id: "pages", elements: [box("pages1", options.slice(0, 6)), box("pages2", options.slice(6))] },
-  ];
-  blocks.push(
-    { type: "section", block_id: "pick", text: { type: "mrkdwn", text: "*How far back*" },
-      accessory: { type: "static_select", action_id: "range", initial_option: ranges.find((r) => r.value === String(days)) || ranges[0], options: ranges } },
-    { type: "actions", block_id: "go", elements: [
-      { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start recheck" } },
-    ] });
-  return blocks;
+}
+
+// Open the pop-up at once (Slack allows only 3 s), then fill in each page's last message date.
+async function openModal(env, ctx, triggerId, meta) {
+  const r = await slackApi(env, "views.open", { trigger_id: triggerId, view: modalView(null, meta) });
+  if (!r.ok) return r;
+  ctx.waitUntil((async () => {
+    const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
+    const per = res && res.ok ? res.perChannel || {} : null;
+    if (per) await slackApi(env, "views.update", { view_id: r.view.id, hash: r.view.hash, view: modalView(per, meta) });
+  })());
+  return r;
 }
 
 // "17 Dec 2026, 9:02 PM" → "2026-12-17"
@@ -212,68 +224,44 @@ function msgDate(t) {
   return m ? `${m[3]}-${String(MONTHS[m[2].toLowerCase()]).padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
 }
 
-// Replace the form in place: response_url first, chat.update as backup.
-async function redraw(env, payload, blocks) {
-  const msg = { text: "Recheck form", blocks };
-  try {
-    const r = await fetch(payload.response_url, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ replace_original: true, ...msg }) });
-    const j = await r.json().catch(() => ({ ok: r.ok }));
-    if (j.ok) return;
-  } catch (e) {}
-  const ch = payload.container && payload.container.channel_id, ts = payload.container && payload.container.message_ts;
-  if (ch && ts) {
-    const u = await slackApi(env, "chat.update", { channel: ch, ts, ...msg });
-    if (u.ok) return;
-    await slackApi(env, "chat.postMessage", { channel: ch, text: "Could not update the form: " + u.error });
-  }
-}
-
-// Sync info for every page, from the sheet (null if the sheet can't be read).
-async function allInfo(env) {
-  const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
-  return res && res.ok ? res.perChannel || {} : null;
-}
-
-// Info lines for the ticked pages, from the sheet.
-async function pageInfo(env, sel) {
-  const ids = sel.includes("ALL") ? PAGES.map(([, id]) => id) : sel;
-  if (!ids.length) return null;
-  const res = await sendToSheet(env, { action: "status", channels: ids });
-  if (!res || !res.ok) return ids.map((id) => ({ name: (PAGES.find(([, i]) => i === id) || [, , id])[2].replace(/ channel \(.*\)/, ""),
-    lastBackfill: "could not read the sheet", latestMessage: "-" }));
-  const per = res.perChannel || {};
-  return ids.map((id) => {
-    const name = (PAGES.find(([, i]) => i === id) || [, , id])[2].replace(/ channel \(.*\)/, "");
-    const p = per[id] || {};
-    return { name, lastBackfill: p.lastBackfill || "not known", latestMessage: p.latestMessage || "none yet" };
-  });
-}
-
 async function handleInteraction(body, env, ctx) {
   const payload = JSON.parse(new URLSearchParams(body).get("payload") || "{}");
-  const act = (payload.actions || [])[0] || {};
-  if (payload.type !== "block_actions") return new Response("");
-  const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
-  const pv = (payload.state && payload.state.values && payload.state.values.pages) || {};
-  const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
-  const rv = v.range && v.range.selected_option ? v.range.selected_option.value : "7";
-  const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
-  const days = monthStart ? rv : Number(rv);
-  if (act.action_id !== "start") return new Response("");
-  let iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
-  const url = payload.response_url;
-  ctx.waitUntil((async () => {
-    if (!chosen.length) return later(url, "Pick at least one page (or All pages), then press Start again.", false);
-    const all = chosen.includes("ALL");
-    // "All pages" = every campaign channel in the list (channels the bot isn't in yet are skipped and named).
-    const ids = all ? PAGES.map(([, id]) => id) : chosen;
-    const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => n);
-    const dmy = iso.split("-").reverse().join("-");
-    const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids });
-    await later(url, `*${names.join(", ")}* · ${monthStart ? "month range" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (from ${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
-  })());
+  if (payload.type === "block_actions") {
+    const act = (payload.actions || [])[0] || {};
+    if (act.action_id === "open") {
+      const ch = (payload.container && payload.container.channel_id) || (payload.channel && payload.channel.id);
+      const r = await openModal(env, ctx, payload.trigger_id, { channel: ch });
+      if (!r.ok && ch) ctx.waitUntil(slackApi(env, "chat.postMessage", { channel: ch, text: "Could not open the recheck pop-up: " + r.error }));
+    }
+    return new Response("");
+  }
+  if (payload.type === "view_submission" && payload.view && payload.view.callback_id === "recheck") {
+    const vals = payload.view.state.values;
+    const chosen = ((vals.pages && vals.pages.pages.selected_options) || []).map((o) => o.value);
+    if (!chosen.length) return json({ response_action: "errors", errors: { pages: "Pick at least one page." } });
+    const rv = (vals.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
+    const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
+    const days = monthStart ? 0 : Number(rv);
+    const iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+    const meta = JSON.parse(payload.view.private_metadata || "{}");
+    ctx.waitUntil((async () => {
+      const all = chosen.includes("ALL");
+      const ids = all ? PAGES.map(([, id]) => id) : chosen;
+      const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
+      const dmy = iso.split("-").reverse().join("-");
+      const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids });
+      const text = `*${names.join(", ")}* · ${monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime.");
+      if (meta.response_url) await later(meta.response_url, text, false);
+      else if (meta.channel) await slackApi(env, "chat.postMessage", { channel: meta.channel, text });
+      else await slackApi(env, "chat.postMessage", { channel: payload.user.id, text });
+    })());
+    return new Response("");
+  }
   return new Response("");
+}
+
+function json(obj) {
+  return new Response(JSON.stringify(obj), { headers: { "content-type": "application/json" } });
 }
 
 // ---------- plain-language commands in a DM ----------
@@ -334,13 +322,8 @@ async function handleDm(ev, env) {
 }
 
 async function postForm(env, channel, say) {
-  let blocks;
-  try { blocks = formBlocks(env, [], 7, await allInfo(env)); } catch (e) { return say("Could not build the recheck form: " + e.message); }
-  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck form", blocks });
-  if (!r.ok) {
-    const why = (r.response_metadata && r.response_metadata.messages || []).join("; ");
-    return say(`Could not show the recheck form (Slack said: ${r.error}${why ? " – " + why : ""}). You can still type: \`backfill 01-12-2026 tim\``);
-  }
+  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck campaign channels", blocks: launcher() });
+  if (!r.ok) return say(`Could not show the recheck button (Slack said: ${r.error}). You can still type: \`backfill 01-12-2026 tim\``);
   return r;
 }
 
