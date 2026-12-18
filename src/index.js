@@ -169,13 +169,16 @@ async function formBlocks(env) {
   const info = (res && res.info) || {};
   const running = res && res.ok && /running/.test(res.status || "") ? `\n:hourglass: ${res.status}` : "";
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }]
-    .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.slice(0, 75) }, value: id })));
+    .concat(PAGES.map(([, id, name]) => ({ text: { type: "plain_text", text: name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)").slice(0, 75) }, value: id })));
   const ranges = [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) }));
   return [
     { type: "section", text: { type: "mrkdwn", text:
       `*Recheck campaign channels*\nLast backfill: ${info.lastBackfill || "unknown"}\nLatest message in log: ${info.latestMessage || "unknown"}${running}\n_Threads started up to 10 days before that are also checked for new replies. Already-logged messages are skipped._` } },
-    { type: "section", block_id: "pages", text: { type: "mrkdwn", text: "*Pages*" },
-      accessory: { type: "multi_static_select", action_id: "pages", placeholder: { type: "plain_text", text: "Pick pages" }, options } },
+    { type: "section", text: { type: "mrkdwn", text: "*Pages* (tick one or more)" } },
+    { type: "actions", block_id: "pages", elements: [
+      { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
+      { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
+    ] },
     { type: "section", block_id: "pick", text: { type: "mrkdwn", text: "*How far back*" },
       accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
     { type: "actions", block_id: "go", elements: [
@@ -189,8 +192,8 @@ async function handleInteraction(body, env, ctx) {
   const act = (payload.actions || [])[0] || {};
   if (payload.type !== "block_actions" || act.action_id !== "start") return new Response(""); // picking pages/date needs no reply
   const v = (payload.state && payload.state.values && payload.state.values.pick) || {};
-  const pv = (payload.state && payload.state.values && payload.state.values.pages && payload.state.values.pages.pages) || {};
-  const chosen = (pv.selected_options || []).map((o) => o.value);
+  const pv = (payload.state && payload.state.values && payload.state.values.pages) || {};
+  const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
   const days = Number((v.range && v.range.selected_option && v.range.selected_option.value) || 7);
   const iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
   const url = payload.response_url;
