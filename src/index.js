@@ -221,21 +221,26 @@ async function handleInteraction(body, env, ctx) {
       const url = payload.response_url;
       const kind = act.selected_option && act.selected_option.value;
       ctx.waitUntil((async () => {
-        const blocks = kind === "whatsapp" ? waFormBlocks() : await slackFormBlocks(env);
+        if (kind === "whatsapp") return later(url, "*WhatsApp chat*\nUpload the chat here 👇", true);
+        const blocks = await slackFormBlocks(env);
         await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ replace_original: true, text: kind === "whatsapp" ? "WhatsApp chat" : "Pages", blocks }) });
+          body: JSON.stringify({ replace_original: true, text: "Pages", blocks }) });
       })());
       return new Response("");
     }
-    if (act.action_id === "wa_next") {
+    if (act.action_id === "wa_start") {
       const vals = (payload.state && payload.state.values) || {};
       const rv = (vals.range && vals.range.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
       const r = rangeFrom(rv);
+      const job = JSON.parse(act.value || "{}");
       const url = payload.response_url;
+      const user = payload.user && payload.user.id;
       ctx.waitUntil((async () => {
-        const res = await sendToSheet(env, { action: "waPending", user: payload.user && payload.user.id, from: r.iso });
-        if (!res || !res.ok) return later(url, "Could not save the choice: " + ((res && res.error) || "the sheet did not answer"), false);
-        await later(url, `*WhatsApp chat* · from ${r.dmy}\nUpload the chat here 👇`, true);
+        await sendToSheet(env, { action: "waPending", user, from: r.iso });
+        const res = await sendToSheet(env, { action: "whatsapp", files: job.f || [], user, channel: job.c });
+        if (!res || !res.ok) return later(url, "Could not start: " + ((res && res.error) || "the sheet did not answer"), true);
+        const names = (job.f || []).map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "").replace(/^WhatsApp Chat (with|-)\s*/i, "") + "*").join(", ");
+        await later(url, `Started reading ${names} · from ${r.dmy}.\nI'll message you when it's done.`, true);
       })());
       return new Response("");
     }
@@ -306,9 +311,16 @@ async function handleUpload(ev, env) {
   const files = ev.files.filter((f) => /whatsapp|\.txt$|\.zip$/i.test(f.name || ""))
     .map((f) => ({ id: f.id, name: f.name, url: f.url_private_download || f.url_private }));
   if (!files.length) return say("I only read WhatsApp chat exports (.zip or .txt). Export the group chat *without media* and upload it here.");
-  const res = await sendToSheet(env, { action: "whatsapp", files, user: ev.user, channel: ev.channel });
-  if (!res || !res.ok) return say("Could not start reading the chat: " + ((res && res.error) || "the sheet did not answer"));
-  return say(`Got it – reading ${files.map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "") + "*").join(", ")}. I'll message you when it's done.`);
+  const ranges = rangeOptions();
+  const value = JSON.stringify({ f: files, c: ev.channel });
+  if (value.length > 2000) return say("That's too many files at once – please upload up to 6 chats at a time.");
+  const r = await slackApi(env, "chat.postMessage", { channel: ev.channel, text: "How far back?", blocks: [
+    { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back?*" },
+      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+    { type: "actions", block_id: "go", elements: [
+      { type: "button", action_id: "wa_start", style: "primary", text: { type: "plain_text", text: "Start" }, value } ] },
+  ] });
+  if (!r.ok) return say("Could not show the options (Slack said: " + r.error + ").");
 }
 
 // The DM understands two words: "backfill" (opens the form) and "status".
