@@ -34,7 +34,8 @@
         "users:read",
         "commands",
         "im:history",
-        "chat:write"
+        "chat:write",
+        "files:read"
       ]
     }
   },

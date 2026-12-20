@@ -44,6 +44,11 @@ async function handleEvent(body, request, env, ctx) {
   const ev = data.event || {};
   if (data.type === "event_callback" && ev.type === "message" && ev.channel_type === "im") {
     // A DM to the bot = a command. Ignore the bot's own messages and edits.
+    // A WhatsApp export uploaded in the DM → the sheet reads it.
+    if (!ev.bot_id && ev.subtype === "file_share" && (ev.files || []).length) {
+      ctx.waitUntil(handleUpload(ev, env));
+      return new Response("ok");
+    }
     if (!ev.bot_id && !ev.subtype && ev.text) ctx.waitUntil(handleDm(ev, env));
     return new Response("ok");
   }
@@ -309,6 +314,16 @@ function findPages(low) {
 }
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+async function handleUpload(ev, env) {
+  const say = (t) => slackApi(env, "chat.postMessage", { channel: ev.channel, text: t });
+  const files = ev.files.filter((f) => /whatsapp|\.txt$|\.zip$/i.test(f.name || ""))
+    .map((f) => ({ id: f.id, name: f.name, url: f.url_private_download || f.url_private }));
+  if (!files.length) return say("I only read WhatsApp chat exports (.zip or .txt). Export the group chat *without media* and upload it here.");
+  const res = await sendToSheet(env, { action: "whatsapp", files, user: ev.user, channel: ev.channel });
+  if (!res || !res.ok) return say("Could not start reading the chat: " + ((res && res.error) || "the sheet did not answer"));
+  return say(`Got it – reading ${files.map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "") + "*").join(", ")}. I'll message you when it's done.`);
+}
 
 async function handleDm(ev, env) {
   const text = ev.text.trim();
