@@ -62,7 +62,7 @@ function doPost(e) {
     PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, body.from || '');
     return out({ ok: true });
   }
-  if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
+  if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
 
@@ -210,6 +210,7 @@ function startBackfill(from, only, notify) {
   const scanFrom = oldest - 10 * 86400;
   const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
     names: chans.map(id => '#' + channelName(id)), all: !(only && only.length), notify: notify || '' };
+  state.hid = addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, state: 'running' });
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
   scheduleNext(5);
   return { ok: true, channels: chans.length, missing };
@@ -249,6 +250,7 @@ function runBackfill() {
   }
   if (state.i >= state.chans.length) {
     state.done = true;
+    if (state.hid) updateHistory(state.hid, { state: 'done', finished: new Date().toISOString(), result: state.added + ' new messages' });
     state.finished = new Date().toISOString();
     props.setProperty('BACKFILL', JSON.stringify(state));
     props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
@@ -417,6 +419,40 @@ function waSheet() {
   return sh;
 }
 
+// ---------- backfill history (what "status" shows: the last 3) ----------
+function history() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('HISTORY') || '[]'); }
+function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-10))); }
+function addHistory(e) {
+  const h = history(); e.id = String(Date.now()); e.started = new Date().toISOString(); h.push(e); saveHistory(h); return e.id;
+}
+function updateHistory(id, patch) {
+  const h = history(); const e = h.find(x => x.id === id); if (!e) return; Object.assign(e, patch); saveHistory(h);
+}
+function historyStatus() {
+  const fmt = iso => Utilities.formatDate(new Date(iso), CONFIG.TZ, 'd MMM, h:mm a');
+  const dmy = d => d ? d.split('-').reverse().join('-') : '';
+  const bf = JSON.parse(PropertiesService.getScriptProperties().getProperty('BACKFILL') || '{}');
+  const lines = history().slice(-3).reverse().map((e, i) => {
+    let st;
+    if (e.state === 'done') st = '✅ done ' + fmt(e.finished) + (e.result ? ' – ' + e.result : '');
+    else if (e.state === 'failed') st = '❌ failed – ' + (e.result || '');
+    else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – channel ' + (bf.i + 1) + ' of ' + bf.chans.length + ', ' + bf.added + ' messages so far';
+    else st = '⏳ running (started ' + fmt(e.started) + ')';
+    return (i + 1) + '. *' + e.kind + '* · ' + e.what + (e.from ? ' · from ' + dmy(e.from) : '') + '\n     ' + st;
+  });
+  const q = JSON.parse(PropertiesService.getScriptProperties().getProperty('WA_QUEUE') || '[]');
+  if (q.length) lines.unshift('• WhatsApp chat waiting to start (within a minute)');
+  return lines.length ? '*Last backfills*\n' + lines.join('\n') : 'No backfills yet.';
+}
+
+function setWaStatus(t) { PropertiesService.getScriptProperties().setProperty('WA_STATUS', t); }
+function waStatus() {
+  const p = PropertiesService.getScriptProperties();
+  const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
+  if (q.length) return 'WhatsApp: ' + q.map(j => j.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ')).join(', ') + ' – waiting to start (starts within a minute).';
+  return 'WhatsApp: ' + (p.getProperty('WA_STATUS') || 'no chat uploaded yet.');
+}
+
 function queueWhatsApp(body) {
   const p = PropertiesService.getScriptProperties();
   const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
@@ -434,11 +470,16 @@ function runWhatsApp() {
   const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
   p.deleteProperty('WA_QUEUE');
   q.forEach(job => {
+    const nm = job.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ');
+    setWaStatus('reading ' + nm);
+    const hid = addHistory({ kind: 'WhatsApp', what: nm, from: job.from || '', state: 'running' });
+    let newMsgs = 0;
     const lines = [];
     const groups = [];
     job.files.forEach(f => {
       try {
         const r = readWhatsAppFile(f, job.from);
+        newMsgs += r.added;
         groups.push(r.group);
         lines.push(`*${r.group}*${job.from ? ' (from ' + job.from.split('-').reverse().join('-') + ')' : ''}: ${r.read} messages read, ${r.added} new`);
       } catch (e) { lines.push(`*${f.name}*: could not read it (${e.message})`); }
@@ -455,6 +496,9 @@ function runWhatsApp() {
         summary += `\n• ${g}: ${inRange.length} requests since ${since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
       });
     } catch (e) { summary = '\nCould not rebuild Smart requests: ' + e.message; }
+    setWaStatus(nm + ' finished');
+    updateHistory(hid, { state: 'done', finished: new Date().toISOString(),
+      result: newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '') });
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary + '\nSee the *Smart requests* tab.' }); } catch (e) {}
     }
