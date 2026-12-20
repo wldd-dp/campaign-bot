@@ -271,7 +271,7 @@ async function handleInteraction(body, env, ctx) {
       ctx.waitUntil((async () => {
         const res = await sendToSheet(env, { action: "waPending", user: payload.user && payload.user.id, from: r.iso });
         if (!res || !res.ok) return later(url, "Could not save the choice: " + ((res && res.error) || "the sheet did not answer"), false);
-        await later(url, `*WhatsApp chat* · ${r.label} (${r.dmy} till now)\nNow upload the chat export here – in WhatsApp: group ⋮ → More → Export chat → *Without media*, then drop the .zip in this DM.`, true);
+        await later(url, `*WhatsApp chat* · from ${r.dmy}\nUpload the chat here 👇`, true);
       })());
       return new Response("");
     }
