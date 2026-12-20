@@ -12,6 +12,7 @@
 const CONFIG = {
   SHARED_SECRET: 'PASTE_SHARED_SECRET_HERE',  // same value as SHARED_SECRET in Cloudflare
   SLACK_BOT_TOKEN: 'PASTE_xoxb_TOKEN_HERE',   // Bot User OAuth Token of the Campaign Tracker app
+  SCRAPE_KEY: 'PASTE_SCRAPECREATORS_KEY_HERE', // ScrapeCreators API key: real post type, post time and page from Instagram
   WORKSPACE: 'wldd-world',
   TAB: 'Slack log',
   TZ: 'Asia/Kolkata',
@@ -372,6 +373,7 @@ function buildSmartTab() {
   const last = log.getLastRow();
   const rows = last > 1 ? log.getRange(2, 1, last - 1, 12).getValues().map(r => r.map(String)) : [];
   const res = SMART.build(rows, { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS });
+  try { enrichFromInstagram(res.requests); } catch (e) { Logger.log('Instagram lookup: ' + e); }
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SMART_TAB);
   if (!sh) { sh = ss.insertSheet(SMART_TAB); sh.setFrozenRows(1); }
@@ -381,6 +383,64 @@ function buildSmartTab() {
   sh.getRange(1, 1, 1, SMART_HEADERS.length).setValues([SMART_HEADERS]);
   if (out.length) sh.getRange(2, 1, out.length, SMART_HEADERS.length).setValues(out);
   return out.length;
+}
+
+// ---------- Instagram lookup (ScrapeCreators) ----------
+// For every live post/reel link: real type (Carousel / Reel / Post), real post time and the account it is on.
+// Each link is looked up once and kept in the "IG cache" tab, so credits are spent only on new links.
+const IG_CACHE_TAB = 'IG cache';
+const IG_MAX_LOOKUPS = 60; // per run (time limit); the rest are done on the next run
+
+function igCache() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(IG_CACHE_TAB);
+  if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.getRange(1, 1, 1, 5).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at']]); sh.setFrozenRows(1); }
+  const last = sh.getLastRow();
+  const map = {};
+  if (last > 1) sh.getRange(2, 1, last - 1, 4).getValues().forEach(r => { map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3] }; });
+  return { sh, map };
+}
+
+function igLookup(url) {
+  const res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?trim=true&url=' + encodeURIComponent(url), {
+    headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) return null;
+  const j = JSON.parse(res.getContentText());
+  const m = j && j.data && j.data.xdt_shortcode_media;
+  if (!m) return { type: 'Not found', at: '', user: '' };
+  const kids = m.edge_sidecar_to_children && m.edge_sidecar_to_children.edges;
+  const type = kids && kids.length ? 'Carousel' : (m.is_video || m.video_url || m.product_type === 'clips' ? 'Reel' : 'Post');
+  const at = m.taken_at_timestamp ? Utilities.formatDate(new Date(m.taken_at_timestamp * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '';
+  return { type, at, user: (m.owner && m.owner.username) || '' };
+}
+
+function enrichFromInstagram(requests) {
+  if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
+  const { sh, map } = igCache();
+  const add = [];
+  let calls = 0;
+  requests.forEach(o => {
+    const c = SMART.igCode(o.live || '');
+    if (!c || c.kind === 'story') return;
+    let info = map[c.code];
+    if (!info && calls < IG_MAX_LOOKUPS) {
+      calls++;
+      info = igLookup(c.url);
+      if (info) { map[c.code] = info; add.push([c.code, info.type, "'" + info.at, info.user, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')]); }
+      Utilities.sleep(300);
+    }
+    if (!info || info.type === 'Not found') { if (info) o.why += '; Instagram: post not found (deleted or private?)'; return; }
+    o.deliverable = info.type;
+    if (info.at) o.post = info.at;
+    o.why += '; type + post time from Instagram';
+    const pages = String(o.page || '').split(/\s*\/\s*/);
+    if (info.user && !pages.includes(info.user)) {
+      o.why += '; ⚠ live on @' + info.user + ', not ' + o.page;
+      if (PAGE_USERS.includes(info.user) && pages.length > 1) o.page = info.user; // FIM channel: Instagram tells the exact page
+    }
+  });
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
 }
 
 function markSmartDirty() {
