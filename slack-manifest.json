@@ -13,8 +13,8 @@
       {
         "command": "/ctrack",
         "url": "https://campaign-bot.ritiksahu-dbb.workers.dev/slack/commands",
-        "description": "Backfill or check status of the campaign log",
-        "usage_hint": "backfill DD-MM-YYYY | status",
+        "description": "Backfill or check status",
+        "usage_hint": "backfill | status",
         "should_escape": false
       }
     ],

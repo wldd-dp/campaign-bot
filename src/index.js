@@ -89,22 +89,11 @@ async function handleCommand(body, env, ctx) {
   const sub = (args[0] || "help").toLowerCase();
   const responseUrl = p.get("response_url");
 
-  if (["backfill", "fill", "read", "recheck", "check"].includes(sub) && !args[1]) {
-    // Send the page list to the person's DM with the bot; they reply there with numbers.
+  // Two commands only: /ctrack backfill (form arrives in the bot DM) and /ctrack status.
+  if (sub === "backfill") {
     const uid = p.get("user_id");
     ctx.waitUntil(postForm(env, uid, (t) => slackApi(env, "chat.postMessage", { channel: uid, text: t })));
-    return reply("I've sent you the page list in my DM (Apps → Campaign Tracker). Reply there with the page numbers.");
-  }
-  if (sub === "backfill") {
-    const shown = args[1];
-    const from = toIsoDate(shown);
-    if (!from) return reply("Use: /ctrack backfill DD-MM-YYYY  (e.g. /ctrack backfill 01-10-2026)");
-    const pages = findPages(args.slice(2).join(" ").toLowerCase());
-    ctx.waitUntil((async () => {
-      const res = await sendToSheet(env, { action: "startBackfill", from, channels: pages.ids.length ? pages.ids : undefined, notify: p.get("user_id") });
-      await later(responseUrl, backfillMsg(res, shown, "It runs in the background; check with /ctrack status."));
-    })());
-    return reply(`Starting backfill from ${shown}${pages.ids.length ? " for " + pages.names.join(", ") : " for all channels"}…`);
+    return reply("Sent you the backfill form in my DM (Apps → Campaign Tracker).");
   }
   if (sub === "status") {
     ctx.waitUntil((async () => {
@@ -113,32 +102,7 @@ async function handleCommand(body, env, ctx) {
     })());
     return reply("Checking…");
   }
-  // Anything else: understand it as plain language (rules first, then Cloudflare AI).
-  const text = (p.get("text") || "").trim();
-  if (!text || sub === "help") return reply("Try: `/ctrack get data from 01/10/2026` or `/ctrack status`");
-  ctx.waitUntil((async () => {
-    const rule = ruleParse(text.toLowerCase());
-    if (rule.action === "status") {
-      const res = await sendToSheet(env, { action: "status" });
-      return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
-    }
-    const pages = findPages(text.toLowerCase());
-    if (rule.action === "backfill" && rule.date) {
-      const res = await sendToSheet(env, { action: "startBackfill", from: toIsoDate(rule.date), channels: pages.ids.length ? pages.ids : undefined, notify: p.get("user_id") });
-      return later(responseUrl, (pages.ids.length ? `(${pages.names.join(", ")}) ` : "") + backfillMsg(res, rule.date, "Check with /ctrack status."));
-    }
-    const ai = await aiParse(env, text);
-    if (ai.action === "status") {
-      const res = await sendToSheet(env, { action: "status" });
-      return later(responseUrl, res.ok ? res.status : `Could not read status: ${res.error || "sheet did not answer"}`);
-    }
-    if (ai.action === "backfill" && ai.date) {
-      const pg = pages.ids.length ? " " + text.toLowerCase().match(PAGES.find(([re, id]) => id === pages.ids[0])[0])[0] : "";
-      return later(responseUrl, `I understood: backfill from ${ai.date} (${pretty(ai.date)})${pages.ids.length ? " for " + pages.names.join(", ") : ""}. To start, type: /ctrack backfill ${ai.date}${pg}`);
-    }
-    return later(responseUrl, "Sorry, I didn't get that. Try: `/ctrack get data from 01/10/2026` or `/ctrack status`");
-  })());
-  return reply("Got it…");
+  return reply("Use `/ctrack backfill` or `/ctrack status`.");
 }
 
 async function later(responseUrl, text, replace) {
@@ -347,36 +311,13 @@ async function handleUpload(ev, env) {
   return say(`Got it – reading ${files.map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "") + "*").join(", ")}. I'll message you when it's done.`);
 }
 
+// The DM understands two words: "backfill" (opens the form) and "status".
 async function handleDm(ev, env) {
-  const text = ev.text.trim();
-  const low = text.toLowerCase();
+  const low = ev.text.trim().toLowerCase();
   const say = (t) => slackApi(env, "chat.postMessage", { channel: ev.channel, text: t });
-
-  if (/^(yes|y|yep|haan|ha|ok|okay|confirm|go|do it|kar do|start)\b/.test(low)) {
-    const pending = await lastPending(env, ev.channel);
-    if (!pending) return say("Nothing to confirm. Try: `backfill from 01/10/2026` or `status`.");
-    return startBackfill(env, pending.date, say, findPages(pending.forText.toLowerCase()), ev.user);
-  }
-  if (/^(no|nahi|cancel|stop)\b/.test(low)) return say("Okay, not starting.");
-
-
-  const rule = ruleParse(low);
-  const pages = findPages(low);
-  if (rule.action === "status") return status(env, say);
-  if (rule.action === "backfill" && rule.date) return startBackfill(env, rule.date, say, pages, ev.user);
-  // Just "backfill" / "recheck" / "fill" with no date → show the form straight away (no AI guess).
-  if (rule.action === "backfill" || /\b(recheck|re-check|fill|read|account)\b/.test(low)) return postForm(env, ev.channel, say);
-
-  const ai = await aiParse(env, text);
-  if (ai.action === "status") return status(env, say);
-  if (ai.action === "backfill" && ai.date) {
-    const forWhat = pages.ids.length ? ` for ${pages.names.join(", ")}` : " for all channels";
-    return say(`Backfill from ${ai.date} (${pretty(ai.date)})${forWhat}? Reply *yes* to start.`);
-  }
-  if (rule.action === "backfill" || ai.action === "backfill" || /\b(recheck|re-check|fill|read|account)\b/.test(low)) {
-    return postForm(env, ev.channel, say);
-  }
-  return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
+  if (/\bstatus\b/.test(low)) return status(env, say);
+  if (/\bbackfill\b|\bback fill\b/.test(low)) return postForm(env, ev.channel, say);
+  return say("Type *backfill* or *status*.");
 }
 
 // Tick-box form in the DM.
