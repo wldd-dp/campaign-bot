@@ -228,6 +228,26 @@ async function handleInteraction(body, env, ctx) {
   const payload = JSON.parse(new URLSearchParams(body).get("payload") || "{}");
   if (payload.type === "block_actions") {
     const act = (payload.actions || [])[0] || {};
+    if (act.action_id === "start") {
+      const vals = (payload.state && payload.state.values) || {};
+      const pv = vals.pages || {};
+      const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
+      const rv = (vals.range && vals.range.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
+      const url = payload.response_url;
+      ctx.waitUntil((async () => {
+        if (!chosen.length) return later(url, "Tick at least one page (or All pages), then press Start again.", false);
+        const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
+        const days = monthStart ? 0 : Number(rv);
+        const iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+        const all = chosen.includes("ALL");
+        const ids = all ? PAGES.map(([, id]) => id) : chosen;
+        const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
+        const dmy = iso.split("-").reverse().join("-");
+        const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids });
+        await later(url, `*${names.join(", ")}* · ${monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (${dmy} till now)\n` + backfillMsg(res, dmy, "Ask `status` anytime."), true);
+      })());
+      return new Response("");
+    }
     if (act.action_id === "open") {
       const ch = (payload.container && payload.container.channel_id) || (payload.channel && payload.channel.id);
       const r = await openModal(env, ctx, payload.trigger_id, { channel: ch });
@@ -332,17 +352,34 @@ async function handleDm(ev, env) {
   return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
 }
 
-// Plain-text page list in the DM. Works without Slack buttons/tick boxes: the user replies with numbers.
+// Tick-box form in the DM. Replying with page numbers ("1 5 2w") also works.
 const LIST_MARK = "Reply with the page numbers";
 async function postForm(env, channel, say) {
   const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
   const per = (res && res.ok && res.perChannel) || {};
   const short = (t) => (t || "").replace(/ \d{4},/, ",");
-  const lines = PAGES.map(([, id, name], i) => {
+  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(PAGES.map(([, id, name]) => {
     const p = per[id];
-    return `*${i + 1}.* ${pageLabel(name)}  _last msg: ${p && p.latestMessage ? short(p.latestMessage) : "none yet"}_`;
-  });
-  return say(`*Recheck – which pages?*\n${lines.join("\n")}\n\n${LIST_MARK} (or *all*), and how far back: *1w* / *2w* / *3w* / *4w* / *dec* / *nov*.\nExamples: \`1 5\` (last 1 week) · \`1 5 2w\` · \`all nov\``);
+    return { text: { type: "plain_text", text: pageLabel(name).slice(0, 75) },
+      description: { type: "plain_text", text: `Last msg: ${p && p.latestMessage ? short(p.latestMessage) : "none yet"}` }, value: id };
+  }));
+  const ranges = rangeOptions();
+  const blocks = [
+    { type: "section", text: { type: "mrkdwn", text: "*Recheck* – tick the pages" } },
+    { type: "actions", block_id: "pages", elements: [
+      { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
+      { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
+    ] },
+    { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back*" },
+      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+    { type: "actions", block_id: "go", elements: [
+      { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start recheck" } },
+    ] },
+    { type: "context", elements: [{ type: "mrkdwn", text: `_Or ${LIST_MARK.toLowerCase()}: 1 = The Indian Memes … 11 = The Internet Club, e.g. \`1 5 2w\` or \`all nov\`_` }] },
+  ];
+  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck – tick the pages", blocks });
+  if (!r.ok) return say(`Could not show the tick boxes (Slack said: ${r.error}).`);
+  return r;
 }
 
 // "1 5 2w", "all nov", "3,4 dec" → { ids, iso, label } or null if it isn't a list reply.
