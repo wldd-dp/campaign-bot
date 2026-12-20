@@ -394,7 +394,7 @@ function setupCheck() {
 // =====================================================================
 const SMART_TAB = 'Smart requests';
 const SMART_HEADERS = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link',
-  'Type', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Why (how the bot decided)', 'Key'];
+  'Type', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Why (how the bot decided)', 'Key', 'Likes', 'Comments', 'Views'];
 // Instagram usernames of our pages.
 const PAGE_USERS = ['theindianmemes', 'sarcastic.ind', 'sarcaxmic', 'indiansavagetexts', '_relatablegram_', 'freshindianmemes', 'sarcaxmind',
   'tandoorimemes', 'totalchutzpa', 'unemployed.graduate_', 'indian.standup', 'thedopeindian', 'news.parody', 'jhalla.wallah', 'theinternet.club', 'reelyflix'];
@@ -429,8 +429,11 @@ function buildSmartTab(keepClock) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SMART_TAB);
   if (!sh) { sh = ss.insertSheet(SMART_TAB); sh.setFrozenRows(1); }
-  const out = all.map(o => [o.request ? "'" + o.request : '', o.post ? "'" + o.post : '', o.page, o.campaign, o.deliverable, o.live,
-    o.type, o.source, o.status, o.from, o.slack || '', o.group || '', o.why, o.key]);
+  // dates like the dashboard: date on one line, time below
+  const dt = x => x ? String(x).replace(/^(\d\d-\d\d-\d{4}) /, '$1\n') : '';
+  const out = all.map(o => [dt(o.request), dt(o.post), o.page, o.campaign, o.deliverable, o.live,
+    o.type, o.source, o.status, o.from, o.slack || '', o.group || '', o.why, o.key,
+    o.likes === undefined ? '' : o.likes, o.comments === undefined ? '' : o.comments, o.views === undefined ? '' : o.views]);
   sh.clearContents();
   sh.getRange(1, 1, 1, SMART_HEADERS.length).setValues([SMART_HEADERS]);
   if (out.length) sh.getRange(2, 1, out.length, SMART_HEADERS.length).setValues(out);
@@ -669,19 +672,21 @@ function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 function igCache() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(IG_CACHE_TAB);
-  if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.getRange(1, 1, 1, 6).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch']]); sh.setFrozenRows(1); }
+  if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.setFrozenRows(1); }
+  sh.getRange(1, 1, 1, 9).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views']]);
   const last = sh.getLastRow();
   const map = {};
-  if (last > 1) sh.getRange(2, 1, last - 1, 6).getValues().forEach(r => {
+  if (last > 1) sh.getRange(2, 1, last - 1, 9).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0 };
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], row: i + 2 };
   });
   return { sh, map };
 }
 
 function cacheRow(code, info) {
-  return [code, info.type, "'" + info.at, info.user, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'), info.epoch || ''];
+  return [code, info.type, "'" + info.at, info.user, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'), info.epoch || '',
+    info.likes === undefined ? '' : info.likes, info.comments === undefined ? '' : info.comments, info.views === undefined ? '' : info.views];
 }
 
 function igLookup(url) {
@@ -702,7 +707,13 @@ function igLookup(url) {
   const ts = m.taken_at_timestamp || m.taken_at || 0;
   const at = ts ? Utilities.formatDate(new Date(ts * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '';
   const user = (m.owner && m.owner.username) || (m.user && m.user.username) || '';
-  return { type, at, user, epoch: ts };
+  // counts at the time of the check; '-' = Instagram hides it / not available (so it is not asked for again)
+  const num = (...v) => { for (let i = 0; i < v.length; i++) if (typeof v[i] === 'number' && v[i] >= 0) return v[i]; return '-'; };
+  const cnt = x => (x && typeof x === 'object') ? x.count : x;
+  const likes = num(cnt(m.edge_media_preview_like), cnt(m.edge_liked_by), m.like_count);
+  const comments = num(cnt(m.edge_media_to_parent_comment), cnt(m.edge_media_to_comment), m.comment_count);
+  const views = isVideo ? num(m.video_play_count, m.video_view_count, m.play_count, m.view_count) : '-';
+  return { type, at, user, epoch: ts, likes, comments, views };
 }
 
 function enrichFromInstagram(requests) {
@@ -714,15 +725,18 @@ function enrichFromInstagram(requests) {
     const c = SMART.igCode(o.live || '');
     if (!c || c.kind === 'story') return;
     let info = map[c.code];
-    if (!info && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
-    if (!info && timeLeft()) {
+    const stale = info && info.user && info.likes === '' && !/\(40[34]\)/.test(String(info.type));   // checked before counts were saved
+    if ((!info || stale) && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
+    if ((!info || stale) && timeLeft()) {
       calls++;
-      info = igLookup(c.url);
-      if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
+      const fresh = igLookup(c.url);
+      if (!info) { info = fresh; if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); } }
+      else if (fresh && fresh.user) { fresh.row = info.row; map[c.code] = info = fresh; sh.getRange(info.row, 1, 1, 9).setValues([cacheRow(c.code, fresh)]); }
       Utilities.sleep(300);
     }
     if (!info || !info.user) { if (info) o.why += '; Instagram check: ' + String(info.type).slice(0, 80); return; }
     o.deliverable = info.type;
+    o.likes = info.likes; o.comments = info.comments; o.views = info.views;
     if (info.at) o.post = info.at;
     o.why += '; type + post time from Instagram';
     const pages = String(o.page || '').split(/\s*\/\s*/);
