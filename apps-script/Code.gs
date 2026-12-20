@@ -218,11 +218,15 @@ function startBackfill(from, only, notify, queuedHid, to) {
   const chans = only && only.length ? only.filter(id => member.includes(id)) : member;
   const missing = only && only.length ? only.filter(id => !member.includes(id)).map(id => '#' + channelName(id)) : [];
   if (!chans.length) return { ok: false, error: 'the bot is not in that channel yet (' + missing.join(', ') + '). Add it with /invite @Campaign Tracker.' };
-  // Window = the chosen dates + the 10 days before them. Parts already read in an earlier backfill are skipped.
+  // The 10 days before the chosen dates are always read again (late replies in those threads).
+  // The chosen dates themselves: parts already read in an earlier backfill are skipped.
   const winStart = oldest - 10 * 86400;
   const winEnd = to ? Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000) : Math.floor(Date.now() / 1000);
   const items = [];
-  chans.forEach(id => gaps(coverage(id), winStart, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] })));
+  chans.forEach(id => {
+    items.push({ ch: id, a: winStart, b: oldest });
+    gaps(coverage(id), oldest, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] }));
+  });
   const names = chans.map(id => '#' + channelName(id));
   if (!items.length) {
     if (queuedHid) updateHistory(queuedHid, { state: 'done', finished: new Date().toISOString(), result: 'already backfilled – nothing new to read' });
@@ -586,10 +590,11 @@ function readWhatsAppFile(f, from, to) {
     blob = txt; name = txt.getName();
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
-  // Window = the chosen dates + the 10 days before them. Dates already read from this group earlier are skipped.
-  const winStart = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 10 * 86400 : 0;
+  // The 10 days before the chosen dates are always read again; the chosen dates skip what was read earlier.
+  const startT = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 : 0;
+  const winStart = from ? startT - 10 * 86400 : 0;
   const winEnd = to ? new Date(to + 'T23:59:59+05:30').getTime() / 1000 : Math.floor(Date.now() / 1000);
-  const todo = gaps(coverage('WA_' + group), winStart, winEnd);
+  const todo = (from ? [[winStart, startT]] : []).concat(gaps(coverage('WA_' + group), startT, winEnd));
   const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
   const sh = waSheet();
   const last = sh.getLastRow();
