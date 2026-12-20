@@ -742,11 +742,18 @@ function enrichFromInstagram(requests) {
 
 function markSmartDirty() {
   // Always one fresh "rebuild in 1 minute" (an old trigger that already fired can stay listed and block a new one).
+  // Each new message pushes it back, but never beyond 3 minutes after the first unprocessed message.
+  const p = PropertiesService.getScriptProperties();
+  const now = Date.now();
+  let since = Number(p.getProperty('SMART_DIRTY_SINCE') || 0);
+  if (!since || now - since > 10 * 60 * 1000) { since = now; p.setProperty('SMART_DIRTY_SINCE', String(now)); }
+  const wait = Math.max(5 * 1000, Math.min(60 * 1000, since + 180 * 1000 - now));
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('runSmart').timeBased().after(60 * 1000).create();
+  ScriptApp.newTrigger('runSmart').timeBased().after(wait).create();
 }
 
 function runSmart() {
+  PropertiesService.getScriptProperties().deleteProperty('SMART_DIRTY_SINCE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
   const res = buildSmartTab();
   const p = PropertiesService.getScriptProperties();
