@@ -472,8 +472,9 @@ function readWhatsAppFile(f, from) {
     blob = txt; name = txt.getName();
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
-  // Messages before the chosen date are skipped (a few days earlier are kept, so a request made just before still counts).
-  const fromT = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 3 * 86400 : 0;
+  // Messages before the chosen date are skipped, except the 10 days just before it:
+  // a request made then (or answered later) still gets matched to its live link.
+  const fromT = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 10 * 86400 : 0;
   const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => m.t >= fromT);
   const sh = waSheet();
   const last = sh.getLastRow();
@@ -505,7 +506,7 @@ function buildWhatsAppRequests() {
   const add = [];
   let calls = 0;
   Object.keys(byGroup).forEach(g => byGroup[g].forEach(m => {
-    if (m.t < startT - 3 * 86400) return;
+    if (m.t < startT - 10 * 86400) return;
     WA.links(m.text).forEach(c => {
       if (c.kind === 'story' || map[c.code] || calls >= IG_MAX_LOOKUPS) return;
       calls++;

@@ -259,7 +259,7 @@ async function handleInteraction(body, env, ctx) {
       ctx.waitUntil((async () => {
         const blocks = kind === "whatsapp" ? waFormBlocks() : await slackFormBlocks(env);
         await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ replace_original: true, text: kind === "whatsapp" ? "WhatsApp chat" : "Slack pages", blocks }) });
+          body: JSON.stringify({ replace_original: true, text: kind === "whatsapp" ? "WhatsApp chat" : "Pages", blocks }) });
       })());
       return new Response("");
     }
@@ -386,7 +386,7 @@ function chooserBlocks() {
     { type: "section", text: { type: "mrkdwn", text: "*What do you want to backfill?*" } },
     { type: "actions", block_id: "kind", elements: [
       { type: "radio_buttons", action_id: "kind", options: [
-        { text: { type: "plain_text", text: "Slack pages" }, value: "slack" },
+        { text: { type: "plain_text", text: "Pages" }, value: "slack" },
         { text: { type: "plain_text", text: "WhatsApp chat" }, value: "whatsapp" },
       ] },
     ] },
@@ -410,7 +410,7 @@ async function slackFormBlocks(env) {
   }));
   const ranges = rangeOptions();
   return [
-    { type: "section", text: { type: "mrkdwn", text: "*Slack pages* – tick the pages" } },
+    { type: "section", text: { type: "mrkdwn", text: "*Pages* – tick the pages" } },
     { type: "actions", block_id: "pages", elements: [
       { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
       { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
