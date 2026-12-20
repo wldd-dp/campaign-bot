@@ -673,7 +673,8 @@ function igCache() {
   const last = sh.getLastRow();
   const map = {};
   if (last > 1) sh.getRange(2, 1, last - 1, 6).getValues().forEach(r => {
-    if (!r[3] && /^(Not found|Check failed)/.test(String(r[1]))) return;   // failed earlier – check again
+    // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
+    if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
     map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0 };
   });
   return { sh, map };
@@ -1175,7 +1176,7 @@ var WA = (function () {
     var unnamed = [];
     msgs.forEach(function (m, i) {
       if (isTeam(m.from)) return;
-      var pg = pagesIn(m.text);
+      var pg = pagesIn(m.text.replace(/https?:\/\/\S*instagram\.com\S*/gi, ' '));   // a page name inside a shared Instagram link is not an ask
       if (!pg.length) {
         // an ask with an asset but a page name we don't recognise ("For TSV") – kept aside for unmatched live links
         if (/\b(?:[Ff]or|[Oo]n|pe|par)\s+[A-Z]{2,5}\b|\b(take|post) (this|it) live\b/.test(m.text) && i > 0 && msgs[i - 1].from === m.from && /<media omitted>|drive\.google|https?:/i.test(msgs[i - 1].text))
@@ -1183,15 +1184,18 @@ var WA = (function () {
         return;
       }
       var c = clean(m.text);
-      if (/\?\s*$/.test(c) && !/\b(take|post|reshare|daal|dal|upload|put)\b/i.test(c) || /\badmin\b/i.test(c)) return;   // questions / chasers
+      if (/\?\s*$/.test(c) && !/\b(take|post|reshare|daal|dal|upload|put|go live|possible for|can (you|we) (do|post|take|put))\b/i.test(c) || /\badmin\b/i.test(c)) return;   // questions / chasers
       if (c.split(' ').length <= 12 && /\b(live (hua|ho gay|ho gaya)|is (this|it) live|share (the )?(live )?link|live\s*\?)/i.test(c)) return;   // chasers
+      if (/\b(move|shift) (the |this )?slide|\bslide (to )?(1|one|first)\b|\btag \w+ (in|on) the post|\bchange (the )?caption/i.test(c)) return;   // edits to a post already live
       // context: the same person's messages in the 20 minutes before (assets, brief)
       var ctx = [];
       for (var j = i; j >= 0 && m.t - msgs[j].t <= GROUP_MIN * 60; j--) if (msgs[j].from === m.from) ctx.unshift(msgs[j].text);
+      // the asset can also come right after the ask ("Possible on TIM today?" → video)
+      for (var k = i + 1; k < msgs.length && msgs[k].t - m.t <= 10 * 60; k++) if (msgs[k].from === m.from) ctx.push(msgs[k].text);
       var story = /\bstor(y|ies)\b/i.test(m.text);
       var ctxText = ctx.join('\n');
       var hasAsset = /<media omitted>|drive\.google|docs\.google|https?:\/\/|\.(pdf|mp4|jpe?g|png)\b/i.test(ctxText) || clean(ctxText).split(' ').length >= 25;
-      var askWords = /\b(take (this|it)? ?live|post (this|it|on)|please post|pls post|live (karo|kar do|lelo|le lo)|story (pe|par|on)|re-?share|upload|daal do|dal do|brief)\b/i.test(ctxText);
+      var askWords = /\b(take (this|it)? ?live|post (this|it|on)|please post|pls post|live (karo|kar do|lelo|le lo)|story (pe|par|on)|re-?share|upload|daal do|dal do|brief|go live)\b/i.test(ctxText);
       if (!hasAsset && !askWords) return;          // only talking about the page
       var broadcast = pg.length >= 4;              // a list of many pages: rows only for pages that go live
       pg.forEach(function (p) {
@@ -1219,7 +1223,9 @@ var WA = (function () {
         var fits = function (r) { return r.page === owner && !r.link && r.t <= postT + 3600 && postT - r.t <= MATCH_DAYS * 86400; };
         var open = reqs.filter(function (r) { return fits(r) && (!!r.story === wantStory || !wantStory && !r.story); });
         if (!open.length) open = reqs.filter(fits);
-        var r = open[open.length - 1];   // the most recent open request of that page
+        // the most recent open request made before the post; one made just after it (≤1 h) only if there is none before
+        var before = open.filter(function (x) { return x.t <= postT; });
+        var r = before.length ? before[before.length - 1] : open[open.length - 1];
         if (!r) {
           var u = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400; }).pop();
           if (u) { u.used = true; r = { page: owner, from: u.from, t: u.t, lastT: u.t, texts: u.texts, links: [], why: ['page name in the ask not recognised, matched by time'] }; reqs.push(r); }
