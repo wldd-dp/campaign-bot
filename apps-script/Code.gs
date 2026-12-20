@@ -218,12 +218,19 @@ function startBackfill(from, only, notify, queuedHid, to) {
   const chans = only && only.length ? only.filter(id => member.includes(id)) : member;
   const missing = only && only.length ? only.filter(id => !member.includes(id)).map(id => '#' + channelName(id)) : [];
   if (!chans.length) return { ok: false, error: 'the bot is not in that channel yet (' + missing.join(', ') + '). Add it with /invite @Campaign Tracker.' };
-  // Also look at threads started up to 10 days earlier: people often reply late in old threads.
-  const scanFrom = oldest - 10 * 86400;
-  const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
-    names: chans.map(id => '#' + channelName(id)), all: !(only && only.length), notify: notify || '' };
-  // A month picked on its own (e.g. November): messages up to the end of that month. Threads are still read to today.
-  if (to) state.latest = Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000);
+  // Window = the chosen dates + the 10 days before them. Parts already read in an earlier backfill are skipped.
+  const winStart = oldest - 10 * 86400;
+  const winEnd = to ? Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000) : Math.floor(Date.now() / 1000);
+  const items = [];
+  chans.forEach(id => gaps(coverage(id), winStart, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] })));
+  const names = chans.map(id => '#' + channelName(id));
+  if (!items.length) {
+    if (queuedHid) updateHistory(queuedHid, { state: 'done', finished: new Date().toISOString(), result: 'already backfilled – nothing new to read' });
+    return { ok: true, nothing: true, channels: chans.length, missing };
+  }
+  const state = { from, oldest, chans, items, winStart, winEnd, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
+    names: names, all: !(only && only.length), notify: notify || '' };
+  if (to) state.latest = winEnd;
   state.hid = queuedHid || addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, to: to || '', state: 'running' });
   if (queuedHid) updateHistory(queuedHid, { state: 'running', started: new Date().toISOString() });
   state.updated = new Date().toISOString();
@@ -237,24 +244,21 @@ function runBackfill() {
   const state = JSON.parse(props.getProperty('BACKFILL') || '{}');
   if (!state.chans || state.done) { clearTriggers(); return; }
   const t0 = Date.now();
-  while (state.i < state.chans.length) {
+  while (state.i < state.items.length) {
     if (Date.now() - t0 > 4 * 60 * 1000) break;
-    const ch = state.chans[state.i];
-    const from = state.scanFrom || state.oldest;
-    const hq = { channel: ch, oldest: from, limit: 100, cursor: state.cursor };
-    if (state.latest) hq.latest = state.latest;
-    const j = slack('conversations.history', hq);
+    const it = state.items[state.i];
+    const ch = it.ch;
+    const j = slack('conversations.history', { channel: ch, oldest: it.a, latest: it.b, limit: 100, cursor: state.cursor });
     const rows = [];
     (j.messages || []).forEach(m => {
       if (m.subtype && ['channel_join', 'channel_leave', 'bot_message'].includes(m.subtype)) return;
-      const isNew = Number(m.ts) >= state.oldest;
-      if (isNew) rows.push(fromMsg(ch, m));
-      // Older thread: only worth opening if it has a reply on/after the start date.
-      if (m.reply_count && (isNew || Number(m.latest_reply || 0) >= state.oldest)) {
+      rows.push(fromMsg(ch, m));
+      // every reply in its thread, whenever it came (late replies included)
+      if (m.reply_count) {
         let rc = '';
         do {
           const r = slack('conversations.replies', { channel: ch, ts: m.ts, limit: 200, cursor: rc });
-          (r.messages || []).forEach(x => { if (x.ts !== m.ts && Number(x.ts) >= state.oldest) rows.push(fromMsg(ch, x)); });
+          (r.messages || []).forEach(x => { if (x.ts !== m.ts) rows.push(fromMsg(ch, x)); });
           rc = (r.response_metadata && r.response_metadata.next_cursor) || '';
           Utilities.sleep(1100);
         } while (rc);
@@ -267,13 +271,14 @@ function runBackfill() {
     props.setProperty('BACKFILL', JSON.stringify(state));
     Utilities.sleep(1100);
   }
-  if (state.i >= state.chans.length) {
+  if (state.i >= state.items.length) {
     state.done = true;
     if (state.hid) updateHistory(state.hid, { state: 'done', finished: new Date().toISOString(), result: state.added + ' new messages' });
     state.finished = new Date().toISOString();
     props.setProperty('BACKFILL', JSON.stringify(state));
     props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
+    state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
     state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
     try { buildSmartTab(); } catch (e) { Logger.log('Smart tab: ' + e); }
     // Tell the person who started it that it's done.
@@ -439,6 +444,35 @@ function waSheet() {
   return sh;
 }
 
+// ---------- what has already been read (so it is never read twice) ----------
+function coverage(key) {
+  const p = PropertiesService.getScriptProperties();
+  let c = JSON.parse(p.getProperty('COVER_' + key) || 'null');
+  if (!c) {   // backfills done before this was added
+    const lb = JSON.parse(p.getProperty('LAST_BF_' + key) || 'null');
+    c = lb ? [[Math.floor(new Date(lb.from + 'T00:00:00+05:30').getTime() / 1000), Math.floor(new Date(lb.finished).getTime() / 1000)]] : [];
+  }
+  return c;
+}
+function addCoverage(key, a, b) {
+  const c = coverage(key).concat([[a, b]]).sort((x, y) => x[0] - y[0]);
+  const m = [];
+  c.forEach(iv => { const l = m[m.length - 1]; if (l && iv[0] <= l[1] + 60) l[1] = Math.max(l[1], iv[1]); else m.push(iv.slice()); });
+  PropertiesService.getScriptProperties().setProperty('COVER_' + key, JSON.stringify(m));
+}
+// parts of [a, b] not in the covered list
+function gaps(cov, a, b) {
+  const out = [];
+  let cur = a;
+  cov.slice().sort((x, y) => x[0] - y[0]).forEach(iv => {
+    if (iv[1] < cur || iv[0] > b) return;
+    if (iv[0] > cur) out.push([cur, Math.min(iv[0], b)]);
+    cur = Math.max(cur, iv[1]);
+  });
+  if (cur < b) out.push([cur, b]);
+  return out.filter(g => g[1] - g[0] > 60);
+}
+
 function startNextQueued() {
   const p = PropertiesService.getScriptProperties();
   const q = JSON.parse(p.getProperty('BF_QUEUE') || '[]');
@@ -470,7 +504,7 @@ function historyStatus() {
     if (e.state === 'done') st = '✅ done ' + fmt(e.finished) + (e.result ? ' – ' + e.result : '');
     else if (e.state === 'failed') st = '❌ failed – ' + (e.result || '');
     else if (e.state === 'queued') st = '🕒 waiting – starts when the one before it finishes';
-    else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – channel ' + (bf.i + 1) + ' of ' + bf.chans.length + ', ' + bf.added + ' messages so far';
+    else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ', ' + bf.added + ' messages so far';
     else st = '⏳ running (started ' + fmt(e.started) + ')';
     return (i + 1) + '. *' + e.kind + '* · ' + e.what + (e.from ? ' · ' + dmy(e.from) + (e.to ? ' to ' + dmy(e.to) : ' till now') : '') + '\n     ' + st;
   });
@@ -513,10 +547,10 @@ function runWhatsApp() {
     const groups = [];
     job.files.forEach(f => {
       try {
-        const r = readWhatsAppFile(f, job.from);
+        const r = readWhatsAppFile(f, job.from, job.to);
         newMsgs += r.added;
         groups.push(r.group);
-        lines.push(`*${r.group}*${job.from ? ' (from ' + job.from.split('-').reverse().join('-') + ')' : ''}: ${r.read} messages read, ${r.added} new`);
+        lines.push(r.read ? `*${r.group}*: ${r.read} messages read, ${r.added} new` : `*${r.group}*: already read for these dates – nothing new`);
       } catch (e) { lines.push(`*${f.name}*: could not read it (${e.message})`); }
     });
     let summary = '';
@@ -541,7 +575,7 @@ function runWhatsApp() {
   });
 }
 
-function readWhatsAppFile(f, from) {
+function readWhatsAppFile(f, from, to) {
   const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('download failed (' + res.getResponseCode() + ') – does the app have files:read?');
   let blob = res.getBlob();
@@ -552,10 +586,11 @@ function readWhatsAppFile(f, from) {
     blob = txt; name = txt.getName();
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
-  // Messages before the chosen date are skipped, except the 10 days just before it:
-  // a request made then (or answered later) still gets matched to its live link.
-  const fromT = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 10 * 86400 : 0;
-  const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => m.t >= fromT);
+  // Window = the chosen dates + the 10 days before them. Dates already read from this group earlier are skipped.
+  const winStart = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 10 * 86400 : 0;
+  const winEnd = to ? new Date(to + 'T23:59:59+05:30').getTime() / 1000 : Math.floor(Date.now() / 1000);
+  const todo = gaps(coverage('WA_' + group), winStart, winEnd);
+  const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
   const sh = waSheet();
   const last = sh.getLastRow();
   const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
@@ -568,6 +603,7 @@ function readWhatsAppFile(f, from) {
     rows.push([k, "'" + WA.fmt(m.t), group, m.from, m.text.slice(0, 5000), WA.links(m.text).map(c => c.url).join('\n'), m.t, now]);
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, WA_HEADERS.length).setValues(rows);
+  addCoverage('WA_' + group, winStart, winEnd);
   return { group, read: msgs.length, added: rows.length };
 }
 

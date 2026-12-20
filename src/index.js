@@ -475,6 +475,7 @@ async function startBackfill(env, dmy, say, pages, notify) {
 
 function backfillMsg(res, dmy, tail) {
   if (!res.ok) return `Could not start backfill: ${res.error || "sheet did not answer"}`;
+  if (res.nothing) return `Nothing to read – these dates (and the 10 days before) were already backfilled.`;
   if (res.queued) return `Another backfill is running right now, so this one is in line (#${res.queued}). It starts by itself when that one finishes – I'll message you.`;
   let t = `Backfill from ${dmy} started for ${res.channels} channel(s). ${tail}`;
   if (res.missing && res.missing.length) t += `\nThe bot isn't in these channels yet, so they were skipped: ${res.missing.join(", ")}. Add it with /invite @Campaign Tracker.`;
