@@ -436,8 +436,13 @@ function enrichFromInstagram(requests) {
     o.why += '; type + post time from Instagram';
     const pages = String(o.page || '').split(/\s*\/\s*/);
     if (info.user && !pages.includes(info.user)) {
-      o.why += '; ⚠ live on @' + info.user + ', not ' + o.page;
-      if (PAGE_USERS.includes(info.user) && pages.length > 1) o.page = info.user; // FIM channel: Instagram tells the exact page
+      if (PAGE_USERS.includes(info.user)) {
+        // Live on one of our pages: Instagram is right, so the page is corrected to where it actually went live.
+        o.why += '; page set to ' + info.user + ' from Instagram (Slack said ' + (o.page || 'nothing') + ')';
+        o.page = info.user;
+      } else {
+        o.why += '; ⚠ live on @' + info.user + ' (not one of our pages)';
+      }
     }
   });
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
