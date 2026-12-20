@@ -253,6 +253,28 @@ async function handleInteraction(body, env, ctx) {
       })());
       return new Response("");
     }
+    if (act.action_id === "kind") {
+      const url = payload.response_url;
+      const kind = act.selected_option && act.selected_option.value;
+      ctx.waitUntil((async () => {
+        const blocks = kind === "whatsapp" ? waFormBlocks() : await slackFormBlocks(env);
+        await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ replace_original: true, text: kind === "whatsapp" ? "WhatsApp chat" : "Slack pages", blocks }) });
+      })());
+      return new Response("");
+    }
+    if (act.action_id === "wa_next") {
+      const vals = (payload.state && payload.state.values) || {};
+      const rv = (vals.range && vals.range.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
+      const r = rangeFrom(rv);
+      const url = payload.response_url;
+      ctx.waitUntil((async () => {
+        const res = await sendToSheet(env, { action: "waPending", user: payload.user && payload.user.id, from: r.iso });
+        if (!res || !res.ok) return later(url, "Could not save the choice: " + ((res && res.error) || "the sheet did not answer"), false);
+        await later(url, `*WhatsApp chat* · ${r.label} (${r.dmy} till now)\nNow upload the chat export here – in WhatsApp: group ⋮ → More → Export chat → *Without media*, then drop the .zip in this DM.`, true);
+      })());
+      return new Response("");
+    }
     if (act.action_id === "open") {
       const ch = (payload.container && payload.container.channel_id) || (payload.channel && payload.channel.id);
       const r = await openModal(env, ctx, payload.trigger_id, { channel: ch });
@@ -358,7 +380,27 @@ async function handleDm(ev, env) {
 }
 
 // Tick-box form in the DM.
+// Step 1 of "backfill": choose Slack pages or a WhatsApp chat.
+function chooserBlocks() {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*What do you want to backfill?*" } },
+    { type: "actions", block_id: "kind", elements: [
+      { type: "radio_buttons", action_id: "kind", options: [
+        { text: { type: "plain_text", text: "Slack pages" }, value: "slack" },
+        { text: { type: "plain_text", text: "WhatsApp chat" }, value: "whatsapp" },
+      ] },
+    ] },
+  ];
+}
+
 async function postForm(env, channel, say) {
+  const r = await slackApi(env, "chat.postMessage", { channel, text: "What do you want to backfill?", blocks: chooserBlocks() });
+  if (!r.ok) return say(`Could not show the options (Slack said: ${r.error}).`);
+  return r;
+}
+
+// Step 2a: Slack pages – tick the pages + how far back.
+async function slackFormBlocks(env) {
   const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
   const per = (res && res.ok && res.perChannel) || {};
   const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(PAGES.map(([, id, name]) => {
@@ -367,8 +409,8 @@ async function postForm(env, channel, say) {
       description: { type: "plain_text", text: p && p.backfilledTill ? `Backfilled till ${p.backfilledTill}` : "Not backfilled yet" }, value: id };
   }));
   const ranges = rangeOptions();
-  const blocks = [
-    { type: "section", text: { type: "mrkdwn", text: "*Recheck* – tick the pages" } },
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*Slack pages* – tick the pages" } },
     { type: "actions", block_id: "pages", elements: [
       { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
       { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
@@ -376,12 +418,30 @@ async function postForm(env, channel, say) {
     { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back*" },
       accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
     { type: "actions", block_id: "go", elements: [
-      { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start recheck" } },
+      { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start backfill" } },
     ] },
   ];
-  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck – tick the pages", blocks });
-  if (!r.ok) return say(`Could not show the tick boxes (Slack said: ${r.error}).`);
-  return r;
+}
+
+// Step 2b: WhatsApp chat – how far back, then upload.
+function waFormBlocks() {
+  const ranges = rangeOptions();
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*WhatsApp chat*" } },
+    { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back*" },
+      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+    { type: "actions", block_id: "go", elements: [
+      { type: "button", action_id: "wa_next", style: "primary", text: { type: "plain_text", text: "Next" } },
+    ] },
+  ];
+}
+
+function rangeFrom(rv) {
+  const monthStart = String(rv).startsWith("m") ? String(rv).slice(1) : "";
+  const days = monthStart ? 0 : Number(rv || 7);
+  const iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+  const label = monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`;
+  return { iso, label, dmy: iso.split("-").reverse().join("-") };
 }
 
 

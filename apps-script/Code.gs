@@ -58,6 +58,10 @@ function doPost(e) {
   }
   if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify));
   if (body.action === 'whatsapp') return out(queueWhatsApp(body));
+  if (body.action === 'waPending') {   // range picked in the backfill form; used for the next chat this person uploads
+    PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, body.from || '');
+    return out({ ok: true });
+  }
   if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -416,7 +420,9 @@ function waSheet() {
 function queueWhatsApp(body) {
   const p = PropertiesService.getScriptProperties();
   const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
-  q.push({ files: body.files || [], user: body.user, channel: body.channel });
+  const from = p.getProperty('WA_PENDING_' + body.user) || '';
+  if (from) p.deleteProperty('WA_PENDING_' + body.user);
+  q.push({ files: body.files || [], user: body.user, channel: body.channel, from: from });
   p.setProperty('WA_QUEUE', JSON.stringify(q));
   if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
   return { ok: true };
@@ -432,9 +438,9 @@ function runWhatsApp() {
     const groups = [];
     job.files.forEach(f => {
       try {
-        const r = readWhatsAppFile(f);
+        const r = readWhatsAppFile(f, job.from);
         groups.push(r.group);
-        lines.push(`*${r.group}*: ${r.read} messages read, ${r.added} new`);
+        lines.push(`*${r.group}*${job.from ? ' (from ' + job.from.split('-').reverse().join('-') + ')' : ''}: ${r.read} messages read, ${r.added} new`);
       } catch (e) { lines.push(`*${f.name}*: could not read it (${e.message})`); }
     });
     let summary = '';
@@ -444,7 +450,9 @@ function runWhatsApp() {
         const mine = res.whatsapp.filter(o => o.group === g && (o.request || o.post));
         const live = mine.filter(o => o.status === 'Live').length;
         const pend = mine.filter(o => o.status === 'Pending').length;
-        summary += `\n• ${g}: ${mine.length} requests since ${WA_START.split('-').reverse().join('-')} (${live} live, ${pend} pending)`;
+        const since = job.from || WA_START;
+        const inRange = mine.filter(o => (o.requestTs || 0) >= new Date(since + 'T00:00:00+05:30').getTime() / 1000);
+        summary += `\n• ${g}: ${inRange.length} requests since ${since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
       });
     } catch (e) { summary = '\nCould not rebuild Smart requests: ' + e.message; }
     if (job.channel) {
@@ -453,7 +461,7 @@ function runWhatsApp() {
   });
 }
 
-function readWhatsAppFile(f) {
+function readWhatsAppFile(f, from) {
   const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw new Error('download failed (' + res.getResponseCode() + ') – does the app have files:read?');
   let blob = res.getBlob();
@@ -464,7 +472,9 @@ function readWhatsAppFile(f) {
     blob = txt; name = txt.getName();
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
-  const msgs = WA.parse(blob.getDataAsString('UTF-8'), group);
+  // Messages before the chosen date are skipped (a few days earlier are kept, so a request made just before still counts).
+  const fromT = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 3 * 86400 : 0;
+  const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => m.t >= fromT);
   const sh = waSheet();
   const last = sh.getLastRow();
   const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
