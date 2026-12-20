@@ -410,7 +410,8 @@ const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
 const WA_NAMES = { '+91 78929 62479': 'Shanu' };
 
-function buildSmartTab() {
+function buildSmartTab(keepClock) {
+  if (!keepClock) RUN_START = Date.now();
   // Slack
   const log = sheet();
   const last = log.getLastRow();
@@ -533,6 +534,7 @@ function queueWhatsApp(body) {
 }
 
 function runWhatsApp() {
+  RUN_START = Date.now();
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
   const p = PropertiesService.getScriptProperties();
   const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
@@ -554,7 +556,7 @@ function runWhatsApp() {
     });
     let summary = '';
     try {
-      const res = buildSmartTab();
+      const res = buildSmartTab(true);
       groups.forEach(g => {
         const mine = res.whatsapp.filter(o => o.group === g && (o.request || o.post));
         const live = mine.filter(o => o.status === 'Live').length;
@@ -619,11 +621,12 @@ function buildWhatsAppRequests() {
   // look up the Instagram links once (owner + post time) so links can be matched to pages
   const { sh: csh, map } = igCache();
   const add = [];
-  let calls = 0;
+  let calls = 0, more = false;
   Object.keys(byGroup).forEach(g => byGroup[g].forEach(m => {
     if (m.t < startT - 10 * 86400) return;
     WA.links(m.text).forEach(c => {
-      if (c.kind === 'story' || map[c.code] || calls >= IG_MAX_LOOKUPS) return;
+      if (c.kind === 'story' || map[c.code]) return;
+      if (!timeLeft()) { more = true; return; }
       calls++;
       const info = igLookup(c.url);
       if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
@@ -631,7 +634,7 @@ function buildWhatsAppRequests() {
     });
   }));
   if (add.length) csh.getRange(csh.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
-  if (calls >= IG_MAX_LOOKUPS) markSmartDirty(); // more links left – continue in the next run
+  if (more) markSmartDirty(); // more links left – continue in the next run
 
   const out = [];
   Object.keys(byGroup).forEach(g => {
@@ -653,7 +656,9 @@ function buildWhatsAppRequests() {
 // For every live post/reel link: real type (Carousel / Reel / Post), real post time and the account it is on.
 // Each link is looked up once and kept in the "IG cache" tab, so credits are spent only on new links.
 const IG_CACHE_TAB = 'IG cache';
-const IG_MAX_LOOKUPS = 60; // per run (time limit); the rest are done on the next run
+// Instagram look-ups stop ~4.5 min into a run (Google stops scripts at 6 min); the rest continue in the next run.
+let RUN_START = Date.now();
+function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
 function igCache() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -697,12 +702,13 @@ function enrichFromInstagram(requests) {
   if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
   const { sh, map } = igCache();
   const add = [];
-  let calls = 0;
+  let calls = 0, moreSlack = false;
   requests.forEach(o => {
     const c = SMART.igCode(o.live || '');
     if (!c || c.kind === 'story') return;
     let info = map[c.code];
-    if (!info && calls < IG_MAX_LOOKUPS) {
+    if (!info && !timeLeft()) moreSlack = true;
+    if (!info && timeLeft()) {
       calls++;
       info = igLookup(c.url);
       if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
@@ -724,11 +730,13 @@ function enrichFromInstagram(requests) {
     }
   });
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 6).setValues(add);
+  if (moreSlack) markSmartDirty();
 }
 
 function markSmartDirty() {
-  if (ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runSmart')) return;
-  ScriptApp.newTrigger('runSmart').timeBased().after(120 * 1000).create();
+  // Always one fresh "rebuild in 1 minute" (an old trigger that already fired can stay listed and block a new one).
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('runSmart').timeBased().after(60 * 1000).create();
 }
 
 function runSmart() {
