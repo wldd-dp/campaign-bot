@@ -85,10 +85,10 @@ async function handleCommand(body, env, ctx) {
   const responseUrl = p.get("response_url");
 
   if (["backfill", "fill", "read", "recheck", "check"].includes(sub) && !args[1]) {
-    // Slash commands come with a trigger_id, so the pop-up opens straight away.
-    const r = await openModal(env, ctx, p.get("trigger_id"), { response_url: responseUrl });
-    if (r.ok) return new Response("");
-    return reply("Could not open the recheck pop-up. Type: `/ctrack backfill 01-12-2026 tim`");
+    // Send the page list to the person's DM with the bot; they reply there with numbers.
+    const uid = p.get("user_id");
+    ctx.waitUntil(postForm(env, uid, (t) => slackApi(env, "chat.postMessage", { channel: uid, text: t })));
+    return reply("I've sent you the page list in my DM (Apps → Campaign Tracker). Reply there with the page numbers.");
   }
   if (sub === "backfill") {
     const shown = args[1];
@@ -302,6 +302,17 @@ async function handleDm(ev, env) {
   }
   if (/^(no|nahi|cancel|stop)\b/.test(low)) return say("Okay, not starting.");
 
+  // Reply to the page list, e.g. "1 5 2w" or "all nov".
+  const pick = parsePick(low);
+  if (pick && (await listPending(env, ev.channel))) {
+    if (pick.error) return say(pick.error);
+    const names = pick.all ? ["All pages"] : PAGES.filter(([, id]) => pick.ids.includes(id)).map(([, , n]) => pageLabel(n));
+    const dmy = pick.iso.split("-").reverse().join("-");
+    await say(`Starting recheck: *${names.join(", ")}* · ${pick.label} (${dmy} till now)…`);
+    const res = await sendToSheet(env, { action: "startBackfill", from: pick.iso, channels: pick.ids });
+    return say(backfillMsg(res, dmy, "Ask me `status` anytime."));
+  }
+
   const rule = ruleParse(low);
   const pages = findPages(low);
   if (rule.action === "status") return status(env, say);
@@ -321,10 +332,45 @@ async function handleDm(ev, env) {
   return say("I can do two things:\n• `backfill from 01/10/2026` – load old messages from that date (add a page name for just that page, e.g. `get TIM data from 01/10/2026`)\n• `status` – how far the backfill has got");
 }
 
+// Plain-text page list in the DM. Works without Slack buttons/tick boxes: the user replies with numbers.
+const LIST_MARK = "Reply with the page numbers";
 async function postForm(env, channel, say) {
-  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck campaign channels", blocks: launcher() });
-  if (!r.ok) return say(`Could not show the recheck button (Slack said: ${r.error}). You can still type: \`backfill 01-12-2026 tim\``);
-  return r;
+  const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
+  const per = (res && res.ok && res.perChannel) || {};
+  const short = (t) => (t || "").replace(/ \d{4},/, ",");
+  const lines = PAGES.map(([, id, name], i) => {
+    const p = per[id];
+    return `*${i + 1}.* ${pageLabel(name)}  _last msg: ${p && p.latestMessage ? short(p.latestMessage) : "none yet"}_`;
+  });
+  return say(`*Recheck – which pages?*\n${lines.join("\n")}\n\n${LIST_MARK} (or *all*), and how far back: *1w* / *2w* / *3w* / *4w* / *dec* / *nov*.\nExamples: \`1 5\` (last 1 week) · \`1 5 2w\` · \`all nov\``);
+}
+
+// "1 5 2w", "all nov", "3,4 dec" → { ids, iso, label } or null if it isn't a list reply.
+function parsePick(low) {
+  const toks = low.replace(/[,]/g, " ").split(/\s+/).filter(Boolean);
+  if (!toks.length || !toks.every((t) => /^(\d{1,2}|all|[1-4]\s*w(eeks?)?|[a-z]{3,9})$/.test(t))) return null;
+  let ids = [], all = false, iso = "", label = "last 1 week";
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  for (const t of toks) {
+    if (t === "all") all = true;
+    else if (/^\d{1,2}$/.test(t)) { const pg = PAGES[Number(t) - 1]; if (!pg) return { error: `There's no page ${t}. Pick 1–${PAGES.length}.` }; ids.push(pg[1]); }
+    else if (/^[1-4]\s*w/.test(t)) { const n = Number(t[0]); iso = new Date(now - n * 7 * 86400000).toISOString().slice(0, 10); label = `last ${n} week${n > 1 ? "s" : ""}`; }
+    else if (MONTHS[t.slice(0, 3)]) {
+      const m = MONTHS[t.slice(0, 3)]; let y = now.getUTCFullYear(); if (m > now.getUTCMonth() + 1) y -= 1;
+      iso = `${y}-${String(m).padStart(2, "0")}-01`; label = `from 1 ${t.slice(0, 3).replace(/^./, (c) => c.toUpperCase())}`;
+    } else return null;
+  }
+  if (!all && !ids.length) return null;
+  if (!iso) iso = new Date(now - 7 * 86400000).toISOString().slice(0, 10);
+  if (all) ids = PAGES.map(([, id]) => id);
+  return { ids: [...new Set(ids)], all, iso, label };
+}
+
+// Was the bot's latest DM message the page list?
+async function listPending(env, channel) {
+  const h = await slackApi(env, "conversations.history", { channel, limit: 6 });
+  for (const m of h.messages || []) if (m.bot_id) return (m.text || "").includes(LIST_MARK);
+  return false;
 }
 
 function ruleParse(low) {
