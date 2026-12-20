@@ -55,7 +55,7 @@ function doPost(e) {
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
-  if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels));
+  if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify));
   if (body.action === 'status') return out({ ok: true, status: backfillStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -186,7 +186,7 @@ function channelName(id) {
 // Reads every channel the bot is in, from the start date to now, including all thread replies,
 // plus any new replies (on/after the start date) in threads started up to 10 days before it.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
-function startBackfill(from, only) {
+function startBackfill(from, only, notify) {
   const oldest = Math.floor(new Date(from + 'T00:00:00+05:30').getTime() / 1000);
   const member = [];
   let cursor = '';
@@ -202,7 +202,7 @@ function startBackfill(from, only) {
   // Also look at threads started up to 10 days earlier: people often reply late in old threads.
   const scanFrom = oldest - 10 * 86400;
   const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
-    names: chans.map(id => '#' + channelName(id)), all: !(only && only.length) };
+    names: chans.map(id => '#' + channelName(id)), all: !(only && only.length), notify: notify || '' };
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
   scheduleNext(5);
   return { ok: true, channels: chans.length, missing };
@@ -247,6 +247,13 @@ function runBackfill() {
     props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
+    // Tell the person who started it that it's done.
+    if (state.notify) {
+      try {
+        slack('chat.postMessage', { channel: state.notify,
+          text: `:white_check_mark: Backfill done: ${state.names.join(', ')} · from ${state.from.split('-').reverse().join('-')} till now · ${state.added} new message(s) added.` });
+      } catch (e) {}
+    }
     clearTriggers();
   } else {
     scheduleNext(60);
@@ -322,6 +329,7 @@ function perChannelInfo(ids) {
     res[id] = {
       lastBackfill: bf ? `from ${bf.from.split('-').reverse().join('-')}, done ${fmt(new Date(bf.finished))}` : '',
       latestMessage: latest[id] ? fmt(new Date(latest[id] * 1000)) : '',
+      backfilledTill: bf ? Utilities.formatDate(new Date(bf.finished), CONFIG.TZ, 'd MMM, h:mm a') : '',
       latestDate: latest[id] ? Utilities.formatDate(new Date(latest[id] * 1000), CONFIG.TZ, 'yyyy-MM-dd') : '',
     };
   });
