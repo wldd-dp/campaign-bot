@@ -56,10 +56,10 @@ function doPost(e) {
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
-  if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify));
+  if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify, null, body.to));
   if (body.action === 'whatsapp') return out(queueWhatsApp(body));
   if (body.action === 'waPending') {   // range picked in the backfill form; used for the next chat this person uploads
-    PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, body.from || '');
+    PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, (body.from || '') + '|' + (body.to || ''));
     return out({ ok: true });
   }
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
@@ -193,7 +193,7 @@ function channelName(id) {
 // Reads every channel the bot is in, from the start date to now, including all thread replies,
 // plus any new replies (on/after the start date) in threads started up to 10 days before it.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
-function startBackfill(from, only, notify, queuedHid) {
+function startBackfill(from, only, notify, queuedHid, to) {
   // One at a time: if a Pages backfill is still running, this one waits in line.
   const props0 = PropertiesService.getScriptProperties();
   const cur = JSON.parse(props0.getProperty('BACKFILL') || '{}');
@@ -201,8 +201,8 @@ function startBackfill(from, only, notify, queuedHid) {
   if (alive && !queuedHid) {
     const q = JSON.parse(props0.getProperty('BF_QUEUE') || '[]');
     const what = only && only.length ? only.map(id => '#' + channelName(id)).join(', ') : 'All pages';
-    const hid = addHistory({ kind: 'Pages', what: what, from: from, state: 'queued' });
-    q.push({ from, only, notify, hid });
+    const hid = addHistory({ kind: 'Pages', what: what, from: from, to: to || '', state: 'queued' });
+    q.push({ from, only, notify, hid, to });
     props0.setProperty('BF_QUEUE', JSON.stringify(q));
     return { ok: true, queued: q.length };
   }
@@ -222,7 +222,9 @@ function startBackfill(from, only, notify, queuedHid) {
   const scanFrom = oldest - 10 * 86400;
   const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
     names: chans.map(id => '#' + channelName(id)), all: !(only && only.length), notify: notify || '' };
-  state.hid = queuedHid || addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, state: 'running' });
+  // A month picked on its own (e.g. November): messages up to the end of that month. Threads are still read to today.
+  if (to) state.latest = Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000);
+  state.hid = queuedHid || addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, to: to || '', state: 'running' });
   if (queuedHid) updateHistory(queuedHid, { state: 'running', started: new Date().toISOString() });
   state.updated = new Date().toISOString();
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
@@ -239,7 +241,9 @@ function runBackfill() {
     if (Date.now() - t0 > 4 * 60 * 1000) break;
     const ch = state.chans[state.i];
     const from = state.scanFrom || state.oldest;
-    const j = slack('conversations.history', { channel: ch, oldest: from, limit: 100, cursor: state.cursor });
+    const hq = { channel: ch, oldest: from, limit: 100, cursor: state.cursor };
+    if (state.latest) hq.latest = state.latest;
+    const j = slack('conversations.history', hq);
     const rows = [];
     (j.messages || []).forEach(m => {
       if (m.subtype && ['channel_join', 'channel_leave', 'bot_message'].includes(m.subtype)) return;
@@ -276,7 +280,7 @@ function runBackfill() {
     if (state.notify) {
       try {
         slack('chat.postMessage', { channel: state.notify,
-          text: `:white_check_mark: Backfill done: ${state.names.join(', ')} · from ${state.from.split('-').reverse().join('-')} till now · ${state.added} new message(s) added.` });
+          text: `:white_check_mark: Backfill done: ${state.names.join(', ')} · ${state.from.split('-').reverse().join('-')} ${state.latest ? 'to ' + Utilities.formatDate(new Date(state.latest * 1000), CONFIG.TZ, 'dd-MM-yyyy') : 'till now'} · ${state.added} new message(s) added.` });
       } catch (e) {}
     }
     clearTriggers();
@@ -442,7 +446,7 @@ function startNextQueued() {
   p.setProperty('BF_QUEUE', JSON.stringify(q));
   if (!next) return;
   try {
-    const r = startBackfill(next.from, next.only, next.notify, next.hid);
+    const r = startBackfill(next.from, next.only, next.notify, next.hid, next.to);
     if (!r.ok) { updateHistory(next.hid, { state: 'failed', result: r.error }); startNextQueued(); return; }
     if (next.notify) slack('chat.postMessage', { channel: next.notify, text: 'Your queued backfill from ' + next.from.split('-').reverse().join('-') + ' has started.' });
   } catch (e) { updateHistory(next.hid, { state: 'failed', result: e.message }); }
@@ -468,7 +472,7 @@ function historyStatus() {
     else if (e.state === 'queued') st = '🕒 waiting – starts when the one before it finishes';
     else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – channel ' + (bf.i + 1) + ' of ' + bf.chans.length + ', ' + bf.added + ' messages so far';
     else st = '⏳ running (started ' + fmt(e.started) + ')';
-    return (i + 1) + '. *' + e.kind + '* · ' + e.what + (e.from ? ' · from ' + dmy(e.from) : '') + '\n     ' + st;
+    return (i + 1) + '. *' + e.kind + '* · ' + e.what + (e.from ? ' · ' + dmy(e.from) + (e.to ? ' to ' + dmy(e.to) : ' till now') : '') + '\n     ' + st;
   });
   const q = JSON.parse(PropertiesService.getScriptProperties().getProperty('WA_QUEUE') || '[]');
   if (q.length) lines.unshift('• WhatsApp chat waiting to start (within a minute)');
@@ -486,9 +490,10 @@ function waStatus() {
 function queueWhatsApp(body) {
   const p = PropertiesService.getScriptProperties();
   const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
-  const from = p.getProperty('WA_PENDING_' + body.user) || '';
-  if (from) p.deleteProperty('WA_PENDING_' + body.user);
-  q.push({ files: body.files || [], user: body.user, channel: body.channel, from: from });
+  const pend = p.getProperty('WA_PENDING_' + body.user) || '';
+  if (pend) p.deleteProperty('WA_PENDING_' + body.user);
+  const from = pend.split('|')[0], to = pend.split('|')[1] || '';
+  q.push({ files: body.files || [], user: body.user, channel: body.channel, from: from, to: to });
   p.setProperty('WA_QUEUE', JSON.stringify(q));
   if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
   return { ok: true };
@@ -502,7 +507,7 @@ function runWhatsApp() {
   q.forEach(job => {
     const nm = job.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ');
     setWaStatus('reading ' + nm);
-    const hid = addHistory({ kind: 'WhatsApp', what: nm, from: job.from || '', state: 'running' });
+    const hid = addHistory({ kind: 'WhatsApp', what: nm, from: job.from || '', to: job.to || '', state: 'running' });
     let newMsgs = 0;
     const lines = [];
     const groups = [];
@@ -522,8 +527,9 @@ function runWhatsApp() {
         const live = mine.filter(o => o.status === 'Live').length;
         const pend = mine.filter(o => o.status === 'Pending').length;
         const since = job.from || WA_START;
-        const inRange = mine.filter(o => (o.requestTs || 0) >= new Date(since + 'T00:00:00+05:30').getTime() / 1000);
-        summary += `\n• ${g}: ${inRange.length} requests since ${since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
+        const endT = job.to ? new Date(job.to + 'T23:59:59+05:30').getTime() / 1000 : Infinity;
+        const inRange = mine.filter(o => (o.requestTs || 0) >= new Date(since + 'T00:00:00+05:30').getTime() / 1000 && (o.requestTs || 0) <= endT);
+        summary += `\n• ${g}: ${inRange.length} requests ${job.to ? 'from ' + since.split('-').reverse().join('-') + ' to ' + job.to.split('-').reverse().join('-') : 'since ' + since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
       });
     } catch (e) { summary = '\nCould not rebuild Smart requests: ' + e.message; }
     setWaStatus(nm + ' finished');

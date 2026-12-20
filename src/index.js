@@ -143,12 +143,15 @@ function launcher() {
 }
 
 function rangeOptions() {
+  // Last 1–4 weeks, then this month and last month, each on its own.
   const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const today = now.toISOString().slice(0, 10);
   const months = [0, 1].map((k) => {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
-    const name = d.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
-    const label = k ? `${name} + ${now.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} (1 ${name.slice(0, 3)} – today)` : `${name} (1 ${name.slice(0, 3)} – today)`;
-    return { text: { type: "plain_text", text: label }, value: "m" + d.toISOString().slice(0, 10) };
+    const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
+    const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k + 1, 0));
+    const name = first.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+    const to = k ? last.toISOString().slice(0, 10) : today;
+    return { text: { type: "plain_text", text: name }, value: "m" + first.toISOString().slice(0, 10) + "|" + to };
   });
   return [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) })).concat(months);
 }
@@ -205,15 +208,12 @@ async function handleInteraction(body, env, ctx) {
       const url = payload.response_url;
       ctx.waitUntil((async () => {
         if (!chosen.length) return later(url, "Tick at least one page (or All pages), then press Start again.", false);
-        const monthStart = rv.startsWith("m") ? rv.slice(1) : "";
-        const days = monthStart ? 0 : Number(rv);
-        const iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+        const r = rangeFrom(rv);
         const all = chosen.includes("ALL");
         const ids = all ? PAGES.map(([, id]) => id) : chosen;
         const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
-        const dmy = iso.split("-").reverse().join("-");
-        const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids, notify: payload.user && payload.user.id });
-        await later(url, `*${names.join(", ")}* · ${monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (${dmy} till now)\n` + backfillMsg(res, dmy, "I'll message you when it's done."), true);
+        const res = await sendToSheet(env, { action: "startBackfill", from: r.iso, to: r.to, channels: ids, notify: payload.user && payload.user.id });
+        await later(url, `*${names.join(", ")}* · ${r.label} (${r.range})\n` + backfillMsg(res, r.dmy, "I'll message you when it's done."), true);
       })());
       return new Response("");
     }
@@ -236,11 +236,11 @@ async function handleInteraction(body, env, ctx) {
       const url = payload.response_url;
       const user = payload.user && payload.user.id;
       ctx.waitUntil((async () => {
-        await sendToSheet(env, { action: "waPending", user, from: r.iso });
+        await sendToSheet(env, { action: "waPending", user, from: r.iso, to: r.to });
         const res = await sendToSheet(env, { action: "whatsapp", files: job.f || [], user, channel: job.c });
         if (!res || !res.ok) return later(url, "Could not start: " + ((res && res.error) || "the sheet did not answer"), true);
         const names = (job.f || []).map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "").replace(/^WhatsApp Chat (with|-)\s*/i, "") + "*").join(", ");
-        await later(url, `Started reading ${names} · from ${r.dmy}.\nI'll message you when it's done.`, true);
+        await later(url, `Started reading ${names} · ${r.label} (${r.range}).\nI'll message you when it's done.`, true);
       })());
       return new Response("");
     }
@@ -390,11 +390,16 @@ function waFormBlocks() {
 }
 
 function rangeFrom(rv) {
-  const monthStart = String(rv).startsWith("m") ? String(rv).slice(1) : "";
-  const days = monthStart ? 0 : Number(rv || 7);
-  const iso = monthStart || new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
-  const label = monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`;
-  return { iso, label, dmy: iso.split("-").reverse().join("-") };
+  const v = String(rv || "7");
+  const dmy = (d) => d.split("-").reverse().join("-");
+  if (v.startsWith("m")) {
+    const [from, to] = v.slice(1).split("|");
+    const name = new Date(from + "T00:00:00Z").toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+    return { iso: from, to: to || "", label: name, dmy: dmy(from), range: dmy(from) + " to " + dmy(to || from) };
+  }
+  const days = Number(v);
+  const iso = new Date(Date.now() + 5.5 * 3600 * 1000 - days * 86400000).toISOString().slice(0, 10);
+  return { iso, to: "", label: `last ${days / 7} week${days > 7 ? "s" : ""}`, dmy: dmy(iso), range: dmy(iso) + " till now" };
 }
 
 
