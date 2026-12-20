@@ -142,6 +142,38 @@ function launcher() {
   ];
 }
 
+// Time frame = tick boxes for the last 3 months (this month runs to today).
+function monthOptions() {
+  const now = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const today = now.toISOString().slice(0, 10);
+  return [0, 1, 2].map((k) => {
+    const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
+    const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k + 1, 0));
+    const name = first.toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+    return { text: { type: "plain_text", text: name }, value: first.toISOString().slice(0, 10) + "|" + (k ? last.toISOString().slice(0, 10) : today) };
+  });
+}
+function monthsBlocks() {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*Months*" } },
+    { type: "actions", block_id: "months", elements: [{ type: "checkboxes", action_id: "months", options: monthOptions() }] },
+  ];
+}
+// Ticked months → date ranges (months next to each other become one range).
+function pickedRanges(vals) {
+  const sel = ((vals.months && vals.months.months && vals.months.months.selected_options) || []).map((o) => o.value.split("|")).sort();
+  const out = [];
+  sel.forEach(([a, b]) => {
+    const prev = out[out.length - 1];
+    const dayAfter = prev && new Date(new Date(prev[1] + "T00:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
+    if (prev && dayAfter === a) prev[1] = b; else out.push([a, b]);
+  });
+  const names = ((vals.months && vals.months.months && vals.months.months.selected_options) || [])
+    .map((o) => [o.value, o.text.text]).sort().map((x) => x[1]);
+  return { ranges: out, names };
+}
+const dmyOf = (d) => d.split("-").reverse().join("-");
+
 function rangeOptions() {
   // Last 1–4 weeks, then this month and last month, each on its own.
   const now = new Date(Date.now() + 5.5 * 3600 * 1000);
@@ -204,16 +236,19 @@ async function handleInteraction(body, env, ctx) {
       const vals = (payload.state && payload.state.values) || {};
       const pv = vals.pages || {};
       const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
-      const rv = (vals.range && vals.range.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
+      const pick = pickedRanges(vals);
       const url = payload.response_url;
       ctx.waitUntil((async () => {
-        if (!chosen.length) return later(url, "Tick at least one page (or All pages), then press Start again.", false);
-        const r = rangeFrom(rv);
+        if (!chosen.length || !pick.ranges.length) return later(url, "Tick at least one page and one month, then press Start again.", false);
         const all = chosen.includes("ALL");
         const ids = all ? PAGES.map(([, id]) => id) : chosen;
         const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
-        const res = await sendToSheet(env, { action: "startBackfill", from: r.iso, to: r.to, channels: ids, notify: payload.user && payload.user.id });
-        await later(url, `*${names.join(", ")}* · ${r.label} (${r.range})\n` + backfillMsg(res, r.dmy, "I'll message you when it's done."), true);
+        const msgs = [];
+        for (const [a, b] of pick.ranges) {   // months not next to each other run one after another
+          const res = await sendToSheet(env, { action: "startBackfill", from: a, to: b, channels: ids, notify: payload.user && payload.user.id });
+          msgs.push(`${dmyOf(a)} to ${dmyOf(b)}: ` + backfillMsg(res, dmyOf(a), "I'll message you when it's done."));
+        }
+        await later(url, `*${names.join(", ")}* · ${pick.names.join(", ")}\n` + msgs.join("\n"), true);
       })());
       return new Response("");
     }
@@ -230,17 +265,18 @@ async function handleInteraction(body, env, ctx) {
     }
     if (act.action_id === "wa_start") {
       const vals = (payload.state && payload.state.values) || {};
-      const rv = (vals.range && vals.range.range && vals.range.range.selected_option && vals.range.range.selected_option.value) || "7";
-      const r = rangeFrom(rv);
+      const pick = pickedRanges(vals);
       const job = JSON.parse(act.value || "{}");
       const url = payload.response_url;
       const user = payload.user && payload.user.id;
       ctx.waitUntil((async () => {
-        await sendToSheet(env, { action: "waPending", user, from: r.iso, to: r.to });
+        if (!pick.ranges.length) return later(url, "Tick at least one month, then press Start again.", false);
+        const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
+        await sendToSheet(env, { action: "waPending", user, from, to });
         const res = await sendToSheet(env, { action: "whatsapp", files: job.f || [], user, channel: job.c });
         if (!res || !res.ok) return later(url, "Could not start: " + ((res && res.error) || "the sheet did not answer"), true);
         const names = (job.f || []).map((f) => "*" + f.name.replace(/\.(zip|txt)$/i, "").replace(/^WhatsApp Chat (with|-)\s*/i, "") + "*").join(", ");
-        await later(url, `Started reading ${names} · ${r.label} (${r.range}).\nI'll message you when it's done.`, true);
+        await later(url, `Started reading ${names} · ${pick.names.join(", ")}.\nI'll message you when it's done.`, true);
       })());
       return new Response("");
     }
@@ -314,9 +350,8 @@ async function handleUpload(ev, env) {
   const ranges = rangeOptions();
   const value = JSON.stringify({ f: files, c: ev.channel });
   if (value.length > 2000) return say("That's too many files at once – please upload up to 6 chats at a time.");
-  const r = await slackApi(env, "chat.postMessage", { channel: ev.channel, text: "How far back?", blocks: [
-    { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back?*" },
-      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+  const r = await slackApi(env, "chat.postMessage", { channel: ev.channel, text: "Which months?", blocks: [
+    ...monthsBlocks(),
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "wa_start", style: "primary", text: { type: "plain_text", text: "Start" }, value } ] },
   ] });
@@ -368,8 +403,7 @@ async function slackFormBlocks(env) {
       { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
       { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
     ] },
-    { type: "section", block_id: "range", text: { type: "mrkdwn", text: "*How far back*" },
-      accessory: { type: "static_select", action_id: "range", initial_option: ranges[0], options: ranges } },
+    ...monthsBlocks(),
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start backfill" } },
     ] },
