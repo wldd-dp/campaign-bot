@@ -377,7 +377,7 @@ async function postForm(env, channel, say) {
     ] },
     { type: "context", elements: [{ type: "mrkdwn", text: `_Or ${LIST_MARK.toLowerCase()}: 1 = The Indian Memes … 11 = The Internet Club, e.g. \`1 5 2w\` or \`all nov\`_` }] },
   ];
-  const r = await slackApi(env, "chat.postMessage", { channel, text: "Recheck – tick the pages", blocks });
+  const r = await slackApi(env, "chat.postMessage", { channel, text: `Recheck – tick the pages. ${LIST_MARK} (or all).`, blocks });
   if (!r.ok) return say(`Could not show the tick boxes (Slack said: ${r.error}).`);
   return r;
 }
