@@ -153,19 +153,21 @@ var WA = (function () {
         var inf = c.kind === 'story' ? { user: c.user, at: storyTime(c.code) } : (opts.ownerOf ? opts.ownerOf(c.code, c.url) : null) || {};
         var owner = inf.user;
         if (!owner || PAGE_USERS.indexOf(owner) < 0) return;      // not one of our pages (reference, client's own page…)
-        if (inf.at && m.t - inf.at > 3 * 86400) return;            // an old post shared again (insights, reference) – not a new live link
+        var shared_late = inf.at && m.t - inf.at > 3 * 86400;     // link shared days after it went live (insights, a reminder…)
         done[c.code] = true;
         var wantStory = c.kind === 'story';
         var postT = inf.at || m.t;
-        var open = reqs.filter(function (r) { return r.page === owner && !r.link && r.t <= postT + 3600 && r.t <= m.t && m.t - r.t <= MATCH_DAYS * 86400 && (!!r.story === wantStory || !wantStory && !r.story); });
-        if (!open.length) open = reqs.filter(function (r) { return r.page === owner && !r.link && r.t <= postT + 3600 && r.t <= m.t && m.t - r.t <= MATCH_DAYS * 86400; });
+        // a request of that page made before the post went live (up to 14 days before)
+        var fits = function (r) { return r.page === owner && !r.link && r.t <= postT + 3600 && postT - r.t <= MATCH_DAYS * 86400; };
+        var open = reqs.filter(function (r) { return fits(r) && (!!r.story === wantStory || !wantStory && !r.story); });
+        if (!open.length) open = reqs.filter(fits);
         var r = open[open.length - 1];   // the most recent open request of that page
         if (!r) {
           var u = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400; }).pop();
           if (u) { u.used = true; r = { page: owner, from: u.from, t: u.t, lastT: u.t, texts: u.texts, links: [], why: ['page name in the ask not recognised, matched by time'] }; reqs.push(r); }
         }
-        if (r) { r.link = c; r.liveAt = m.t; r.why.push('live link posted by ' + who(m.from)); }
-        else out.push({ page: owner, from: '', t: 0, liveAt: m.t, link: c, texts: [], why: ['live link of our page in the group; no request message found before it'], orphan: true, poster: m.from });
+        if (r) { r.link = c; r.liveAt = postT; r.why.push('live link posted by ' + who(m.from) + (shared_late ? ' (shared later)' : '')); }
+        else if (!shared_late) out.push({ page: owner, from: '', t: 0, liveAt: postT, link: c, texts: [], why: ['live link of our page in the group; no request message found before it'], orphan: true, poster: m.from });
       });
     });
 
