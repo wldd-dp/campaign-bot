@@ -193,7 +193,19 @@ function channelName(id) {
 // Reads every channel the bot is in, from the start date to now, including all thread replies,
 // plus any new replies (on/after the start date) in threads started up to 10 days before it.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
-function startBackfill(from, only, notify) {
+function startBackfill(from, only, notify, queuedHid) {
+  // One at a time: if a Pages backfill is still running, this one waits in line.
+  const props0 = PropertiesService.getScriptProperties();
+  const cur = JSON.parse(props0.getProperty('BACKFILL') || '{}');
+  const alive = cur.chans && !cur.done && Date.now() - new Date(cur.updated || cur.started).getTime() < 30 * 60 * 1000;
+  if (alive && !queuedHid) {
+    const q = JSON.parse(props0.getProperty('BF_QUEUE') || '[]');
+    const what = only && only.length ? only.map(id => '#' + channelName(id)).join(', ') : 'All pages';
+    const hid = addHistory({ kind: 'Pages', what: what, from: from, state: 'queued' });
+    q.push({ from, only, notify, hid });
+    props0.setProperty('BF_QUEUE', JSON.stringify(q));
+    return { ok: true, queued: q.length };
+  }
   const oldest = Math.floor(new Date(from + 'T00:00:00+05:30').getTime() / 1000);
   const member = [];
   let cursor = '';
@@ -210,7 +222,9 @@ function startBackfill(from, only, notify) {
   const scanFrom = oldest - 10 * 86400;
   const state = { from, oldest, scanFrom, chans, i: 0, cursor: '', added: 0, done: false, started: new Date().toISOString(),
     names: chans.map(id => '#' + channelName(id)), all: !(only && only.length), notify: notify || '' };
-  state.hid = addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, state: 'running' });
+  state.hid = queuedHid || addHistory({ kind: 'Pages', what: state.all ? 'All pages' : state.names.join(', '), from: from, state: 'running' });
+  if (queuedHid) updateHistory(queuedHid, { state: 'running', started: new Date().toISOString() });
+  state.updated = new Date().toISOString();
   PropertiesService.getScriptProperties().setProperty('BACKFILL', JSON.stringify(state));
   scheduleNext(5);
   return { ok: true, channels: chans.length, missing };
@@ -245,6 +259,7 @@ function runBackfill() {
     state.added += appendRows(rows);
     state.cursor = (j.response_metadata && j.response_metadata.next_cursor) || '';
     if (!state.cursor) state.i++;
+    state.updated = new Date().toISOString();
     props.setProperty('BACKFILL', JSON.stringify(state));
     Utilities.sleep(1100);
   }
@@ -265,6 +280,7 @@ function runBackfill() {
       } catch (e) {}
     }
     clearTriggers();
+    startNextQueued();   // the next backfill in line (if someone else started one meanwhile)
   } else {
     scheduleNext(60);
   }
@@ -419,7 +435,20 @@ function waSheet() {
   return sh;
 }
 
-// ---------- backfill history (what "status" shows: the last 3) ----------
+function startNextQueued() {
+  const p = PropertiesService.getScriptProperties();
+  const q = JSON.parse(p.getProperty('BF_QUEUE') || '[]');
+  const next = q.shift();
+  p.setProperty('BF_QUEUE', JSON.stringify(q));
+  if (!next) return;
+  try {
+    const r = startBackfill(next.from, next.only, next.notify, next.hid);
+    if (!r.ok) { updateHistory(next.hid, { state: 'failed', result: r.error }); startNextQueued(); return; }
+    if (next.notify) slack('chat.postMessage', { channel: next.notify, text: 'Your queued backfill from ' + next.from.split('-').reverse().join('-') + ' has started.' });
+  } catch (e) { updateHistory(next.hid, { state: 'failed', result: e.message }); }
+}
+
+// ---------- backfill history (what "status" shows: the last 5) ----------
 function history() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('HISTORY') || '[]'); }
 function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-10))); }
 function addHistory(e) {
@@ -432,10 +461,11 @@ function historyStatus() {
   const fmt = iso => Utilities.formatDate(new Date(iso), CONFIG.TZ, 'd MMM, h:mm a');
   const dmy = d => d ? d.split('-').reverse().join('-') : '';
   const bf = JSON.parse(PropertiesService.getScriptProperties().getProperty('BACKFILL') || '{}');
-  const lines = history().slice(-3).reverse().map((e, i) => {
+  const lines = history().slice(-5).reverse().map((e, i) => {
     let st;
     if (e.state === 'done') st = '✅ done ' + fmt(e.finished) + (e.result ? ' – ' + e.result : '');
     else if (e.state === 'failed') st = '❌ failed – ' + (e.result || '');
+    else if (e.state === 'queued') st = '🕒 waiting – starts when the one before it finishes';
     else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – channel ' + (bf.i + 1) + ' of ' + bf.chans.length + ', ' + bf.added + ' messages so far';
     else st = '⏳ running (started ' + fmt(e.started) + ')';
     return (i + 1) + '. *' + e.kind + '* · ' + e.what + (e.from ? ' · from ' + dmy(e.from) : '') + '\n     ' + st;
