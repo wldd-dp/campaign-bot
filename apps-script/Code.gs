@@ -725,7 +725,8 @@ function enrichFromInstagram(requests) {
     const c = SMART.igCode(o.live || '');
     if (!c || c.kind === 'story') return;
     let info = map[c.code];
-    const stale = info && info.user && info.likes === '' && !/\(40[34]\)/.test(String(info.type));   // checked before counts were saved
+    // checked before counts were saved: fill them in, but only for posts from December 2026 on (older months are left as they are)
+    const stale = info && info.user && info.likes === '' && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400;
     if ((!info || stale) && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
     if ((!info || stale) && timeLeft()) {
       calls++;
