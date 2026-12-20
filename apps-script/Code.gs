@@ -412,6 +412,7 @@ const WA_NAMES = { '+91 78929 62479': 'Shanu' };
 
 function buildSmartTab(keepClock) {
   if (!keepClock) RUN_START = Date.now();
+  LINKS_LEFT = 0;
   // Slack
   const log = sheet();
   const last = log.getLastRow();
@@ -567,6 +568,10 @@ function runWhatsApp() {
         summary += `\n• ${g}: ${inRange.length} requests ${job.to ? 'from ' + since.split('-').reverse().join('-') + ' to ' + job.to.split('-').reverse().join('-') : 'since ' + since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
       });
     } catch (e) { summary = '\nCould not rebuild Smart requests: ' + e.message; }
+    if (LINKS_LEFT > 0) {
+      summary += `\n⏳ Still checking ${LINKS_LEFT} Instagram link(s) to match live posts – this continues by itself and I'll message you when it's finished.`;
+      p.setProperty('NOTIFY_WHEN_CHECKED', job.channel || '');
+    }
     setWaStatus(nm + ' finished');
     updateHistory(hid, { state: 'done', finished: new Date().toISOString(),
       result: newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '') });
@@ -626,7 +631,7 @@ function buildWhatsAppRequests() {
     if (m.t < startT - 10 * 86400) return;
     WA.links(m.text).forEach(c => {
       if (c.kind === 'story' || map[c.code]) return;
-      if (!timeLeft()) { more = true; return; }
+      if (!timeLeft()) { more = true; LINKS_LEFT++; return; }
       calls++;
       const info = igLookup(c.url);
       if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
@@ -658,6 +663,7 @@ function buildWhatsAppRequests() {
 const IG_CACHE_TAB = 'IG cache';
 // Instagram look-ups stop ~4.5 min into a run (Google stops scripts at 6 min); the rest continue in the next run.
 let RUN_START = Date.now();
+let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
 function igCache() {
@@ -707,7 +713,7 @@ function enrichFromInstagram(requests) {
     const c = SMART.igCode(o.live || '');
     if (!c || c.kind === 'story') return;
     let info = map[c.code];
-    if (!info && !timeLeft()) moreSlack = true;
+    if (!info && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
     if (!info && timeLeft()) {
       calls++;
       info = igLookup(c.url);
@@ -741,7 +747,14 @@ function markSmartDirty() {
 
 function runSmart() {
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
-  buildSmartTab();
+  const res = buildSmartTab();
+  const p = PropertiesService.getScriptProperties();
+  const ch = p.getProperty('NOTIFY_WHEN_CHECKED');
+  if (ch && LINKS_LEFT === 0) {
+    p.deleteProperty('NOTIFY_WHEN_CHECKED');
+    const wa = res.whatsapp || [];
+    try { slack('chat.postMessage', { channel: ch, text: `:white_check_mark: All Instagram links checked. WhatsApp requests now: ${wa.filter(o => o.status === 'Live').length} live, ${wa.filter(o => o.status === 'Pending').length} pending. See the *Smart requests* tab.` }); } catch (e) {}
+  }
 }
 
 // ===================== SMART TRACKER =====================
