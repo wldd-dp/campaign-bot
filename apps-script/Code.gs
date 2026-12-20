@@ -388,7 +388,9 @@ function buildSmartTab() {
   const slackReqs = SMART.build(rows, { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS }).requests
     .map(o => Object.assign(o, { type: 'Internal', source: 'Slack', group: '' }));
   // WhatsApp
-  const waReqs = buildWhatsAppRequests();
+  // One live link = one request: if a link is already a Slack request, the WhatsApp copy is dropped.
+  const slackCodes = new Set(slackReqs.map(o => (SMART.igCode(o.live || '') || {}).code).filter(Boolean));
+  const waReqs = buildWhatsAppRequests().filter(o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); });
   const all = slackReqs.concat(waReqs);
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
   all.sort((a, b) => a.requestTs - b.requestTs);
@@ -533,7 +535,10 @@ function igCache() {
   if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.getRange(1, 1, 1, 6).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch']]); sh.setFrozenRows(1); }
   const last = sh.getLastRow();
   const map = {};
-  if (last > 1) sh.getRange(2, 1, last - 1, 6).getValues().forEach(r => { map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0 }; });
+  if (last > 1) sh.getRange(2, 1, last - 1, 6).getValues().forEach(r => {
+    if (!r[3] && /^(Not found|Check failed)/.test(String(r[1]))) return;   // failed earlier – check again
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0 };
+  });
   return { sh, map };
 }
 
@@ -542,17 +547,24 @@ function cacheRow(code, info) {
 }
 
 function igLookup(url) {
-  const res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?trim=true&url=' + encodeURIComponent(url), {
+  const res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), {
     headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true,
   });
-  if (res.getResponseCode() !== 200) return null;
-  const j = JSON.parse(res.getContentText());
-  const m = j && j.data && j.data.xdt_shortcode_media;
-  if (!m) return { type: 'Not found', at: '', user: '' };
-  const kids = m.edge_sidecar_to_children && m.edge_sidecar_to_children.edges;
-  const type = kids && kids.length ? 'Carousel' : (m.is_video || m.video_url || m.product_type === 'clips' ? 'Reel' : 'Post');
-  const at = m.taken_at_timestamp ? Utilities.formatDate(new Date(m.taken_at_timestamp * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '';
-  return { type, at, user: (m.owner && m.owner.username) || '', epoch: m.taken_at_timestamp || 0 };
+  const code = res.getResponseCode();
+  const body = res.getContentText();
+  if (code !== 200) return { type: 'Check failed (' + code + '): ' + body.slice(0, 150), at: '', user: '', retry: true };
+  let j; try { j = JSON.parse(body); } catch (e) { return { type: 'Check failed: ' + body.slice(0, 150), at: '', user: '', retry: true }; }
+  // The answer can come in a few shapes; take the first one that has the post.
+  const d = j.data || j;
+  const m = d.xdt_shortcode_media || d.shortcode_media || (d.items && d.items[0]) || (j.items && j.items[0]) || (d.graphql && d.graphql.shortcode_media) || null;
+  if (!m) return { type: 'Not found: ' + body.slice(0, 150), at: '', user: '', retry: !/not.?found|private|deleted/i.test(body) };
+  const kids = (m.edge_sidecar_to_children && m.edge_sidecar_to_children.edges) || m.carousel_media;
+  const isVideo = m.is_video || m.video_url || m.product_type === 'clips' || m.media_type === 2 || (m.video_versions && m.video_versions.length);
+  const type = (kids && kids.length) || m.media_type === 8 ? 'Carousel' : (isVideo ? 'Reel' : 'Post');
+  const ts = m.taken_at_timestamp || m.taken_at || 0;
+  const at = ts ? Utilities.formatDate(new Date(ts * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '';
+  const user = (m.owner && m.owner.username) || (m.user && m.user.username) || '';
+  return { type, at, user, epoch: ts };
 }
 
 function enrichFromInstagram(requests) {
@@ -570,7 +582,7 @@ function enrichFromInstagram(requests) {
       if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
       Utilities.sleep(300);
     }
-    if (!info || info.type === 'Not found') { if (info) o.why += '; Instagram: post not found (deleted or private?)'; return; }
+    if (!info || !info.user) { if (info) o.why += '; Instagram check: ' + String(info.type).slice(0, 80); return; }
     o.deliverable = info.type;
     if (info.at) o.post = info.at;
     o.why += '; type + post time from Instagram';
