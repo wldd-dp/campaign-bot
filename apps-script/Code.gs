@@ -722,7 +722,7 @@ function buildWhatsAppRequests() {
       if ((o.requestTs || 0) < startT) return;
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
       o.from = from;
-      o.type = WA_GROUP_TYPE[g] || (WA_EXTERNAL_PEOPLE.test(from) ? 'External' : 'FOC');
+      o.type = WA_GROUP_TYPE[g.replace(/[\u2018\u2019]/g, "'")] || (WA_EXTERNAL_PEOPLE.test(from) ? 'External' : 'FOC');
       o.source = 'WhatsApp';
       out.push(o);
     });
