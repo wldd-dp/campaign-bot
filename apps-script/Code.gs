@@ -58,6 +58,26 @@ function reviewFlag(text, hasLink) {
 
 // ---------------- web entry ----------------
 function doPost(e) {
+  try { return doPost_(e); } catch (err) { alertUser('doPost', err); return out({ ok: false, error: String(err) }); }
+}
+
+// ---------------- error alerts ----------------
+// Any crash in a bot run is sent to the user as a Slack DM (at most one per kind of run per hour).
+const ALERT_USER = 'U0BARFAHDL5';
+function guard(name, fn) {
+  try { return fn(); } catch (err) { alertUser(name, err); throw err; }
+}
+function alertUser(name, err) {
+  try {
+    const c = CacheService.getScriptCache();
+    if (c.get('ALERT_' + name)) return;
+    c.put('ALERT_' + name, '1', 3600);
+    slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: Campaign Tracker error in *' + name + '*: ' + String(err && err.message || err).slice(0, 300) +
+      '\nNew Slack messages may not be saved until this is fixed. Send this to Claude.' });
+  } catch (e) { Logger.log('alert failed: ' + e); }
+}
+
+function doPost_(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
   if (body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
@@ -249,7 +269,8 @@ function startBackfill(from, only, notify, queuedHid, to) {
   return { ok: true, channels: chans.length, missing };
 }
 
-function runBackfill() {
+function runBackfill() { return guard('runBackfill', runBackfill_); }
+function runBackfill_() {
   const props = PropertiesService.getScriptProperties();
   const state = JSON.parse(props.getProperty('BACKFILL') || '{}');
   if (!state.chans || state.done) { clearTriggers(); return; }
@@ -549,7 +570,8 @@ function queueWhatsApp(body) {
   return { ok: true };
 }
 
-function runWhatsApp() {
+function runWhatsApp() { return guard('runWhatsApp', runWhatsApp_); }
+function runWhatsApp_() {
   RUN_START = Date.now();
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
   const p = PropertiesService.getScriptProperties();
@@ -794,7 +816,8 @@ function markSmartDirty() {
   ScriptApp.newTrigger('runSmart').timeBased().after(wait).create();
 }
 
-function runSmart() {
+function runSmart() { return guard('runSmart', runSmart_); }
+function runSmart_() {
   PropertiesService.getScriptProperties().deleteProperty('SMART_DIRTY_SINCE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
   const res = buildSmartTab();
