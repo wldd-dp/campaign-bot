@@ -435,10 +435,10 @@ function dailyReport_() {
   const lastDone = rows.filter(r => /^done/i.test(r[2])).pop();
   let text;
   if (done) {
-    text = ':white_check_mark: *Daily check done* (' + done[0] + ')\n' + done[3].slice(0, 1500) +
+    text = ':white_check_mark: *Daily check done* at ' + (done[1].slice(11) || done[1]) + ' (covered ' + done[0] + ')\n' + done[3].slice(0, 1500) +
       (done[4] && !/^(none|-|nothing)\.?$/i.test(done[4]) ? '\n*Still pending:* ' + done[4].slice(0, 800) : '');
   } else if (last) {
-    text = ':x: *Daily check ran but did not finish* today.\n' + (last[3] || '') + (last[4] ? '\n' + last[4] : '') +
+    text = ':x: *Daily check ran but did not finish* today' + (last[1].slice(11) ? ' (at ' + last[1].slice(11) + ')' : '') + '.\n' + (last[3] || '') + (last[4] ? '\n' + last[4] : '') +
       '\nThe next run will try again and cover today too.';
   } else {
     text = ':warning: *Daily check did not run today.* Your computer was probably off or asleep from 2 PM to 11 PM.\n' +
