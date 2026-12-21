@@ -44,7 +44,17 @@ const FIM_PAGES = [
 ];
 
 const HEADERS = ['Key', 'Date & time (IST)', 'Channel', 'Page', 'From', 'Text', 'Instagram links',
-  'Other links', 'Files', 'Thread', 'Is reply', 'Event', 'Slack link', 'Logged at'];
+  'Other links', 'Files', 'Thread', 'Is reply', 'Event', 'Slack link', 'Logged at', 'Review'];
+
+// Review = Yes when Claude's daily check should read the message; Skip for plain chatter (ok / done / thanks / emojis / @mentions only).
+const CHATTER = /^(ok|okay|okk|okie|k|done|thanks|thank|thankyou|you|ty|thx|noted|sure|yes|yeah|ya|yup|haan|han|ha|ji|no|nope|great|cool|perfect|nice|super|awesome|got|it|will|do|on|hmm+|np|welcome|alright|fine|sir|maam|bro|guys|all|team|sorted|right|correct|good|gm|morning|hai|here|hey|hi|hii|hello|nopes?|thankyou|thanku|tq)$/;
+function reviewFlag(text, hasLink) {
+  if (hasLink) return 'Yes';
+  const t = String(text || '').replace(/@\S+(\s+[A-Z][a-z]+){0,2}/g, ' ').replace(/[^\p{L}\p{N}\s?]/gu, ' ').trim().toLowerCase();
+  if (!t) return 'Skip';
+  const w = t.split(/\s+/).map(x => x.replace(/(.)\1{2,}/g, '$1').replace(/(.)\1$/, '$1'));   // yesss → yes, doneee → done, thankss → thanks
+  return w.length <= 4 && w.every(x => CHATTER.test(x)) ? 'Skip' : 'Yes';
+}
 
 // ---------------- web entry ----------------
 function doPost(e) {
@@ -76,9 +86,9 @@ function sheet() {
   let sh = ss.getSheetByName(CONFIG.TAB);
   if (!sh) {
     sh = ss.insertSheet(CONFIG.TAB);
-    sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sh.setFrozenRows(1);
   }
+  if (sh.getRange(1, HEADERS.length).getValue() !== HEADERS[HEADERS.length - 1]) sh.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
   return sh;
 }
 
@@ -132,7 +142,8 @@ function buildRow(r, key) {
   // A leading ' keeps the sheet from turning dates and Slack ids into numbers.
   return [key, "'" + when, '#' + chName, PAGE_BY_CHANNEL[chName] || '', userName(r.user), text,
     ig.join('\n'), other.join('\n'), r.files || '', r.thread_ts ? "'" + r.thread_ts : '', isReply ? 'Yes' : 'No',
-    r.source, link, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')];
+    r.source, link, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'),
+    reviewFlag(text, links.length > 0 || !!r.files)];
 }
 
 // Slack writes links and mentions as <url|label> and <@U123>; make them readable.
@@ -401,7 +412,7 @@ const PAGE_USERS = ['theindianmemes', 'sarcastic.ind', 'sarcaxmic', 'indiansavag
 
 // ---------- WhatsApp settings ----------
 const WA_TAB = 'WhatsApp log';
-const WA_HEADERS = ['Key', 'Date & time (IST)', 'Group', 'From', 'Text', 'Instagram links', 'Epoch', 'Logged at'];
+const WA_HEADERS = ['Key', 'Date & time (IST)', 'Group', 'From', 'Text', 'Instagram links', 'Epoch', 'Logged at', 'Review'];
 const WA_START = '2026-11-01';   // messages before this date are saved but not turned into requests
 // Type by group; groups not listed: requests from Sid / Pradheeksha = External, others = FOC.
 const WA_GROUP_TYPE = { 'Rahul DP Campaign': 'Internal', 'WLDD X DP Handles': 'Internal', "DP Pages x Meme'd": 'Internal',
@@ -444,7 +455,8 @@ function buildSmartTab(keepClock) {
 function waSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(WA_TAB);
-  if (!sh) { sh = ss.insertSheet(WA_TAB); sh.getRange(1, 1, 1, WA_HEADERS.length).setValues([WA_HEADERS]); sh.setFrozenRows(1); }
+  if (!sh) { sh = ss.insertSheet(WA_TAB); sh.setFrozenRows(1); }
+  if (sh.getRange(1, WA_HEADERS.length).getValue() !== WA_HEADERS[WA_HEADERS.length - 1]) sh.getRange(1, 1, 1, WA_HEADERS.length).setValues([WA_HEADERS]);
   return sh;
 }
 
@@ -609,7 +621,8 @@ function readWhatsAppFile(f, from, to) {
     const k = WA.keyOf(m);
     if (have.has(k)) return;
     have.add(k);
-    rows.push([k, "'" + WA.fmt(m.t), group, m.from, m.text.slice(0, 5000), WA.links(m.text).map(c => c.url).join('\n'), m.t, now]);
+    rows.push([k, "'" + WA.fmt(m.t), group, m.from, m.text.slice(0, 5000), WA.links(m.text).map(c => c.url).join('\n'), m.t, now,
+      reviewFlag(m.text, /https?:|<media omitted>|\.(pdf|mp4|jpe?g|png)\b/i.test(m.text))]);
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, WA_HEADERS.length).setValues(rows);
   addCoverage('WA_' + group, winStart, winEnd);
@@ -679,9 +692,18 @@ function igCache() {
   if (last > 1) sh.getRange(2, 1, last - 1, 9).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], row: i + 2 };
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], row: i + 2,
+      checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   return { sh, map };
+}
+
+// 'dd-MM-yyyy h:mm a' (IST) → unix seconds; 0 if unreadable
+function istEpoch(s) {
+  const m = String(s || '').match(/^(\d\d)-(\d\d)-(\d{4}) (\d{1,2}):(\d\d) ?([AP]M)$/i);
+  if (!m) return 0;
+  let h = Number(m[4]) % 12; if (/pm/i.test(m[6])) h += 12;
+  return Date.UTC(+m[3], +m[2] - 1, +m[1], h, +m[5]) / 1000 - 19800;
 }
 
 function cacheRow(code, info) {
@@ -712,7 +734,9 @@ function igLookup(url) {
   const cnt = x => (x && typeof x === 'object') ? x.count : x;
   const likes = num(cnt(m.edge_media_preview_like), cnt(m.edge_liked_by), m.like_count);
   const comments = num(cnt(m.edge_media_to_parent_comment), cnt(m.edge_media_to_comment), m.comment_count);
-  const views = isVideo ? num(m.video_play_count, m.video_view_count, m.play_count, m.view_count) : '-';
+  let views = isVideo ? num(m.video_play_count, m.video_view_count, m.play_count, m.view_count) : '-';
+  // counts are kept only once the post is 7 days old (final numbers); younger posts get them on a later run
+  if (ts && Date.now() / 1000 - ts < 7 * 86400) return { type, at, user, epoch: ts, likes: '', comments: '', views: '' };
   return { type, at, user, epoch: ts, likes, comments, views };
 }
 
@@ -725,8 +749,11 @@ function enrichFromInstagram(requests) {
     const c = SMART.igCode(o.live || '');
     if (!c || c.kind === 'story') return;
     let info = map[c.code];
-    // checked before counts were saved: fill them in, but only for posts from December 2026 on (older months are left as they are)
-    const stale = info && info.user && info.likes === '' && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400;
+    // counts are taken once the post is 7 days old: re-check once when the last check was before day 7
+    // (only posts from December 2026 on; older months are left as they are)
+    const nowS = Date.now() / 1000;
+    const stale = info && info.user && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400 &&
+      nowS - info.epoch >= 7 * 86400 && (info.likes === '' || (info.checked || 0) < info.epoch + 7 * 86400);
     if ((!info || stale) && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
     if ((!info || stale) && timeLeft()) {
       calls++;
@@ -751,7 +778,7 @@ function enrichFromInstagram(requests) {
       }
     }
   });
-  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 6).setValues(add);
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 9).setValues(add);
   if (moreSlack) markSmartDirty();
 }
 
@@ -1192,6 +1219,7 @@ var WA = (function () {
     var msgs = msgsIn.slice().sort(function (a, b) { return a.t - b.t || a.n - b.n; });
     var who = function (f) { return names[f] || f; };
     var isTeam = function (f) { return TEAM.test(f) || (opts.team && opts.team.indexOf(f) >= 0); };
+    var groupPages = pagesIn(group);   // a page-specific group ("The Indian Memes Internal") → asks without a page name are for that page
 
     // 1) request messages: someone outside the page team names one of our pages
     var reqs = [];
@@ -1199,6 +1227,8 @@ var WA = (function () {
     msgs.forEach(function (m, i) {
       if (isTeam(m.from)) return;
       var pg = pagesIn(m.text.replace(/https?:\/\/\S*instagram\.com\S*/gi, ' '));   // a page name inside a shared Instagram link is not an ask
+      var fromGroup = false;
+      if (!pg.length && groupPages.length === 1 && /^\W*brief\b|\bbrief\s*[:\-–]|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (today|tomorrow|tonight))\b/i.test(m.text)) { pg = groupPages; fromGroup = true; }
       if (!pg.length) {
         // an ask with an asset but a page name we don't recognise ("For TSV") – kept aside for unmatched live links
         if (/\b(?:[Ff]or|[Oo]n|pe|par)\s+[A-Z]{2,5}\b|\b(take|post) (this|it) live\b/.test(m.text) && i > 0 && msgs[i - 1].from === m.from && /<media omitted>|drive\.google|https?:/i.test(msgs[i - 1].text))
@@ -1224,7 +1254,7 @@ var WA = (function () {
         // same person + same page within 20 min → same request
         var prev = reqs.filter(function (r) { return r.page === p && r.from === m.from && m.t - r.lastT <= GROUP_MIN * 60; })[0];
         if (prev) { prev.lastT = m.t; prev.t = m.t; prev.texts.push(m.text); if (story) prev.story = true; return; }
-        reqs.push({ page: p, from: m.from, t: m.t, lastT: m.t, texts: ctx.slice(), story: story, links: [], why: [], broadcast: broadcast });
+        reqs.push({ page: p, from: m.from, t: m.t, lastT: m.t, texts: ctx.slice(), story: story, links: [], why: fromGroup ? ['no page named; page from the group name'] : [], broadcast: broadcast });
       });
     });
 
