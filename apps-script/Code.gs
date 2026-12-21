@@ -161,10 +161,19 @@ function buildRow(r, key) {
   let link = `https://${CONFIG.WORKSPACE}.slack.com/archives/${r.channel}/p${String(r.ts).replace('.', '')}`;
   if (isReply) link += `?thread_ts=${r.thread_ts}&cid=${r.channel}`;
   // A leading ' keeps the sheet from turning dates and Slack ids into numbers.
-  return [key, "'" + when, '#' + chName, PAGE_BY_CHANNEL[chName] || '', userName(r.user), text,
+  return [key, "'" + when, '#' + chName, PAGE_BY_CHANNEL[chName] || pageFromChannel(chName), userName(r.user), text,
     ig.join('\n'), other.join('\n'), r.files || '', r.thread_ts ? "'" + r.thread_ts : '', isReply ? 'Yes' : 'No',
     r.source, link, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'),
     reviewFlag(text, links.length > 0 || !!r.files)];
+}
+
+// A channel not in PAGE_BY_CHANNEL (the bot was just added to it): guess the page from the channel name,
+// e.g. "sarcastic-indian-campaigns" → sarcastic.ind. Empty if no page name is in it.
+function pageFromChannel(chName) {
+  const n = String(chName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hit = PAGE_USERS.filter(u => { const k = u.replace(/[^a-z0-9]/g, ''); return k.length >= 5 && n.indexOf(k) >= 0; })
+    .sort((a, b) => b.length - a.length)[0];
+  return hit || '';
 }
 
 // Slack writes links and mentions as <url|label> and <@U123>; make them readable.

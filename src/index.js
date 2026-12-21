@@ -188,9 +188,10 @@ function rangeOptions() {
   return [7, 14, 21, 28].map((d) => ({ text: { type: "plain_text", text: `Last ${d / 7} week${d > 7 ? "s" : ""}` }, value: String(d) })).concat(months);
 }
 
-function modalView(per, meta) {
+function modalView(per, meta, list) {
+  list = list || PAGES;
   const short = (t) => (t || "").replace(/ \d{4},/, ",");
-  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(PAGES.map(([, id, name]) => {
+  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(list.map(([, id, name]) => {
     const p = per && per[id];
     const tail = per ? ` · last msg ${p && p.latestMessage ? short(p.latestMessage) : "none yet"}` : "";
     return { text: { type: "plain_text", text: (pageLabel(name) + tail).slice(0, 75) }, value: id };
@@ -215,9 +216,10 @@ async function openModal(env, ctx, triggerId, meta) {
   const r = await slackApi(env, "views.open", { trigger_id: triggerId, view: modalView(null, meta) });
   if (!r.ok) return r;
   ctx.waitUntil((async () => {
-    const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
-    const per = res && res.ok ? res.perChannel || {} : null;
-    if (per) await slackApi(env, "views.update", { view_id: r.view.id, hash: r.view.hash, view: modalView(per, meta) });
+    const list = await botPages(env);
+    const res = await sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) });
+    const per = res && res.ok ? res.perChannel || {} : {};
+    await slackApi(env, "views.update", { view_id: r.view.id, hash: r.view.hash, view: modalView(per, meta, list) });
   })());
   return r;
 }
@@ -235,14 +237,15 @@ async function handleInteraction(body, env, ctx) {
     if (act.action_id === "start") {
       const vals = (payload.state && payload.state.values) || {};
       const pv = vals.pages || {};
-      const chosen = [pv.pages1, pv.pages2].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
+      const chosen = [pv.pages1, pv.pages2, pv.pages3].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
       const pick = pickedRanges(vals);
       const url = payload.response_url;
       ctx.waitUntil((async () => {
         if (!chosen.length || !pick.ranges.length) return later(url, "Tick at least one page and one month, then press Start again.", false);
         const all = chosen.includes("ALL");
-        const ids = all ? PAGES.map(([, id]) => id) : chosen;
-        const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
+        const list = await botPages(env);
+        const ids = all ? list.map(([, id]) => id) : chosen;
+        const names = all ? ["All pages"] : list.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
         const msgs = [];
         for (const [a, b] of pick.ranges) {   // months not next to each other run one after another
           const res = await sendToSheet(env, { action: "startBackfill", from: a, to: b, channels: ids, notify: payload.user && payload.user.id });
@@ -298,8 +301,9 @@ async function handleInteraction(body, env, ctx) {
     const meta = JSON.parse(payload.view.private_metadata || "{}");
     ctx.waitUntil((async () => {
       const all = chosen.includes("ALL");
-      const ids = all ? PAGES.map(([, id]) => id) : chosen;
-      const names = all ? ["All pages"] : PAGES.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
+      const list = await botPages(env);
+      const ids = all ? list.map(([, id]) => id) : chosen;
+      const names = all ? ["All pages"] : list.filter(([, id]) => ids.includes(id)).map(([, , n]) => pageLabel(n));
       const dmy = iso.split("-").reverse().join("-");
       const res = await sendToSheet(env, { action: "startBackfill", from: iso, channels: ids, notify: payload.user && payload.user.id });
       const text = `*${names.join(", ")}* · ${monthStart ? "from the 1st of the month" : `last ${days / 7} week${days > 7 ? "s" : ""}`} (${dmy} till now)\n` + backfillMsg(res, dmy, "I'll message you when it's done.");
@@ -338,6 +342,26 @@ function findPages(low) {
   const ids = [], names = [];
   for (const [re, id, name] of PAGES) if (re.test(low) && !ids.includes(id)) { ids.push(id); names.push(name); }
   return { ids, names };
+}
+
+// Every channel the bot is in, so a channel it was just added to shows up in the forms at once.
+// Known campaign channels keep their page names and order; any other channel is listed by its Slack name.
+async function botPages(env) {
+  const known = PAGES.map(([, id, name]) => [null, id, name]);
+  try {
+    const seen = new Set(known.map(([, id]) => id));
+    let cursor = "";
+    for (let i = 0; i < 5; i++) {
+      const q = new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" });
+      if (cursor) q.set("cursor", cursor);
+      const r = await (await fetch("https://slack.com/api/users.conversations?" + q, { headers: { authorization: `Bearer ${env.SLACK_BOT_TOKEN}` } })).json();
+      if (!r.ok) break;
+      for (const c of r.channels || []) if (!seen.has(c.id)) { seen.add(c.id); known.push([null, c.id, "#" + c.name]); }
+      cursor = r.response_metadata && r.response_metadata.next_cursor;
+      if (!cursor) break;
+    }
+  } catch (e) {}
+  return known;
 }
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -389,9 +413,10 @@ async function postForm(env, channel, say) {
 
 // Step 2a: Slack pages – tick the pages + how far back.
 async function slackFormBlocks(env) {
-  const res = await sendToSheet(env, { action: "status", channels: PAGES.map(([, id]) => id) });
+  const list = await botPages(env);
+  const res = await sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) });
   const per = (res && res.ok && res.perChannel) || {};
-  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(PAGES.map(([, id, name]) => {
+  const options = [{ text: { type: "plain_text", text: "All pages" }, value: "ALL" }].concat(list.map(([, id, name]) => {
     const p = per[id];
     return { text: { type: "plain_text", text: pageLabel(name).slice(0, 75) },
       description: { type: "plain_text", text: p && p.backfilledTill ? `Backfilled till ${p.backfilledTill}` : "Not backfilled yet" }, value: id };
@@ -399,10 +424,7 @@ async function slackFormBlocks(env) {
   const ranges = rangeOptions();
   return [
     { type: "section", text: { type: "mrkdwn", text: "*Pages* – tick the pages" } },
-    { type: "actions", block_id: "pages", elements: [
-      { type: "checkboxes", action_id: "pages1", options: options.slice(0, 6) },
-      { type: "checkboxes", action_id: "pages2", options: options.slice(6) },
-    ] },
+    { type: "actions", block_id: "pages", elements: [0, 1, 2].map((k) => ({ type: "checkboxes", action_id: "pages" + (k + 1), options: options.slice(k * 7, k * 7 + 7) })).filter((e) => e.options.length) },
     ...monthsBlocks(),
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start backfill" } },
