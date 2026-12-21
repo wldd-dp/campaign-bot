@@ -130,6 +130,7 @@ function appendRows(raw) {
     if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
     if (rows.some(x => x[2] === '#' + FIM_CHANNEL)) fixFimPages(sh);
     if (rows.length) markSmartDirty();
+    try { ensureDailyReport(); } catch (e) { Logger.log('daily report trigger: ' + e); }
     const props = PropertiesService.getScriptProperties();
     const maxTs = Math.max(Number(props.getProperty('LATEST_TS') || 0), ...raw.map(r => Number(r.ts) || 0));
     props.setProperty('LATEST_TS', String(maxTs));
@@ -412,6 +413,41 @@ function clearTriggers() {
 }
 
 // Run this once from the editor (select "setupCheck" → Run) to grant permissions and test the token.
+// ---------------- daily check report ----------------
+// Every night (~11:45 PM IST) the bot DMs the user whether Claude's daily check ran today, and what it did.
+// Runs in Google's cloud, so the message comes even when the user's laptop was off.
+function ensureDailyReport() {
+  const p = PropertiesService.getScriptProperties();
+  if (p.getProperty('DAILY_REPORT_SET') === '2') return;
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'dailyReport') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('dailyReport').timeBased().everyDays(1).atHour(23).nearMinute(45).inTimezone(CONFIG.TZ).create();
+  p.setProperty('DAILY_REPORT_SET', '2');
+}
+
+function dailyReport() { return guard('dailyReport', dailyReport_); }
+function dailyReport_() {
+  const today = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy');
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Daily check');
+  const rows = sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map(r => r.map(x => String(x).replace(/^'/, '').trim())) : [];
+  const mine = rows.filter(r => r[1].slice(0, 10) === today);
+  const done = mine.filter(r => /^done/i.test(r[2])).pop();
+  const last = mine.pop();
+  const lastDone = rows.filter(r => /^done/i.test(r[2])).pop();
+  let text;
+  if (done) {
+    text = ':white_check_mark: *Daily check done* (' + done[0] + ')\n' + done[3].slice(0, 1500) +
+      (done[4] && !/^(none|-|nothing)\.?$/i.test(done[4]) ? '\n*Still pending:* ' + done[4].slice(0, 800) : '');
+  } else if (last) {
+    text = ':x: *Daily check ran but did not finish* today.\n' + (last[3] || '') + (last[4] ? '\n' + last[4] : '') +
+      '\nThe next run will try again and cover today too.';
+  } else {
+    text = ':warning: *Daily check did not run today.* Your computer was probably off or asleep from 2 PM to 11 PM.\n' +
+      'Nothing is lost: Slack is still being logged, and the next run will cover today as well.' +
+      (lastDone ? '\nLast completed check: ' + lastDone[1] + '.' : '');
+  }
+  slack('chat.postMessage', { channel: ALERT_USER, text: text });
+}
+
 function setupCheck() {
   const who = slack('auth.test', {});
   sheet();
