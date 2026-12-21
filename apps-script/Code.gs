@@ -1156,6 +1156,14 @@ var LEARN = (function () {
     if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
     return null;
   }
+  // a model that answered with a list (one answer per page) → take the answer for this row's page
+  function pickOne(a, page) {
+    if (!a || typeof a.is_request === 'boolean') return a;
+    var vals = Object.keys(a).filter(function (k) { return /^\d+$/.test(k); }).map(function (k) { return a[k]; }).filter(function (x) { return x && typeof x.is_request === 'boolean'; });
+    var hit = vals.filter(function (x) { return x.page === page; })[0] || (vals.length === 1 ? vals[0] : null);
+    if (hit) hit._model = a._model;
+    return hit || a;
+  }
   function saveDay(st) { PropertiesService.getScriptProperties().setProperty('GEMINI_MODELS', JSON.stringify(st)); }
 
   function ask(prompt) {
@@ -1169,14 +1177,24 @@ var LEARN = (function () {
         if (wait > 0) Utilities.sleep(wait);
         lastCall[m.id] = Date.now();
         st.used[m.id] = (st.used[m.id] || 0) + 1;
-        var res = m.cf
-          ? UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-              payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt }) })
-          : UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m.id + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+        var res, code, body;
+        if (m.cf) {
+          res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+            payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt }) });
+          code = res.getResponseCode(); body = res.getContentText();
+        } else {
+          // Google's exact model name can carry "-preview" / "-latest": try the variants once, remember the one that works
+          st.idOf = st.idOf || {};
+          var names = st.idOf[m.id] ? [st.idOf[m.id]] : [m.id, m.id + '-preview', m.id + '-latest'];
+          for (var v = 0; v < names.length; v++) {
+            res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + names[v] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
               method: 'post', contentType: 'application/json', muteHttpExceptions: true,
               payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
             });
-        var code = res.getResponseCode(), body = res.getContentText();
+            code = res.getResponseCode(); body = res.getContentText();
+            if (!(code === 404 || (code === 400 && /not found|not supported|invalid model/i.test(body)))) { st.idOf[m.id] = names[v]; break; }
+          }
+        }
         if (m.cf) {
           if (code === 401 || code === 404) { st.gone[m.id] = 1; continue; }            // bot not updated yet / secret mismatch
           if (code === 429) { st.out[m.id] = 1; continue; }                             // Cloudflare's free daily allowance used up
@@ -1212,6 +1230,7 @@ var LEARN = (function () {
       'Never change facts you are not asked about: the live link, which page a link belongs to and the post time come from Instagram.',
       ex ? 'Past mistakes and their right answers (learn from these):\n' + ex : '',
       'Message to check:\n' + JSON.stringify(item, null, 1),
+      'Answer ONLY for this one row and its page (page_by_channel / draft.page), as ONE JSON object – never a list, even if the message names several pages.',
       'Answer with exactly this JSON: {"is_request": true or false, "page": "<instagram username of our page, or empty>", "campaign": "<brand / campaign name, or empty>", "deliverable": "Post|Reel|Carousel|Story|", "status": "Pending|Live|On hold|Cancelled|Rejected by client|", "reason": "<one short sentence>", "rule": {"type": "request|not a request|", "phrase": "<2-6 words copied exactly from the message that show the answer, so simple rules can learn it; empty if no clear phrase>"}}',
     ].filter(String).join('\n\n');
   }
@@ -1230,7 +1249,9 @@ var LEARN = (function () {
   function apply(o, a, by) {
     if (!a) return;
     var why = (by === 'Claude' ? 'Claude: ' : 'Gemini: ') + String(a.reason || '').slice(0, 120);
-    if (a.is_request === false) { o.status = 'Not a request'; o.why += '; ' + why; o.checked = by; return; }
+    // a live link of our page is always a campaign: only Claude can overrule that
+    if (a.is_request === false && (!o.live || by === 'Claude')) { o.status = 'Not a request'; o.why += '; ' + why; o.checked = by; return; }
+    if (a.is_request === false) { o.why += '; ' + why + ' (kept: it has a live link)'; o.checked = by; return; }
     if (a.campaign && (!o.campaign || o.campaign === 'Not named' || by === 'Claude')) o.campaign = String(a.campaign).slice(0, 80);
     if (!o.live && a.page && PAGE_USERS.indexOf(a.page) >= 0) o.page = a.page;
     if (!o.live && a.deliverable) o.deliverable = a.deliverable;
@@ -1251,7 +1272,7 @@ var LEARN = (function () {
     unsure.forEach(function (c) { var k = checks[c.key]; if (k && k.answer && k.answer.is_request === true && !rows.some(function (o) { return o.key === c.key; })) rows.push(rowFrom(c, k.answer, k.by)); });
     // 2) new things to check, newest first
     var since = Date.now() / 1000 - DAYS_BACK * 86400;
-    var todo = rows.filter(function (o) { return o.sure === false && !checks[o.key] && (o.requestTs || 0) >= since; }).map(function (o) { return { o: o, row: true }; })
+    var todo = rows.filter(function (o) { return o.sure === false && !o.live && !checks[o.key] && (o.requestTs || 0) >= since; }).map(function (o) { return { o: o, row: true }; })
       .concat(unsure.filter(function (c) { return !checks[c.key] && c.requestTs >= since; }).map(function (c) { return { o: c, row: false }; }))
       .sort(function (a, b) { return b.o.requestTs - a.o.requestTs; });
     rows.forEach(function (o) { if (o.sure === false && !o.checked) o.checked = 'Rules (unsure)'; });
@@ -1270,6 +1291,7 @@ var LEARN = (function () {
       }
       u.n++;
       if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
+      a = pickOne(a, t.o.page);
       if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
       add.push(['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '' }),
         String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
@@ -1303,7 +1325,7 @@ var LEARN = (function () {
       ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create();
     } catch (e) {}
   }
-  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask };
+  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne };
 })();
 
 // ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
@@ -1327,7 +1349,7 @@ function testGemini_() {
     if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
     const t = items[i];
     let a = null;
-    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; if (++busyRow >= 3) break; continue; } break; }
+    try { a = LEARN.pickOne(LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)), t.o.page); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; if (++busyRow >= 3) break; continue; } break; }
     busyRow = 0;
     n++;
     if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
@@ -1724,21 +1746,29 @@ var SMART = (function () {
         }
       });
     });
-    // 4) threads whose first message is older than the log (request made before the backfill start):
-    //    if the page team posted a live link there, it is still a request.
-    var topTs = {}; rows.forEach(function (r) { if (!isReply(r)) topTs[chan(r) + '|' + String(ts(r))] = true; });
+    // 4) threads whose first message is older than the log (request made before the backfill start),
+    //    or whose first message the rules skipped ("slot abhi?" + asset in the thread):
+    //    if the page team posted a live link of our page there, it is still a request.
+    var topTs = {}; rows.forEach(function (r) { if (!isReply(r)) topTs[chan(r) + '|' + String(ts(r))] = r; });
+    var covered = {}; requests.forEach(function (q) { q.extraThreads.forEach(function (g) { g.msgs.forEach(function (m) { covered[g.channel + '|' + String(ts(m))] = true; }); }); });
     var usedCodes = taken;
     Object.keys(replies).forEach(function (k) {
-      if (topTs[k]) return;
+      if (covered[k]) return;
+      var top = topTs[k];
+      if (top && (isTeam(top[4]) || RE.insight.test(String(top[5] || '')))) return;
       var thr = replies[k];
       if (thr.every(function (m) { return isTeam(m[4]); })) return;
       if (thr.some(function (m) { return !isTeam(m[4]) && RE.insight.test(String(m[5] || '')); })) return;
-      var asker = thr.filter(function (m) { return !isTeam(m[4]); })[0];
+      var asker = top || thr.filter(function (m) { return !isTeam(m[4]); })[0];
       thr.forEach(function (m) {
         if (!isTeam(m[4])) return;
         igLinks(m).forEach(function (c) {
           if (usedCodes[c.code]) return;
           if (c.kind === 'story' && c.user && opts.pageUsers && opts.pageUsers.indexOf(c.user) < 0) return;
+          var own = ownerOf(c);
+          if (own && !isOurs(own) && c.kind !== 'story') return;
+          var fs = firstSeen[c.code];
+          if (fs && fs.where !== 'thr|' + k && fs.ts < ts(m)) return;
           usedCodes[c.code] = true;
           var tts = Number(k.split('|')[1]);
           var ctx = thr.map(function (x) { return String(x[5] || ''); });
@@ -1748,7 +1778,8 @@ var SMART = (function () {
             campaign: names[c.code] || nameFromText(ctx, fl) || 'Not named',
             deliverable: deliverable('', ctx, c, fl), live: c.url, status: 'Live', from: asker[4],
             slack: 'https://' + ws + '.slack.com/archives/' + k.split('|')[0] + '/p' + String(tts).replace('.', ''),
-            key: k + '|old', why: 'request is older than the log start; live link found in its thread',
+            key: k + '|old', why: top ? 'live link in the thread of a message the rules skipped (' + clean(String(top[5] || '')).slice(0, 40) + ')' : 'request is older than the log start; live link found in its thread',
+            sure: !!top ? false : true, text: top ? String(top[5] || '').slice(0, 800) : '', thread: thr.slice(0, 25).map(function (x) { return x[4] + ': ' + String(x[5] || '').slice(0, 200); }).join('\n'),
           });
         });
       });
