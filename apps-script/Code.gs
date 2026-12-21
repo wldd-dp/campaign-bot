@@ -14,7 +14,8 @@ const CONFIG = {
   SLACK_BOT_TOKEN: 'PASTE_xoxb_TOKEN_HERE',   // Bot User OAuth Token of the Campaign Tracker app
   SCRAPE_KEY: 'PASTE_SCRAPECREATORS_KEY_HERE', // ScrapeCreators API key: real post type, post time and page from Instagram
   GEMINI_KEY: 'PASTE_GEMINI_KEY_HERE',         // Google AI Studio API key (free): Gemini checks the messages the rules are unsure about
-  GEMINI_DAILY: 200,                           // stop calling Gemini after this many checks a day (free limit); the rest wait for Claude
+  GEMINI_DAILY: 200,
+  WORKER_URL: 'https://campaign-bot.ritiksahu-dbb.workers.dev',   // the bot on Cloudflare (also runs Cloudflare's free DeepSeek AI)                           // stop calling Gemini after this many checks a day (free limit); the rest wait for Claude
   WORKSPACE: 'wldd-world',
   TAB: 'Slack log',
   TZ: 'Asia/Kolkata',
@@ -1134,6 +1135,7 @@ var LEARN = (function () {
     { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
+    { id: 'cf-deepseek-v4-flash', cf: '@cf/deepseek-ai/deepseek-v4-flash-0731', rpm: 20, rpd: 60 },   // Cloudflare's free AI, through the bot
     { id: 'gemini-3.5-flash-lite', rpm: 15, rpd: 500 },
     { id: 'gemini-3.1-flash-lite', rpm: 15, rpd: 500 },
     { id: 'gemma-4-31b-it', rpm: 30, rpd: 14400 },
@@ -1145,6 +1147,14 @@ var LEARN = (function () {
     var st = {}; try { st = JSON.parse(p.getProperty('GEMINI_MODELS') || '{}'); } catch (e) {}
     if (st.day !== day) st = { day: day, used: {}, out: {}, gone: {} };
     return st;
+  }
+  // the JSON object in a model's reply (some models add thinking or ``` fences around it)
+  function parseJson(txt) {
+    var t = String(txt || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(json)?/g, '');
+    try { return JSON.parse(t.trim()); } catch (e) {}
+    var m = t.match(/\{[\s\S]*\}/);
+    if (m) { try { return JSON.parse(m[0]); } catch (e) {} }
+    return null;
   }
   function saveDay(st) { PropertiesService.getScriptProperties().setProperty('GEMINI_MODELS', JSON.stringify(st)); }
 
@@ -1159,19 +1169,30 @@ var LEARN = (function () {
         if (wait > 0) Utilities.sleep(wait);
         lastCall[m.id] = Date.now();
         st.used[m.id] = (st.used[m.id] || 0) + 1;
-        var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m.id + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-          method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-          payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-        });
+        var res = m.cf
+          ? UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+              payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt }) })
+          : UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m.id + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+              method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+              payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+            });
         var code = res.getResponseCode(), body = res.getContentText();
+        if (m.cf) {
+          if (code === 401 || code === 404) { st.gone[m.id] = 1; continue; }            // bot not updated yet / secret mismatch
+          if (code === 429) { st.out[m.id] = 1; continue; }                             // Cloudflare's free daily allowance used up
+          if (code !== 200) { busy = m.id + ' busy'; continue; }
+          var cj = {}; try { cj = JSON.parse(body); } catch (e) {}
+          var cout = parseJson(cj.text);
+          if (cout) cout._model = m.id;
+          return cout;
+        }
         if (code === 404 || (code === 400 && /not found|not supported|invalid model/i.test(body))) { st.gone[m.id] = 1; st.used[m.id]--; continue; }   // name not available
         if (code === 429) { if (/per.?day|PerDay|daily/i.test(body)) st.out[m.id] = 1; else busy = m.id + ' per-minute limit'; continue; }
         if (code === 503 || code === 500) { busy = m.id + ' busy'; continue; }
         if (code !== 200) throw new Error('Gemini ' + code + ' (' + m.id + '): ' + body.slice(0, 200));
         var j = JSON.parse(body);
         var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
-        var out = null;
-        try { out = JSON.parse(String(txt).replace(/^```(json)?|```$/g, '').trim()); } catch (e) {}
+        var out = parseJson(txt);
         if (out) out._model = m.id;
         return out;
       }
@@ -1256,7 +1277,8 @@ var LEARN = (function () {
       else if (a.is_request) rows.push(rowFrom(t.o, a, 'Gemini'));
       // the lesson for the rules: a short exact phrase from the message
       var r = a.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
-      if (/^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
+      var smart = /^gemini-3(\.\d)?-flash$|deepseek/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
+      if (smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
           String(t.o.text || '').toLowerCase().indexOf(ph) >= 0 && !words.rules[ph] && !/@|wldd|https?:/.test(ph) &&
           !words.team.concat(PAGE_USERS).some(function (n) { return ph.indexOf(String(n).toLowerCase().split(/[ ._]/)[0]) >= 0; })) {
         words.rules[ph] = 1;

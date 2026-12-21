@@ -14,6 +14,8 @@ export default {
     if (request.method !== "POST") return new Response("Not allowed", { status: 405 });
 
     const body = await request.text();
+    // The Google Sheet (Apps Script) asks Cloudflare's AI to check an unsure campaign message.
+    if (url.pathname === "/ai") return handleAi(body, env);
     if (!(await verifySlack(request, body, env.SLACK_SIGNING_SECRET))) {
       // For /ctrack, tell the person what is wrong instead of failing silently.
       if (url.pathname === "/slack/commands" && request.headers.get("x-slack-signature")) {
@@ -585,4 +587,32 @@ async function verifySlack(request, body, secret) {
   let diff = 0;
   for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ sig.charCodeAt(i);
   return diff === 0;
+}
+
+// ---------- AI check for the Smart tracker ----------
+// Called only by the Apps Script (same SHARED_SECRET). Uses Cloudflare's free daily AI allowance.
+const AI_MODELS = ["@cf/deepseek-ai/deepseek-v4-flash-0731", "@cf/deepseek-ai/deepseek-v4-pro-0813"];
+async function handleAi(body, env) {
+  let j;
+  try { j = JSON.parse(body); } catch (e) { return Response.json({ ok: false, error: "bad json" }, { status: 400 }); }
+  if (!env.SHARED_SECRET || j.secret !== env.SHARED_SECRET) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  if (!env.AI) return Response.json({ ok: false, error: "AI binding missing" }, { status: 500 });
+  const model = AI_MODELS.includes(j.model) ? j.model : AI_MODELS[0];
+  try {
+    const r = await env.AI.run(model, {
+      messages: [
+        { role: "system", content: "Reply with one JSON object only, no other text." },
+        { role: "user", content: String(j.prompt || "").slice(0, 20000) },
+      ],
+      max_tokens: 600,
+      temperature: 0,
+    });
+    const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || "";
+    return Response.json({ ok: true, model, text: typeof text === "string" ? text : JSON.stringify(text) });
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    // free daily allowance used up → 429 so the sheet moves to the next model
+    const daily = /neuron|daily|quota|allocation|4006|limit/i.test(msg);
+    return Response.json({ ok: false, error: msg.slice(0, 300), daily }, { status: daily ? 429 : 503 });
+  }
 }
