@@ -722,9 +722,8 @@ function buildWhatsAppRequests() {
       if ((o.requestTs || 0) < startT) return;
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
       o.from = from;
-      // Rule: FOC is never Slack, the Rahul group or the portal. WhatsApp from any other group = FOC until a portal card exists;
-      // Claude's daily check turns it into Internal / External when the post shows up on the portal.
-      o.type = /rahul/i.test(g) ? 'Internal' : 'FOC';
+      // Rule: never FOC here. FOC only once a post has been live 10 days with no portal card – Claude's daily check sets that.
+      o.type = !/rahul/i.test(g) && WA_EXTERNAL_PEOPLE.test(from) ? 'External' : 'Internal';
       o.source = 'WhatsApp';
       out.push(o);
     });
