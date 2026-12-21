@@ -31,6 +31,7 @@ const PAGE_BY_CHANNEL = {
   'newsparody-campaigns': 'news.parody',
   'jhalla-wallah': 'jhalla.wallah',
   'the-internet-club-campaigns': 'theinternet.club',
+  'thestartupjourney-campaign-dp': 'the.startupjourney',
 };
 
 // The Fresh Indian Memes channel takes campaigns for 4 pages. The page is worked out from the
@@ -545,7 +546,7 @@ const SMART_TAB = 'Smart requests';
 const SMART_HEADERS = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link',
   'Type', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Why (how the bot decided)', 'Key', 'Likes', 'Comments', 'Views'];
 // Instagram usernames of our pages.
-const PAGE_USERS = ['theindianmemes', 'sarcastic.ind', 'sarcaxmic', 'indiansavagetexts', '_relatablegram_', 'freshindianmemes', 'sarcaxmind',
+const PAGE_USERS = ['the.startupjourney', 'theindianmemes', 'sarcastic.ind', 'sarcaxmic', 'indiansavagetexts', '_relatablegram_', 'freshindianmemes', 'sarcaxmind',
   'tandoorimemes', 'totalchutzpa', 'unemployed.graduate_', 'indian.standup', 'thedopeindian', 'news.parody', 'jhalla.wallah', 'theinternet.club', 'reelyflix'];
 
 // ---------- WhatsApp settings ----------
@@ -1273,6 +1274,7 @@ var WA = (function () {
     ['theinternet.club', /\b(the\s*)?internet\.?\s*club\b/i],
     ['_relatablegram_', /\brelat[ae]+blegram\b/i],
     ['reelyflix', /\breelyflix\b/i],
+    ['the.startupjourney', /\b(the\s*)?start\s*-?up\s*journey\b|\bTSJ\b/i],
   ];
   var PAGE_USERS = PAGE_ALIASES.map(function (a) { return a[0]; });
 
