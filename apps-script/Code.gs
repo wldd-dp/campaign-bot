@@ -1133,12 +1133,20 @@ var LEARN = (function () {
     var p = PropertiesService.getScriptProperties();
     var models = MODELS.slice();
     var good = p.getProperty('GEMINI_MODEL'); if (good) models.unshift(good);
+    var busy = '';
     for (var i = 0; i < models.length; i++) {
-      var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-        payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-      });
-      var code = res.getResponseCode();
+      var res, code;
+      // a busy model (503 / 500) is tried 3 times with a short wait, then the next model
+      for (var tryN = 0; tryN < 3; tryN++) {
+        res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+          method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+          payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+        });
+        code = res.getResponseCode();
+        if (code !== 503 && code !== 500) break;
+        Utilities.sleep(2000 * (tryN + 1));
+      }
+      if (code === 503 || code === 500) { busy = models[i] + ' busy'; continue; }
       if (code === 404 || code === 400 && /not found|not supported/i.test(res.getContentText())) continue;   // model name not available – try the next
       if (code === 429) return { limit: true };
       if (code !== 200) throw new Error('Gemini ' + code + ': ' + res.getContentText().slice(0, 200));
@@ -1147,7 +1155,7 @@ var LEARN = (function () {
       var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
       try { return JSON.parse(String(txt).replace(/^```(json)?|```$/g, '').trim()); } catch (e) { return null; }
     }
-    throw new Error('no Gemini model available');
+    throw new Error(busy ? 'Gemini busy (' + busy + ') – try again later' : 'no Gemini model available');
   }
 
   function prompt(item, words) {
@@ -1252,7 +1260,7 @@ function testGemini_() {
     if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
     const t = items[i];
     let a = null;
-    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 200); break; }
+    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) continue; break; }
     n++;
     if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
     add.push(['test', t.o.key, JSON.stringify(a || {}), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
