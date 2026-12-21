@@ -1133,7 +1133,7 @@ var LEARN = (function () {
     var p = PropertiesService.getScriptProperties();
     var models = MODELS.slice();
     var good = p.getProperty('GEMINI_MODEL'); if (good) models.unshift(good);
-    var busy = '';
+    var busy = '', dayOut = {};
     for (var i = 0; i < models.length; i++) {
       var res, code;
       // a busy model (503 / 500) is tried twice with a short wait, then the next model
@@ -1148,13 +1148,27 @@ var LEARN = (function () {
       }
       if (code === 503 || code === 500) { busy = models[i] + ' busy'; continue; }
       if (code === 404 || code === 400 && /not found|not supported/i.test(res.getContentText())) continue;   // model name not available – try the next
-      if (code === 429) return { limit: true };
+      if (code === 429) {
+        // Google has a per-minute and a per-day limit, separately for each model.
+        // per minute → wait and try once more; per day → try the next model (its own free quota); all models used up → daily limit
+        var body = res.getContentText();
+        if (!/per.?day|PerDay|daily/i.test(body)) {
+          Utilities.sleep(30000);
+          res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+            method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+            payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+          });
+          code = res.getResponseCode();
+          if (code === 429 || code === 503 || code === 500) { busy = models[i] + ' per-minute limit'; continue; }
+        } else { dayOut[models[i]] = 1; if (good === models[i]) { p.deleteProperty('GEMINI_MODEL'); good = ''; } continue; }
+      }
       if (code !== 200) throw new Error('Gemini ' + code + ': ' + res.getContentText().slice(0, 200));
       if (good !== models[i]) p.setProperty('GEMINI_MODEL', models[i]);
       var j = JSON.parse(res.getContentText());
       var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
       try { return JSON.parse(String(txt).replace(/^```(json)?|```$/g, '').trim()); } catch (e) { return null; }
     }
+    if (!busy && Object.keys(dayOut).length) return { limit: true };          // every model's free daily quota used up
     throw new Error(busy ? 'Gemini busy (' + busy + ') – try again later' : 'no Gemini model available');
   }
 
