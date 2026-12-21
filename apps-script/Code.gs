@@ -1136,15 +1136,15 @@ var LEARN = (function () {
     var busy = '';
     for (var i = 0; i < models.length; i++) {
       var res, code;
-      // a busy model (503 / 500) is tried 3 times with a short wait, then the next model
-      for (var tryN = 0; tryN < 3; tryN++) {
+      // a busy model (503 / 500) is tried twice with a short wait, then the next model
+      for (var tryN = 0; tryN < 2; tryN++) {
         res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
           method: 'post', contentType: 'application/json', muteHttpExceptions: true,
           payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
         });
         code = res.getResponseCode();
         if (code !== 503 && code !== 500) break;
-        Utilities.sleep(2000 * (tryN + 1));
+        Utilities.sleep(1500);
       }
       if (code === 503 || code === 500) { busy = models[i] + ' busy'; continue; }
       if (code === 404 || code === 400 && /not found|not supported/i.test(res.getContentText())) continue;   // model name not available – try the next
@@ -1255,12 +1255,17 @@ function testGemini_() {
   const items = d.all.filter(o => o.sure === false && o.requestTs >= from && o.requestTs < to).map(o => ({ o: o, row: true }))
     .concat(d.unsure.filter(c => c.requestTs >= from && c.requestTs < to).map(c => ({ o: c, row: false })));
   const sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-  let n = 0, err = '';
+  // run it again to continue: messages already tested are skipped
+  const done = {};
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => { if (r[0] === 'test') done[r[1]] = 1; });
+  const already = items.filter(t => done[t.o.key]).length;
+  for (let k = items.length - 1; k >= 0; k--) if (done[items[k].o.key]) items.splice(k, 1);
+  let n = 0, err = '', busySkips = 0;
   for (let i = 0; i < items.length && i < 60; i++) {
     if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
     const t = items[i];
     let a = null;
-    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) continue; break; }
+    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; continue; } break; }
     n++;
     if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
     add.push(['test', t.o.key, JSON.stringify(a || {}), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
@@ -1268,7 +1273,10 @@ function testGemini_() {
     Utilities.sleep(500);
   }
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
-  const msg = ':test_tube: Gemini test done: ' + n + ' of ' + items.length + ' unsure December messages checked' + (err ? ' (' + err + ')' : '') + '. Tell Claude "gemini test done".';
+  const left = items.length - add.length;
+  const msg = ':test_tube: Gemini test: ' + add.length + ' more checked now (' + (already + add.length) + ' of ' + (already + items.length) + ' in all)' +
+    (busySkips ? ', ' + busySkips + ' skipped because Gemini was busy' : '') + (err && !busySkips ? ' (' + err + ')' : '') +
+    (left > 0 ? '. Run testGemini again to continue.' : '. All done – tell Claude "gemini test done".');
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
   Logger.log(msg);
   return msg;
