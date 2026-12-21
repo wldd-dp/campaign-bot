@@ -568,6 +568,15 @@ const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
 const WA_NAMES = { '+91 78929 62479': 'Shanu' };
 
 function buildSmartTab(keepClock) {
+  const d = draftRows(keepClock);
+  const all = d.all, words = d.words, res = { unsure: d.unsure }, slackReqs = d.slack, waReqs = d.wa;
+  // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
+  try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
+  return writeSmartTab(all, slackReqs, waReqs);
+}
+
+// The rules' draft (no Gemini): Slack + WhatsApp requests with Instagram facts filled in.
+function draftRows(keepClock) {
   loadPages();
   if (!keepClock) RUN_START = Date.now();
   LINKS_LEFT = 0;
@@ -594,8 +603,10 @@ function buildSmartTab(keepClock) {
   const waReqs = buildWhatsAppRequests(words, shares, waData).filter(o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); });
   const all = slackReqs.concat(waReqs);
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
-  // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
-  try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
+  return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
+}
+
+function writeSmartTab(all, slackReqs, waReqs) {
   all.sort((a, b) => a.requestTs - b.requestTs);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SMART_TAB);
@@ -1222,8 +1233,38 @@ var LEARN = (function () {
     if (more) markSmartDirtyLater();
   }
   function markSmartDirtyLater() { try { markSmartDirty(); } catch (e) {} }
-  return { run: run, prompt: prompt, itemOf: itemOf };
+  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask };
 })();
+
+// ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
+// to Gemini and saves the answers in "Tracker words" as Type "test" rows (the tracker ignores them),
+// so Claude can compare Gemini with the dashboard. Uses about 40–50 Gemini calls. Changes nothing else.
+function testGemini() { return guard('testGemini', testGemini_); }
+function testGemini_() {
+  RUN_START = Date.now();
+  const d = draftRows(true);
+  const from = Date.UTC(2026, 11, 1) / 1000 - 19800, to = Date.UTC(2026, 11, 21, 14, 0) / 1000 - 19800;
+  const items = d.all.filter(o => o.sure === false && o.requestTs >= from && o.requestTs < to).map(o => ({ o: o, row: true }))
+    .concat(d.unsure.filter(c => c.requestTs >= from && c.requestTs < to).map(c => ({ o: c, row: false })));
+  const sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
+  let n = 0, err = '';
+  for (let i = 0; i < items.length && i < 60; i++) {
+    if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
+    const t = items[i];
+    let a = null;
+    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 200); break; }
+    n++;
+    if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
+    add.push(['test', t.o.key, JSON.stringify(a || {}), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
+      'Gemini test', 'Test', stamp]);
+    Utilities.sleep(500);
+  }
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
+  const msg = ':test_tube: Gemini test done: ' + n + ' of ' + items.length + ' unsure December messages checked' + (err ? ' (' + err + ')' : '') + '. Tell Claude "gemini test done".';
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
+  Logger.log(msg);
+  return msg;
+}
 
 function markSmartDirty() {
   // Always one fresh "rebuild in 1 minute" (an old trigger that already fired can stay listed and block a new one).
