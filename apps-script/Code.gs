@@ -1219,7 +1219,12 @@ var LEARN = (function () {
       if (u.n >= (CONFIG.GEMINI_DAILY || 200)) { if (t.row) t.o.checked = 'Needs check'; continue; }      // daily limit: Claude's check covers the rest
       if (i >= PER_RUN || !timeLeft()) { if (t.row) t.o.checked = 'Needs check'; more = true; continue; }   // more next run
       var a;
-      try { a = ask(prompt(itemOf(t.o, t.row), words)); } catch (e) { Logger.log('Gemini: ' + e); if (t.row) t.o.checked = 'Needs check'; break; }
+      try { a = ask(prompt(itemOf(t.o, t.row), words)); } catch (e) {
+        Logger.log('Gemini: ' + e);
+        for (var j = i; j < todo.length; j++) if (todo[j].row) todo[j].o.checked = 'Needs check';
+        if (/busy/.test(String(e))) busyRetry();
+        break;
+      }
       u.n++;
       if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
       if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
@@ -1241,6 +1246,19 @@ var LEARN = (function () {
     if (more) markSmartDirtyLater();
   }
   function markSmartDirtyLater() { try { markSmartDirty(); } catch (e) {} }
+  // Gemini busy: run the tracker again in 5 minutes by itself (at most 24 times a day, so it can't loop forever)
+  function busyRetry() {
+    try {
+      var p = PropertiesService.getScriptProperties();
+      var day = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+      var b = {}; try { b = JSON.parse(p.getProperty('GEMINI_BUSY') || '{}'); } catch (e) {}
+      if (b.day !== day) b = { day: day, n: 0 };
+      if (b.n >= 24) return;
+      b.n++; p.setProperty('GEMINI_BUSY', JSON.stringify(b));
+      ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
+      ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create();
+    } catch (e) {}
+  }
   return { run: run, prompt: prompt, itemOf: itemOf, ask: ask };
 })();
 
@@ -1260,12 +1278,13 @@ function testGemini_() {
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => { if (r[0] === 'test') done[r[1]] = 1; });
   const already = items.filter(t => done[t.o.key]).length;
   for (let k = items.length - 1; k >= 0; k--) if (done[items[k].o.key]) items.splice(k, 1);
-  let n = 0, err = '', busySkips = 0;
+  let n = 0, err = '', busySkips = 0, busyRow = 0;   // 3 busy messages in a row = Gemini is overloaded: stop and try again later
   for (let i = 0; i < items.length && i < 60; i++) {
     if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
     const t = items[i];
     let a = null;
-    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; continue; } break; }
+    try { a = LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; if (++busyRow >= 3) break; continue; } break; }
+    busyRow = 0;
     n++;
     if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
     add.push(['test', t.o.key, JSON.stringify(a || {}), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
@@ -1274,9 +1293,20 @@ function testGemini_() {
   }
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
   const left = items.length - add.length;
+  const p = PropertiesService.getScriptProperties();
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
+  let runs = Number(p.getProperty('TEST_GEMINI_RUNS') || 0) + 1;
+  let again = false;
+  if (left > 0 && runs < 20 && !/daily limit/.test(err)) {
+    p.setProperty('TEST_GEMINI_RUNS', String(runs));
+    ScriptApp.newTrigger('testGemini').timeBased().after((busySkips ? 3 : 1) * 60 * 1000).create();   // continue by itself
+    again = true;
+  } else p.deleteProperty('TEST_GEMINI_RUNS');
   const msg = ':test_tube: Gemini test: ' + add.length + ' more checked now (' + (already + add.length) + ' of ' + (already + items.length) + ' in all)' +
     (busySkips ? ', ' + busySkips + ' skipped because Gemini was busy' : '') + (err && !busySkips ? ' (' + err + ')' : '') +
-    (left > 0 ? '. Run testGemini again to continue.' : '. All done – tell Claude "gemini test done".');
+    (left > 0 ? (again ? '. Continuing by itself in a few minutes.' : '. Stopped (' + (err || 'too many runs') + ') – run testGemini again later.') : '. All done – tell Claude "gemini test done".');
+  // only the first and the last message are sent, so Slack isn't flooded
+  if (again && runs > 1) { Logger.log(msg); return msg; }
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
   Logger.log(msg);
   return msg;
