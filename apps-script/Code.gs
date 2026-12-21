@@ -1116,7 +1116,6 @@ function prefetchOwners(rows) {
 // "Tracker words" (type check) so a message is never sent twice. When Gemini sees a clear phrase, it also
 // suggests a rule; the rule is used straight away, so next time the tracker is sure on its own and Gemini isn't needed.
 var LEARN = (function () {
-  var MODELS = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash'];
   var PER_RUN = 8, DAYS_BACK = 4;
 
   function haveKey() { return CONFIG.GEMINI_KEY && !/PASTE_/.test(CONFIG.GEMINI_KEY); }
@@ -1129,47 +1128,56 @@ var LEARN = (function () {
   }
   function saveUsage(u) { PropertiesService.getScriptProperties().setProperty('GEMINI_USE', JSON.stringify(u)); }
 
-  function ask(prompt) {
+  // Free models, best first. Each has its own limits (AI Studio → Rate limit): rpm = per minute, rpd = per day.
+  // Failed tries count towards the limit too, so a busy model is not retried – the next model is used.
+  var MODEL_LIST = [
+    { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
+    { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
+    { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
+    { id: 'gemini-3.5-flash-lite', rpm: 15, rpd: 500 },
+    { id: 'gemini-3.1-flash-lite', rpm: 15, rpd: 500 },
+    { id: 'gemma-4-31b-it', rpm: 30, rpd: 14400 },
+  ];
+  var lastCall = {};
+  function dayState() {
     var p = PropertiesService.getScriptProperties();
-    var models = MODELS.slice();
-    var good = p.getProperty('GEMINI_MODEL'); if (good) models.unshift(good);
-    var busy = '', dayOut = {};
-    for (var i = 0; i < models.length; i++) {
-      var res, code;
-      // a busy model (503 / 500) is tried twice with a short wait, then the next model
-      for (var tryN = 0; tryN < 2; tryN++) {
-        res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+    var day = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd');   // Google's limits reset at midnight Pacific
+    var st = {}; try { st = JSON.parse(p.getProperty('GEMINI_MODELS') || '{}'); } catch (e) {}
+    if (st.day !== day) st = { day: day, used: {}, out: {}, gone: {} };
+    return st;
+  }
+  function saveDay(st) { PropertiesService.getScriptProperties().setProperty('GEMINI_MODELS', JSON.stringify(st)); }
+
+  function ask(prompt) {
+    var st = dayState(), busy = '';
+    try {
+      for (var i = 0; i < MODEL_LIST.length; i++) {
+        var m = MODEL_LIST[i];
+        if (st.out[m.id] || st.gone[m.id] || (st.used[m.id] || 0) >= m.rpd) continue;   // used up today / not available
+        // stay under the per-minute limit (+1 s spare)
+        var gap = Math.ceil(60000 / m.rpm) + 1000, wait = (lastCall[m.id] || 0) + gap - Date.now();
+        if (wait > 0) Utilities.sleep(wait);
+        lastCall[m.id] = Date.now();
+        st.used[m.id] = (st.used[m.id] || 0) + 1;
+        var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m.id + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
           method: 'post', contentType: 'application/json', muteHttpExceptions: true,
           payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
         });
-        code = res.getResponseCode();
-        if (code !== 503 && code !== 500) break;
-        Utilities.sleep(1500);
+        var code = res.getResponseCode(), body = res.getContentText();
+        if (code === 404 || (code === 400 && /not found|not supported|invalid model/i.test(body))) { st.gone[m.id] = 1; st.used[m.id]--; continue; }   // name not available
+        if (code === 429) { if (/per.?day|PerDay|daily/i.test(body)) st.out[m.id] = 1; else busy = m.id + ' per-minute limit'; continue; }
+        if (code === 503 || code === 500) { busy = m.id + ' busy'; continue; }
+        if (code !== 200) throw new Error('Gemini ' + code + ' (' + m.id + '): ' + body.slice(0, 200));
+        var j = JSON.parse(body);
+        var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
+        var out = null;
+        try { out = JSON.parse(String(txt).replace(/^```(json)?|```$/g, '').trim()); } catch (e) {}
+        if (out) out._model = m.id;
+        return out;
       }
-      if (code === 503 || code === 500) { busy = models[i] + ' busy'; continue; }
-      if (code === 404 || code === 400 && /not found|not supported/i.test(res.getContentText())) continue;   // model name not available – try the next
-      if (code === 429) {
-        // Google has a per-minute and a per-day limit, separately for each model.
-        // per minute → wait and try once more; per day → try the next model (its own free quota); all models used up → daily limit
-        var body = res.getContentText();
-        if (!/per.?day|PerDay|daily/i.test(body)) {
-          Utilities.sleep(30000);
-          res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-            method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-            payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-          });
-          code = res.getResponseCode();
-          if (code === 429 || code === 503 || code === 500) { busy = models[i] + ' per-minute limit'; continue; }
-        } else { dayOut[models[i]] = 1; if (good === models[i]) { p.deleteProperty('GEMINI_MODEL'); good = ''; } continue; }
-      }
-      if (code !== 200) throw new Error('Gemini ' + code + ': ' + res.getContentText().slice(0, 200));
-      if (good !== models[i]) p.setProperty('GEMINI_MODEL', models[i]);
-      var j = JSON.parse(res.getContentText());
-      var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
-      try { return JSON.parse(String(txt).replace(/^```(json)?|```$/g, '').trim()); } catch (e) { return null; }
-    }
-    if (!busy && Object.keys(dayOut).length) return { limit: true };          // every model's free daily quota used up
-    throw new Error(busy ? 'Gemini busy (' + busy + ') – try again later' : 'no Gemini model available');
+    } finally { saveDay(st); }
+    if (!busy) return { limit: true };          // every model's free daily quota used up
+    throw new Error('Gemini busy (' + busy + ') – try again later');
   }
 
   function prompt(item, words) {
@@ -1243,7 +1251,7 @@ var LEARN = (function () {
       if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
       if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
       add.push(['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '' }),
-        String(t.o.text || '').slice(0, 300), 'Gemini', 'New', stamp]);
+        String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
       if (t.row) apply(t.o, a, 'Gemini');
       else if (a.is_request) rows.push(rowFrom(t.o, a, 'Gemini'));
       // the lesson for the rules: a short exact phrase from the message
@@ -1301,9 +1309,8 @@ function testGemini_() {
     busyRow = 0;
     n++;
     if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
-    add.push(['test', t.o.key, JSON.stringify(a || {}), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
+    add.push(['test', t.o.key, JSON.stringify(Object.assign({ model: (a && a._model) || '' }, a || {})), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
       'Gemini test', 'Test', stamp]);
-    Utilities.sleep(500);
   }
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
   const left = items.length - add.length;
