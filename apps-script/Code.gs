@@ -525,14 +525,14 @@ function syncPages() {
   if (!add.length) return;
   sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
   CacheService.getScriptCache().remove('PAGES_TAB');
-  // New page = catch up on its last 30 days of Slack messages right away (the daily check then reviews them).
+  // New page = catch up on its last 40 days of Slack messages right away (the daily check then reviews them).
   try {
-    const from = Utilities.formatDate(new Date(Date.now() - 30 * 86400000), CONFIG.TZ, 'yyyy-MM-dd');
+    const from = Utilities.formatDate(new Date(Date.now() - 40 * 86400000), CONFIG.TZ, 'yyyy-MM-dd');
     startBackfill(from, add.map(r => r[2]), ALERT_USER);
   } catch (e) { Logger.log('new page backfill: ' + e); }
   const lines = add.map(r => r[0] ? `• ${r[1]} → page *${r[0]}* (from the channel name)` : `• ${r[1]} → page not known yet`);
   slack('chat.postMessage', { channel: ALERT_USER, text: ':new: I was added to a new channel:\n' + lines.join('\n') +
-    '\nIt is now tracked for Slack, WhatsApp and the portal. I am backfilling its last 30 days of Slack now; the next daily check adds its last 30 days of campaigns (Slack, WhatsApp, portal) to the dashboard and websites. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).' });
+    '\nIt is now tracked for Slack, WhatsApp and the portal. I am backfilling its last 40 days of Slack now; the next daily check adds its last 40 days of campaigns (Slack, WhatsApp, portal) to the dashboard and websites. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).' });
 }
 
 function setupCheck() {
