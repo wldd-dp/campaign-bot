@@ -120,6 +120,7 @@ function appendRows(raw) {
     const sh = sheet();
     const last = sh.getLastRow();
     const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
+    loadPages();
     const rows = [];
     raw.forEach(r => {
       const key = rowKey(r);
@@ -281,6 +282,7 @@ function startBackfill(from, only, notify, queuedHid, to) {
 
 function runBackfill() { return guard('runBackfill', runBackfill_); }
 function runBackfill_() {
+  loadPages();
   const props = PropertiesService.getScriptProperties();
   const state = JSON.parse(props.getProperty('BACKFILL') || '{}');
   if (!state.chans || state.done) { clearTriggers(); return; }
@@ -457,6 +459,76 @@ function dailyReport_() {
   slack('chat.postMessage', { channel: ALERT_USER, text: text });
 }
 
+// ---------------- Pages tab: one list of pages for Slack, WhatsApp and the portal ----------------
+// Columns: Page (Instagram username) | Slack channel | Channel ID | Also called (comma-separated) | Added on
+// The bot adds a row by itself when it is added to a new channel; the user can fix the page name there.
+const PAGES_TAB = 'Pages';
+let PAGES_LOADED = false;
+function pagesSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(PAGES_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(PAGES_TAB);
+    sh.getRange(1, 1, 1, 5).setValues([['Page (Instagram)', 'Slack channel', 'Channel ID', 'Also called', 'Added on']]);
+    sh.setFrozenRows(1);
+    const rows = [];
+    Object.keys(PAGE_BY_CHANNEL).forEach(ch => PAGE_BY_CHANNEL[ch].split(/\s*\/\s*/).forEach(pg => rows.push([pg, '#' + ch, '', '', 'start'])));
+    PAGE_USERS.filter(u => !rows.some(r => r[0] === u)).forEach(u => rows.push([u, '', '', '', 'start']));
+    sh.getRange(2, 1, rows.length, 5).setValues(rows);
+  }
+  return sh;
+}
+function readPages() {
+  const c = CacheService.getScriptCache();
+  const hit = c.get('PAGES_TAB');
+  if (hit) return JSON.parse(hit);
+  const sh = pagesSheet();
+  const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map(r => r.map(x => String(x).trim())) : [];
+  c.put('PAGES_TAB', JSON.stringify(rows), 600);
+  return rows;
+}
+// Adds pages / channels from the Pages tab to the bot's built-in lists (once per run).
+function loadPages() {
+  if (PAGES_LOADED) return;
+  PAGES_LOADED = true;
+  try {
+    readPages().forEach(([page, ch, , also]) => {
+      const pg = page.replace(/^@/, '');
+      if (!pg) return;
+      if (!PAGE_USERS.includes(pg)) PAGE_USERS.push(pg);
+      const name = ch.replace(/^#/, '');
+      if (name && !PAGE_BY_CHANNEL[name]) PAGE_BY_CHANNEL[name] = pg;
+      WA.addPage(pg, also ? also.split(',') : []);
+    });
+  } catch (e) { Logger.log('Pages tab: ' + e); }
+}
+// Every ~30 min: any channel the bot is in but not on the Pages tab → add it and tell the user.
+function syncPages() {
+  const p = PropertiesService.getScriptProperties();
+  if (Date.now() - Number(p.getProperty('PAGES_SYNCED') || 0) < 30 * 60 * 1000) return;
+  p.setProperty('PAGES_SYNCED', String(Date.now()));
+  const sh = pagesSheet();
+  const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().map(r => r.map(String)) : [];
+  const knownIds = new Set(rows.map(r => r[2]).filter(Boolean));
+  const knownNames = new Set(rows.map(r => r[1].replace(/^#/, '')).filter(Boolean).concat(Object.keys(PAGE_BY_CHANNEL)));
+  let cursor = '';
+  const add = [];
+  do {
+    const j = slack('users.conversations', { types: 'public_channel,private_channel', exclude_archived: true, limit: 200, cursor });
+    (j.channels || []).forEach(c => {
+      if (knownIds.has(c.id) || knownNames.has(c.name)) return;
+      add.push([pageFromChannel(c.name), '#' + c.name, c.id, '', Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy')]);
+    });
+    cursor = (j.response_metadata && j.response_metadata.next_cursor) || '';
+  } while (cursor);
+  if (!add.length) return;
+  sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
+  CacheService.getScriptCache().remove('PAGES_TAB');
+  const lines = add.map(r => r[0] ? `• ${r[1]} → page *${r[0]}* (from the channel name)` : `• ${r[1]} → page not known yet`);
+  slack('chat.postMessage', { channel: ALERT_USER, text: ':new: I was added to a new channel:\n' + lines.join('\n') +
+    '\nIt is now tracked for Slack, WhatsApp and the portal. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).' });
+}
+
 function setupCheck() {
   const who = slack('auth.test', {});
   sheet();
@@ -488,6 +560,7 @@ const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
 const WA_NAMES = { '+91 78929 62479': 'Shanu' };
 
 function buildSmartTab(keepClock) {
+  loadPages();
   if (!keepClock) RUN_START = Date.now();
   LINKS_LEFT = 0;
   // Slack
@@ -617,6 +690,7 @@ function queueWhatsApp(body) {
 
 function runWhatsApp() { return guard('runWhatsApp', runWhatsApp_); }
 function runWhatsApp_() {
+  loadPages();
   RUN_START = Date.now();
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
   const p = PropertiesService.getScriptProperties();
@@ -864,6 +938,7 @@ function markSmartDirty() {
 
 function runSmart() { return guard('runSmart', runSmart_); }
 function runSmart_() {
+  try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
   PropertiesService.getScriptProperties().deleteProperty('SMART_DIRTY_SINCE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
   const res = buildSmartTab();
@@ -1390,6 +1465,13 @@ var WA = (function () {
     return reqs.concat(out).map(function (r) { return r.row; }).sort(function (a, b) { return a.requestTs - b.requestTs; });
   }
 
-  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt };
+  // New pages from the "Pages" tab: page username + optional extra names people use for it.
+  function addPage(user, extra) {
+    if (!user || PAGE_USERS.indexOf(user) >= 0) return;
+    var names = [user.replace(/[._]/g, '\\W*')].concat((extra || []).map(function (x) { return x.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).filter(Boolean));
+    PAGE_ALIASES.push([user, new RegExp('\\b(' + names.join('|') + ')\\b', 'i')]);
+    PAGE_USERS.push(user);
+  }
+  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage };
 })();
 
