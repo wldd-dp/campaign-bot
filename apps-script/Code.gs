@@ -1755,11 +1755,17 @@ var SMART = (function () {
     Object.keys(replies).forEach(function (k) {
       if (covered[k]) return;
       var top = topTs[k];
-      if (top && (isTeam(top[4]) || RE.insight.test(String(top[5] || '')))) return;
+      if (top && isTeam(top[4])) return;
+      var thrAll = replies[k];
+      // an insight-request thread counts only if someone asks for a story / post inside it ("reshare this in the story")
+      var askIn = null;
+      if ((top && RE.insight.test(String(top[5] || ''))) || thrAll.some(function (m) { return !isTeam(m[4]) && RE.insight.test(String(m[5] || '')); })) {
+        askIn = thrAll.filter(function (m) { var t = String(m[5] || ''); return !isTeam(m[4]) && !RE.insight.test(t) && (RE.storyAsk.test(t) || RE.extraPostAsk.test(t) || RE.ask.test(t)); })[0];
+        if (!askIn) return;
+      }
       var thr = replies[k];
       if (thr.every(function (m) { return isTeam(m[4]); })) return;
-      if (thr.some(function (m) { return !isTeam(m[4]) && RE.insight.test(String(m[5] || '')); })) return;
-      var asker = top || thr.filter(function (m) { return !isTeam(m[4]); })[0];
+      var asker = askIn || top || thr.filter(function (m) { return !isTeam(m[4]); })[0];
       thr.forEach(function (m) {
         if (!isTeam(m[4])) return;
         igLinks(m).forEach(function (c) {
@@ -1769,16 +1775,17 @@ var SMART = (function () {
           if (own && !isOurs(own) && c.kind !== 'story') return;
           var fs = firstSeen[c.code];
           if (fs && fs.where !== 'thr|' + k && fs.ts < ts(m)) return;
+          if (askIn && ts(m) < ts(askIn)) return;            // only links posted after the ask
           usedCodes[c.code] = true;
-          var tts = Number(k.split('|')[1]);
-          var ctx = thr.map(function (x) { return String(x[5] || ''); });
+          var tts = askIn ? ts(askIn) : Number(k.split('|')[1]);
+          var ctx = (top ? [String(top[5] || '')] : []).concat(thr.map(function (x) { return String(x[5] || ''); }));
           var fl = []; thr.forEach(function (x) { if (x[8]) String(x[8]).split(/,\s*/).forEach(function (f) { fl.push(f); }); });
           out.push({
             requestTs: tts, request: fmt(tts), post: fmt(ts(m)), page: m[3],
             campaign: names[c.code] || nameFromText(ctx, fl) || 'Not named',
-            deliverable: deliverable('', ctx, c, fl), live: c.url, status: 'Live', from: asker[4],
-            slack: 'https://' + ws + '.slack.com/archives/' + k.split('|')[0] + '/p' + String(tts).replace('.', ''),
-            key: k + '|old', why: top ? 'live link in the thread of a message the rules skipped (' + clean(String(top[5] || '')).slice(0, 40) + ')' : 'request is older than the log start; live link found in its thread',
+            deliverable: askIn && RE.storyAsk.test(String(askIn[5] || '')) ? 'Story' : deliverable('', ctx, c, fl), live: c.url, status: 'Live', from: asker[4],
+            slack: 'https://' + ws + '.slack.com/archives/' + k.split('|')[0] + '/p' + String(tts).replace('.', '') + (askIn ? '?thread_ts=' + k.split('|')[1] + '&cid=' + k.split('|')[0] : ''),
+            key: k + '|old', why: askIn ? 'story / post asked inside an insight thread ("' + clean(String(askIn[5] || '')).slice(0, 50) + '"); live link in the thread' : top ? 'live link in the thread of a message the rules skipped (' + clean(String(top[5] || '')).slice(0, 40) + ')' : 'request is older than the log start; live link found in its thread',
             sure: !!top ? false : true, text: top ? String(top[5] || '').slice(0, 800) : '', thread: thr.slice(0, 25).map(function (x) { return x[4] + ': ' + String(x[5] || '').slice(0, 200); }).join('\n'),
           });
         });
