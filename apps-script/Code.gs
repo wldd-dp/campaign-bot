@@ -14,8 +14,11 @@ const CONFIG = {
   SLACK_BOT_TOKEN: 'PASTE_xoxb_TOKEN_HERE',   // Bot User OAuth Token of the Campaign Tracker app
   SCRAPE_KEY: 'PASTE_SCRAPECREATORS_KEY_HERE', // ScrapeCreators API key: real post type, post time and page from Instagram
   GEMINI_KEY: 'PASTE_GEMINI_KEY_HERE',         // Google AI Studio API key (free): Gemini checks the messages the rules are unsure about
-  GEMINI_DAILY: 200,
-  WORKER_URL: 'https://campaign-bot.ritiksahu-dbb.workers.dev',   // the bot on Cloudflare (also runs Cloudflare's free DeepSeek AI)                           // stop calling Gemini after this many checks a day (free limit); the rest wait for Claude
+  NVIDIA_KEY: 'PASTE_NVIDIA_KEY_HERE',         // build.nvidia.com API key (free): Kimi K3.1 Pro, the first AI the tracker asks
+  GEMINI_DAILY: 400,                           // stop calling the AIs after this many checks a day; the rest wait for Claude
+  WORKER_URL: 'https://campaign-bot.ritiksahu-dbb.workers.dev',   // the bot on Cloudflare (also runs Cloudflare's free DeepSeek AI)
+  DASH_ID: '1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU',         // "Instagram Posting Data" – the dashboard sheet (Requests tab)
+  SYNC_FROM: '2026-12-23',                     // the bot adds requests to the dashboard by itself from this date on (older ones were done by Claude)
   WORKSPACE: 'wldd-world',
   TAB: 'Slack log',
   TZ: 'Asia/Kolkata',
@@ -448,19 +451,21 @@ function dailyReport_() {
   const done = mine.filter(r => /^done/i.test(r[2])).pop();
   const last = mine.pop();
   const lastDone = rows.filter(r => /^done/i.test(r[2])).pop();
+  const dones = mine.filter(r => /^done/i.test(r[2]));
   let text;
   if (done) {
-    text = ':white_check_mark: *Daily check done* at ' + (done[1].slice(11) || done[1]) + ' (covered ' + done[0] + ')\n' + done[3].slice(0, 6000) +
-      (done[4] && !/^(none|-|nothing)\.?$/i.test(done[4]) ? '\n*Still pending:* ' + done[4].slice(0, 8000) : '');
+    text = ':white_check_mark: *Claude checks today: ' + dones.length + '*\n' + dones.map(d => '*' + (d[1].slice(11) || d[1]) + '* (covered ' + d[0] + ')\n' + d[3].slice(0, 5000) +
+      (d[4] && !/^(none|-|nothing)\.?$/i.test(d[4]) ? '\n*Still pending:* ' + d[4].slice(0, 6000) : '')).join('\n\n');
   } else if (last) {
     text = ':x: *Daily check ran but did not finish* today' + (last[1].slice(11) ? ' (at ' + last[1].slice(11) + ')' : '') + '.\n' + (last[3] || '') + (last[4] ? '\n' + last[4] : '') +
       '\nThe next run will try again and cover today too.';
   } else {
-    text = ':warning: *Daily check did not run today.* Your computer was probably off or asleep from 2 PM to 11 PM.\n' +
+    text = ':warning: *No Claude check finished today.*\n' +
       'Nothing is lost: Slack is still being logged, and the next run will cover today as well.' +
       (lastDone ? '\nLast completed check: ' + lastDone[1] + '.' : '');
   }
-  slack('chat.postMessage', { channel: ALERT_USER, text: text });
+  try { text = DASH.report() + '\n\n' + text; } catch (e) { text = ':warning: Dashboard check failed: ' + e + '\n\n' + text; }
+  slack('chat.postMessage', { channel: ALERT_USER, text: text.slice(0, 38000) });
 }
 
 // ---------------- Pages tab: one list of pages for Slack, WhatsApp and the portal ----------------
@@ -573,7 +578,9 @@ function buildSmartTab(keepClock) {
   const all = d.all, words = d.words, res = { unsure: d.unsure }, slackReqs = d.slack, waReqs = d.wa;
   // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
   try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
-  return writeSmartTab(all, slackReqs, waReqs);
+  const out = writeSmartTab(all, slackReqs, waReqs);
+  try { out.dash = DASH.sync(all); } catch (e) { Logger.log('dashboard sync: ' + e); alertUser('dashboard sync', e); }
+  return out;
 }
 
 // The rules' draft (no Gemini): Slack + WhatsApp requests with Instagram facts filled in.
@@ -1117,9 +1124,10 @@ function prefetchOwners(rows) {
 // "Tracker words" (type check) so a message is never sent twice. When Gemini sees a clear phrase, it also
 // suggests a rule; the rule is used straight away, so next time the tracker is sure on its own and Gemini isn't needed.
 var LEARN = (function () {
-  var PER_RUN = 8, DAYS_BACK = 4;
+  var PER_RUN = 20, DAYS_BACK = 4;
 
-  function haveKey() { return CONFIG.GEMINI_KEY && !/PASTE_/.test(CONFIG.GEMINI_KEY); }
+  function okKey(k) { return k && !/PASTE_/.test(k); }
+  function haveKey() { return okKey(CONFIG.GEMINI_KEY) || okKey(CONFIG.NVIDIA_KEY); }
   function usage() {
     var p = PropertiesService.getScriptProperties();
     var day = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd');   // Google's free limit resets at midnight Pacific
@@ -1132,6 +1140,7 @@ var LEARN = (function () {
   // Free models, best first. Each has its own limits (AI Studio → Rate limit): rpm = per minute, rpd = per day.
   // Failed tries count towards the limit too, so a busy model is not retried – the next model is used.
   var MODEL_LIST = [
+    { id: 'kimi-k3.1-pro', nv: 'moonshotai/kimi-k3.1-pro', rpm: 35, rpd: 5000 },   // NVIDIA's free endpoint (40 a minute)
     { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
@@ -1166,11 +1175,14 @@ var LEARN = (function () {
   }
   function saveDay(st) { PropertiesService.getScriptProperties().setProperty('GEMINI_MODELS', JSON.stringify(st)); }
 
-  function ask(prompt) {
+  function ask(prompt, avoid) {
     var st = dayState(), busy = '';
     try {
       for (var i = 0; i < MODEL_LIST.length; i++) {
         var m = MODEL_LIST[i];
+        if (avoid && avoid.indexOf(m.id) >= 0) continue;                                  // second opinion: a different model
+        if (m.nv && !okKey(CONFIG.NVIDIA_KEY)) continue;
+        if (!m.nv && !m.cf && !okKey(CONFIG.GEMINI_KEY)) continue;
         if (st.out[m.id] || st.gone[m.id] || (st.used[m.id] || 0) >= m.rpd) continue;   // used up today / not available
         // stay under the per-minute limit (+1 s spare)
         var gap = Math.ceil(60000 / m.rpm) + 1000, wait = (lastCall[m.id] || 0) + gap - Date.now();
@@ -1178,6 +1190,20 @@ var LEARN = (function () {
         lastCall[m.id] = Date.now();
         st.used[m.id] = (st.used[m.id] || 0) + 1;
         var res, code, body;
+        if (m.nv) {
+          res = UrlFetchApp.fetch('https://integrate.api.nvidia.com/v1/chat/completions', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+            headers: { Authorization: 'Bearer ' + CONFIG.NVIDIA_KEY, Accept: 'application/json' },
+            payload: JSON.stringify({ model: m.nv, messages: [{ role: 'user', content: prompt }], max_tokens: 2000, temperature: 0, stream: false, reasoning_effort: 'low' }) });
+          code = res.getResponseCode(); body = res.getContentText();
+          if (code === 401 || code === 403 || code === 404) { st.gone[m.id] = 1; continue; }   // bad key / model removed
+          if (code === 402 || (code === 429 && /credit|quota/i.test(body))) { st.out[m.id] = 1; continue; }
+          if (code !== 200) { busy = m.id + ' busy'; continue; }
+          var nj = {}; try { nj = JSON.parse(body); } catch (e) {}
+          var ntxt = nj.choices && nj.choices[0] && nj.choices[0].message ? nj.choices[0].message.content : '';
+          var nout = parseJson(ntxt);
+          if (nout) nout._model = m.id;
+          return nout;
+        }
         if (m.cf) {
           res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
             payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt }) });
@@ -1246,36 +1272,39 @@ var LEARN = (function () {
     };
   }
 
+  // Rules said "request" (this row exists). AI agrees → "Rules + AI agree"; AI says no → the row stays (a missing request is worse
+  // than an extra one) and is marked "Disagree – Claude decides". Only Claude can turn a row into "Not a request".
   function apply(o, a, by) {
     if (!a) return;
-    var why = (by === 'Claude' ? 'Claude: ' : 'Gemini: ') + String(a.reason || '').slice(0, 120);
-    // a live link of our page is always a campaign: only Claude can overrule that
-    if (a.is_request === false && (!o.live || by === 'Claude')) { o.status = 'Not a request'; o.why += '; ' + why; o.checked = by; return; }
-    if (a.is_request === false) { o.why += '; ' + why + ' (kept: it has a live link)'; o.checked = by; return; }
+    var claude = by === 'Claude';
+    var why = (claude ? 'Claude: ' : 'AI: ') + String(a.reason || '').slice(0, 120);
+    if (a.is_request === false && claude) { o.status = 'Not a request'; o.why += '; ' + why; o.checked = 'Claude'; return; }
+    if (a.is_request === false) { o.why += '; ' + why + (o.live ? ' (kept: it has a live link)' : ' (kept: rules said request)'); o.checked = o.live ? 'Rules + live link' : 'Disagree – Claude decides'; return; }
     if (a.campaign && (!o.campaign || o.campaign === 'Not named' || by === 'Claude')) o.campaign = String(a.campaign).slice(0, 80);
     if (!o.live && a.page && PAGE_USERS.indexOf(a.page) >= 0) o.page = a.page;
     if (!o.live && a.deliverable) o.deliverable = a.deliverable;
     if (!o.live && /^(Pending|On hold|Cancelled|Rejected by client)$/.test(a.status || '')) o.status = a.status;
-    o.why += '; ' + why; o.checked = by;
+    o.why += '; ' + why; o.checked = claude ? 'Claude' : 'Rules + AI agree';
   }
   function rowFrom(c, a, by) {
     return { requestTs: c.requestTs, request: c.request, post: '', page: (a.page && PAGE_USERS.indexOf(a.page) >= 0) ? a.page : c.page,
       campaign: a.campaign || 'Not named', deliverable: a.deliverable || '', live: '', status: /^(On hold|Cancelled|Rejected by client)$/.test(a.status || '') ? a.status : 'Pending',
       from: c.from, slack: c.slack, group: '', key: c.key, type: 'Internal', source: 'Slack',
-      why: 'missed by the rules (' + c.why + '); ' + (by === 'Claude' ? 'Claude: ' : 'Gemini: ') + String(a.reason || '').slice(0, 120), checked: by, sure: true };
+      why: 'missed by the rules (' + c.why + '); ' + (by === 'Claude' ? 'Claude: ' : 'AI: ') + String(a.reason || '').slice(0, 120),
+      checked: by === 'Claude' ? 'Claude' : 'Disagree – Claude decides', sure: true };
   }
 
   function run(rows, unsure, words) {
     var checks = words.checks || {};
     // 1) saved answers (Claude's win over Gemini's)
-    rows.forEach(function (o) { var c = checks[o.key]; if (c) apply(o, c.answer, c.by); });
+    rows.forEach(function (o) { var c = checks[o.key]; if (c) apply(o, c.answer, /^Claude/.test(c.by) ? 'Claude' : 'AI'); });
     unsure.forEach(function (c) { var k = checks[c.key]; if (k && k.answer && k.answer.is_request === true && !rows.some(function (o) { return o.key === c.key; })) rows.push(rowFrom(c, k.answer, k.by)); });
     // 2) new things to check, newest first
     var since = Date.now() / 1000 - DAYS_BACK * 86400;
-    var todo = rows.filter(function (o) { return o.sure === false && !o.live && !checks[o.key] && (o.requestTs || 0) >= since; }).map(function (o) { return { o: o, row: true }; })
+    var todo = rows.filter(function (o) { return !o.live && o.status !== 'Not a request' && !checks[o.key] && (o.requestTs || 0) >= since; }).map(function (o) { return { o: o, row: true }; })
       .concat(unsure.filter(function (c) { return !checks[c.key] && c.requestTs >= since; }).map(function (c) { return { o: c, row: false }; }))
       .sort(function (a, b) { return b.o.requestTs - a.o.requestTs; });
-    rows.forEach(function (o) { if (o.sure === false && !o.checked) o.checked = 'Rules (unsure)'; });
+    rows.forEach(function (o) { if (!o.checked) o.checked = o.sure === false ? 'Rules (unsure)' : 'Rules'; });
     if (!haveKey()) { todo.forEach(function (t) { if (t.row) t.o.checked = 'Needs check'; }); return; }
     var more = false, u = usage(), sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
     for (var i = 0; i < todo.length; i++) {
@@ -1293,13 +1322,18 @@ var LEARN = (function () {
       if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
       a = pickOne(a, t.o.page);
       if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
+      // rules skipped it and the AI also says "not a request": ask a second, different model before dropping it
+      if (!t.row && a.is_request === false && timeLeft()) {
+        try { var b2 = pickOne(ask(prompt(itemOf(t.o, false), words), [a._model]), t.o.page); u.n++;
+          if (b2 && b2.is_request === true) { b2.reason = 'second opinion (' + b2._model + '): ' + (b2.reason || ''); a = b2; } } catch (e) {}
+      }
       add.push(['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '' }),
         String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
-      if (t.row) apply(t.o, a, 'Gemini');
-      else if (a.is_request) rows.push(rowFrom(t.o, a, 'Gemini'));
+      if (t.row) apply(t.o, a, 'AI');
+      else if (a.is_request) rows.push(rowFrom(t.o, a, 'AI'));
       // the lesson for the rules: a short exact phrase from the message
       var r = a.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
-      var smart = /^gemini-3(\.\d)?-flash$|deepseek/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
+      var smart = /^gemini-3(\.\d)?-flash$|deepseek|kimi/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
       if (smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
           String(t.o.text || '').toLowerCase().indexOf(ph) >= 0 && !words.rules[ph] && !/@|wldd|https?:/.test(ph) &&
           !words.team.concat(PAGE_USERS).some(function (n) { return ph.indexOf(String(n).toLowerCase().split(/[ ._]/)[0]) >= 0; })) {
@@ -1403,6 +1437,130 @@ function runSmart_() {
     try { slack('chat.postMessage', { channel: ch, text: `:white_check_mark: All Instagram links checked. WhatsApp requests now: ${wa.filter(o => o.status === 'Live').length} live, ${wa.filter(o => o.status === 'Pending').length} pending. See the *Smart requests* tab.` }); } catch (e) {}
   }
 }
+
+// ===================== DASHBOARD SYNC =====================
+// The bot adds every tracked request to the dashboard ("Instagram Posting Data" → Requests) by itself, so nothing waits
+// for Claude to copy it. One link = one row. Existing rows are never overwritten: only empty cells are filled
+// (post time, live link, Pending → Live). Column O ("Match", sheet only) says who checked a bot row:
+//   "Bot" = rules + AI agree (or a live link)   "To check" = unsure / disagreement – Claude's check decides and writes "Claude checked".
+// Column S (Key) is a formula and is never written.
+var DASH = (function () {
+  var COLS = 18;   // A–R
+  function epochOf(s) { return istEpoch(String(s || '').replace(/^'/, '').replace(/\n/, ' ').trim()); }
+  function tsOf(u) { var m = /\/p(\d{10})(\d{6})/.exec(String(u || '')); return m ? m[1] + m[2] : ''; }
+  function isStory(d) { return /story/i.test(String(d || '')); }
+  function norm(x) { return String(x || '').replace(/[’']/g, "'").trim().toLowerCase(); }
+  function typeOf(o) {
+    if (o.source !== 'WhatsApp') return 'Internal';
+    if (/rahul/i.test(o.group || '')) return 'Internal';
+    return WA_EXTERNAL_PEOPLE.test(o.from || '') ? 'External' : 'Internal';
+  }
+  function okByCheck(o) {
+    if (PAGE_USERS.indexOf(o.page) < 0) return false;          // page not clear yet
+    return !!o.live || /^(Rules \+ AI agree|Claude|Rules \+ live link)$/.test(o.checked || '');
+  }
+  function keyOf(r) {                                            // column S, or the code from the live link if S is not filled yet
+    var k = String(r[18] || '').trim(); if (k) return k;
+    var c = SMART.igCode(String(r[5] || '')); return c ? c.code : '';
+  }
+  function sheet() { return SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'); }
+  function stats(patch) {
+    var p = PropertiesService.getScriptProperties(), day = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd'), st = {};
+    try { st = JSON.parse(p.getProperty('DASH_STATS') || '{}'); } catch (e) {}
+    if (st.day !== day) st = { day: day, added: 0, filled: 0, list: [] };
+    if (patch) { st.added += patch.added || 0; st.filled += patch.filled || 0; st.list = st.list.concat(patch.list || []).slice(-40); p.setProperty('DASH_STATS', JSON.stringify(st)); }
+    return st;
+  }
+
+  function sync(all) {
+    var from = Date.parse(CONFIG.SYNC_FROM + 'T00:00:00+05:30') / 1000;
+    var todo = all.filter(function (o) {
+      if (o.status === 'Not a request') return false;
+      var t = Math.max(o.requestTs || 0, epochOf(o.post));
+      return t >= from;
+    });
+    if (!todo.length) return { added: 0, filled: 0 };
+    var sh = sheet(), last = sh.getLastRow();
+    var data = last > 1 ? sh.getRange(2, 1, last - 1, 19).getValues() : [];
+    var byKey = {}, rowsInfo = [];
+    data.forEach(function (r, i) {
+      var key = keyOf(r);
+      if (key) byKey[key] = i;
+      rowsInfo.push({ i: i, page: String(r[2]), ts: tsOf(r[16]), story: isStory(r[4]), group: norm(r[17]), t: epochOf(r[0]), key: key });
+    });
+    var add = [], fills = [], list = [], dt = function (x) { return x ? String(x).replace(/^(\d\d-\d\d-\d{4}) /, '$1\n') : ''; };
+    todo.forEach(function (o) {
+      var c = SMART.igCode(o.live || ''), code = c ? c.code : '';
+      var idx = code && byKey[code] !== undefined ? byKey[code] : -1;
+      if (idx < 0) {
+        var ts = tsOf(o.slack), story = isStory(o.deliverable);
+        var cands = rowsInfo.filter(function (x) {
+          if (x.page !== o.page) return false;
+          if (code && x.key && x.key !== code) return false;            // that row already has another link
+          if (ts) return x.ts === ts && x.story === story;
+          return o.source === 'WhatsApp' && x.group === norm(o.group) && Math.abs(x.t - (o.requestTs || 0)) <= 300 && x.story === story;
+        });
+        if (cands.length) idx = cands[0].i;
+      }
+      if (idx >= 0) {
+        // existing row: fill only what is empty
+        var r = data[idx], ch = false;
+        if (!r[1] && o.post) { r[1] = dt(o.post); ch = true; }
+        if (!r[5] && o.live) { r[5] = c ? c.url : o.live; ch = true; if (!r[14]) r[14] = 'Link'; if (code) byKey[code] = idx; }
+        if (o.status === 'Live' && o.live && (!r[9] || r[9] === 'Pending')) { r[9] = 'Live'; ch = true; }
+        if (!r[0] && o.request) { r[0] = dt(o.request); ch = true; }
+        if (!r[15] && o.from) { r[15] = "'" + o.from; ch = true; }
+        if (!r[16] && o.slack) { r[16] = o.slack; ch = true; }
+        if (!r[17] && o.group) { r[17] = o.group; ch = true; }
+        if (ch) { fills.push(idx); list.push('filled: ' + o.page + ' ' + (code || o.campaign)); }
+        return;
+      }
+      var row = [dt(o.request), dt(o.post), o.page, o.campaign || 'Not named', o.deliverable || '—', c ? c.url : (o.live || ''), '',
+        typeOf(o), o.source || 'Slack', o.status || 'Pending', '', '', '', '', okByCheck(o) ? 'Bot' : 'To check',
+        o.from ? "'" + o.from : '', o.slack || '', o.group || ''];
+      add.push(row);
+      var ni = data.length + add.length - 1;
+      if (code) byKey[code] = ni;
+      rowsInfo.push({ i: ni, page: o.page, ts: tsOf(o.slack), story: isStory(o.deliverable), group: norm(o.group), t: o.requestTs || 0, key: code });
+      list.push('added: ' + o.page + ' ' + (o.campaign || 'Not named') + (code ? ' ' + code : ' (no link yet)') + (row[14] === 'To check' ? ' – to check' : ''));
+    });
+    fills.forEach(function (i) { sh.getRange(i + 2, 1, 1, COLS).setValues([data[i].slice(0, COLS)]); });
+    if (add.length) sh.getRange(last + 1, 1, add.length, COLS).setValues(add);
+    stats({ added: add.length, filled: fills.length, list: list });
+    return { added: add.length, filled: fills.length };
+  }
+
+  // Nightly check by code (no AI): what the bot added today, rows still "To check" (Claude has not reviewed them),
+  // and anything in the tracker that is still not on the dashboard.
+  function report() {
+    var st = stats();
+    var from = Date.parse(CONFIG.SYNC_FROM + 'T00:00:00+05:30') / 1000, now = Date.now() / 1000;
+    var sh = sheet(), last = sh.getLastRow();
+    var data = last > 1 ? sh.getRange(2, 1, last - 1, 19).getValues() : [];
+    var keys = {}, tss = {};
+    data.forEach(function (r) { var k = keyOf(r); if (k) keys[k] = 1; var t = tsOf(r[16]); if (t) tss[t + '|' + r[2]] = 1; });
+    var stale = data.filter(function (r) { return String(r[14]) === 'To check' && now - epochOf(r[0] || r[1]) > 86400; });
+    var smart = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SMART_TAB);
+    var srows = smart && smart.getLastRow() > 1 ? smart.getRange(2, 1, smart.getLastRow() - 1, SMART_HEADERS.length).getValues() : [];
+    var missing = srows.filter(function (r) {
+      if (String(r[8]) === 'Not a request') return false;
+      if (Math.max(epochOf(r[0]), epochOf(r[1])) < from) return false;
+      var c = SMART.igCode(String(r[5] || ''));
+      if (c && keys[c.code]) return false;
+      var t = tsOf(r[10]);
+      if (!c && t && tss[t + '|' + r[2]]) return false;
+      return !c && !t ? false : true;       // WhatsApp rows with no link are matched by page + time inside sync
+    });
+    var lines = [];
+    lines.push('*Bot → dashboard today:* ' + st.added + ' rows added, ' + st.filled + ' rows updated.');
+    if (st.list.length) lines.push(st.list.slice(-15).map(function (x) { return '• ' + x; }).join('\n'));
+    lines.push(missing.length ? ':rotating_light: *Still not on the dashboard (' + missing.length + '):* ' + missing.slice(0, 10).map(function (r) { return r[2] + ' ' + (r[5] || r[10]); }).join(' | ')
+      : ':white_check_mark: Every tracked request and live link is on the dashboard.');
+    if (stale.length) lines.push(':eyes: *Claude missed – still "To check" after 24 h (' + stale.length + '):* ' + stale.slice(0, 10).map(function (r) { return r[2] + ' ' + r[3]; }).join(' | '));
+    return lines.join('\n');
+  }
+  return { sync: sync, report: report };
+})();
 
 // ===================== SMART TRACKER =====================
 // Turns the raw "Slack log" rows into draft campaign request rows.
