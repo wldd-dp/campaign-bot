@@ -2414,26 +2414,35 @@ function threeWay_() {
     return v.length;
   };
   const parse = t => { const s = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(json)?/g, ''); try { return JSON.parse(s.trim()); } catch (e) {} const m = s.match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : null; } catch (e) { return null; } };
-  const res = {};
-  // 2a: the best Gemini model that still has free quota today (tries the best first)
-  ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].some(m => {
-    if (res.a) return true;
+  // Output 2: the best AI that answers, in the priority order (Kimi → Gemini Flash → DeepSeek → Flash Lite)
+  const tried = [];
+  const viaBot = (model, extra) => {
+    const r = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify(Object.assign({ secret: CONFIG.SHARED_SECRET, model: model, prompt: prompt, max_tokens: 6000 }, extra || {})) });
+    if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
+    return JSON.parse(r.getContentText()).text;
+  };
+  const gem = m => {
     const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
       payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8000 } }) });
-    if (r.getResponseCode() !== 200) { Logger.log(m + ' ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 150)); return false; }
-    const j = JSON.parse(r.getContentText()), txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
-    const a = parse(txt); if (!a) return false;
-    res.a = outAI('Output 2a – AI (Gemini)', a.requests, 'Model: ' + m); return true;
-  });
-  // 2b: Cloudflare's free DeepSeek, through the bot
-  try {
-    const r = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: '@cf/deepseek-ai/deepseek-v4-flash-0731', prompt: prompt, max_tokens: 6000 }) });
-    const j = JSON.parse(r.getContentText() || '{}'), a = parse(j.text);
-    res.b = a ? outAI('Output 2b – AI (DeepSeek)', a.requests, 'Model: DeepSeek V4 Flash') : 'failed ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 150);
-  } catch (e) { res.b = 'failed ' + e; }
-  const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2a (Gemini) ' + (res.a || 'failed') + ', Output 2b (DeepSeek) ' + res.b + '. Tell Claude "three-way done".';
+    if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
+    const j = JSON.parse(r.getContentText());
+    return j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
+  };
+  const chain = [
+    ['Kimi K3.1 Pro (NVIDIA)', () => viaBot('nv:moonshotai/kimi-k3.1-pro', { nvkey: CONFIG.NVIDIA_KEY, timeout: 110 })],
+    ['Gemini 3.8 Flash', () => gem('gemini-3.8-flash')], ['Gemini 3.6 Flash', () => gem('gemini-3.6-flash')], ['Gemini 3 Flash', () => gem('gemini-3-flash-preview')],
+    ['DeepSeek V4 Flash (Cloudflare)', () => viaBot('@cf/deepseek-ai/deepseek-v4-flash-0731')],
+    ['Gemini 3.5 Flash Lite', () => gem('gemini-3.5-flash-lite')], ['Gemini 3.1 Flash Lite', () => gem('gemini-3.1-flash-lite')],
+  ];
+  let n2 = 'failed', used = '';
+  for (let k = 0; k < chain.length; k++) {
+    try { const a = parse(chain[k][1]()); if (a && a.requests) { used = chain[k][0]; n2 = outAI('Output 2 – AI', a.requests, 'Model: ' + used + (tried.length ? ' (not available: ' + tried.join(', ') + ')' : '')); break; } tried.push(chain[k][0] + ' (bad answer)'); }
+    catch (e) { tried.push(chain[k][0]); Logger.log(chain[k][0] + ': ' + e); }
+  }
+  ['Output 2a – AI (Gemini)', 'Output 2b – AI (DeepSeek)'].forEach(n => { const x = ss.getSheetByName(n); if (x) ss.deleteSheet(x); });
+  const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2 (' + (used || 'no AI answered') + ') ' + n2 + '. Tell Claude "three-way done".';
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
   Logger.log(msg);
 }

@@ -602,10 +602,10 @@ async function handleAi(body, env) {
     if (!j.nvkey) return Response.json({ ok: false, error: "no NVIDIA key" }, { status: 401 });
     try {
       const r = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
-        method: "POST", signal: AbortSignal.timeout(25000),
+        method: "POST", signal: AbortSignal.timeout(Math.min(Number(j.timeout) || 25, 120) * 1000),
         headers: { "content-type": "application/json", accept: "application/json", authorization: "Bearer " + j.nvkey },
         body: JSON.stringify({ model: j.model.slice(3), messages: [{ role: "user", content: String(j.prompt || "").slice(0, 20000) }],
-          max_tokens: 2000, temperature: 0, stream: false, reasoning_effort: "low" }),
+          max_tokens: Math.min(Number(j.max_tokens) || 2000, 8000), temperature: 0, stream: false, reasoning_effort: "low" }),
       });
       const t = await r.text();
       if (r.status === 401 || r.status === 403 || r.status === 404) return Response.json({ ok: false, error: "nvidia " + r.status }, { status: 404 });
