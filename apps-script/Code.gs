@@ -2611,7 +2611,7 @@ const TEST = {
   ],
   FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
   CONTEXT_FROM: '2026-11-01', CONTEXT_TO: '2026-12-21',   // chat shown: the previous month before, a week after (late links, statuses)
-  GEMINI_AT: '2026-12-23T13:40:00+05:30',        // after Google's daily reset (1:30 PM IST)
+  GEMINI_AT: '2026-12-23T03:20:00+05:30',        // user: run now (right after the chat + Output 1)
   MODELS: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'],
 };
 const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by', 'Where', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Why'];
