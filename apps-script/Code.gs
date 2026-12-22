@@ -1140,7 +1140,7 @@ var LEARN = (function () {
   // Free models, best first. Each has its own limits (AI Studio → Rate limit): rpm = per minute, rpd = per day.
   // Failed tries count towards the limit too, so a busy model is not retried – the next model is used.
   var MODEL_LIST = [
-    { id: 'kimi-k3.1-pro', nv: 'moonshotai/kimi-k3.1-pro', rpm: 35, rpd: 5000 },   // NVIDIA's free endpoint (40 a minute)
+    { id: 'kimi-k3.1-pro', nv: 'moonshotai/kimi-k3.1-pro', rpm: 35, rpd: 5000 },   // NVIDIA's free endpoint (40 a minute), called through the bot (25 s limit)
     { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
@@ -1191,16 +1191,16 @@ var LEARN = (function () {
         st.used[m.id] = (st.used[m.id] || 0) + 1;
         var res, code, body;
         if (m.nv) {
-          res = UrlFetchApp.fetch('https://integrate.api.nvidia.com/v1/chat/completions', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-            headers: { Authorization: 'Bearer ' + CONFIG.NVIDIA_KEY, Accept: 'application/json' },
-            payload: JSON.stringify({ model: m.nv, messages: [{ role: 'user', content: prompt }], max_tokens: 2000, temperature: 0, stream: false, reasoning_effort: 'low' }) });
+          st.pause = st.pause || {};
+          if ((st.pause[m.id] || 0) > Date.now()) { st.used[m.id]--; continue; }      // slow / failed recently: skip it for a while
+          res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+            payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: 'nv:' + m.nv, nvkey: CONFIG.NVIDIA_KEY, prompt: prompt }) });
           code = res.getResponseCode(); body = res.getContentText();
-          if (code === 401 || code === 403 || code === 404) { st.gone[m.id] = 1; continue; }   // bad key / model removed
-          if (code === 402 || (code === 429 && /credit|quota/i.test(body))) { st.out[m.id] = 1; continue; }
-          if (code !== 200) { busy = m.id + ' busy'; continue; }
+          if (code === 401 || code === 404) { st.gone[m.id] = 1; continue; }          // bad key / model removed / bot not updated yet
+          if (code === 429) { st.out[m.id] = 1; continue; }
+          if (code !== 200) { st.pause[m.id] = Date.now() + 60 * 60 * 1000; busy = m.id + ' busy'; continue; }   // slow: skip Kimi for 1 hour
           var nj = {}; try { nj = JSON.parse(body); } catch (e) {}
-          var ntxt = nj.choices && nj.choices[0] && nj.choices[0].message ? nj.choices[0].message.content : '';
-          var nout = parseJson(ntxt);
+          var nout = parseJson(nj.text);
           if (nout) nout._model = m.id;
           return nout;
         }
@@ -2235,12 +2235,10 @@ var WA = (function () {
 })();
 
 
-// Run from the Apps Script editor: one test call to Kimi (NVIDIA). The log shows the answer or the exact error.
+// Run from the Apps Script editor: one test call to Kimi through the bot (gives up after 25 s). The log shows the answer or the error.
 function testKimi() {
-  const res = UrlFetchApp.fetch('https://integrate.api.nvidia.com/v1/chat/completions', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + CONFIG.NVIDIA_KEY, Accept: 'application/json' },
-    payload: JSON.stringify({ model: 'moonshotai/kimi-k3.1-pro', messages: [{ role: 'user', content: 'Reply with JSON only: {"ok": true}' }], max_tokens: 200, temperature: 0, stream: false, reasoning_effort: 'low' }) });
-  Logger.log('Kimi ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 600));
-  const st = PropertiesService.getScriptProperties().getProperty('GEMINI_MODELS');
-  Logger.log('AI models today: ' + st);
+  const t = Date.now();
+  const res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: 'nv:moonshotai/kimi-k3.1-pro', nvkey: CONFIG.NVIDIA_KEY, prompt: 'Reply with JSON only: {"ok": true}' }) });
+  Logger.log('Kimi via bot ' + res.getResponseCode() + ' in ' + Math.round((Date.now() - t) / 1000) + ' s: ' + res.getContentText().slice(0, 600));
 }

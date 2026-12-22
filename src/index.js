@@ -596,6 +596,28 @@ async function handleAi(body, env) {
   let j;
   try { j = JSON.parse(body); } catch (e) { return Response.json({ ok: false, error: "bad json" }, { status: 400 }); }
   if (!env.SHARED_SECRET || j.secret !== env.SHARED_SECRET) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  // NVIDIA (Kimi): called from here because the bot can stop waiting after 25 s – Apps Script can't, and NVIDIA's free endpoint
+  // sometimes queues a request for 5 minutes and then fails. A slow or failed call returns 503 so the tracker moves to the next AI.
+  if (String(j.model || "").startsWith("nv:")) {
+    if (!j.nvkey) return Response.json({ ok: false, error: "no NVIDIA key" }, { status: 401 });
+    try {
+      const r = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+        method: "POST", signal: AbortSignal.timeout(25000),
+        headers: { "content-type": "application/json", accept: "application/json", authorization: "Bearer " + j.nvkey },
+        body: JSON.stringify({ model: j.model.slice(3), messages: [{ role: "user", content: String(j.prompt || "").slice(0, 20000) }],
+          max_tokens: 2000, temperature: 0, stream: false, reasoning_effort: "low" }),
+      });
+      const t = await r.text();
+      if (r.status === 401 || r.status === 403 || r.status === 404) return Response.json({ ok: false, error: "nvidia " + r.status }, { status: 404 });
+      if (r.status === 402 || (r.status === 429 && /credit|quota/i.test(t))) return Response.json({ ok: false, error: "nvidia limit" }, { status: 429 });
+      if (!r.ok) return Response.json({ ok: false, error: "nvidia " + r.status }, { status: 503 });
+      let d = {}; try { d = JSON.parse(t); } catch (e) {}
+      const text = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "";
+      return Response.json({ ok: true, model: j.model, text });
+    } catch (e) {
+      return Response.json({ ok: false, error: "nvidia slow: " + String(e && e.message || e).slice(0, 100) }, { status: 503 });
+    }
+  }
   if (!env.AI) return Response.json({ ok: false, error: "AI binding missing" }, { status: 500 });
   const model = AI_MODELS.includes(j.model) ? j.model : AI_MODELS[0];
   try {
