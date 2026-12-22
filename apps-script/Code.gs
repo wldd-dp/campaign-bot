@@ -582,7 +582,7 @@ const WA_GROUP_TYPE = { 'Rahul DP Campaign': 'Internal', 'WLDD X DP Handles': 'I
   'DP (all pages)': 'FOC', 'Campaign Central': 'FOC' };
 const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
-const WA_NAMES = { '+91 78929 62479': 'Shanu' };
+const WA_NAMES = { '+91 78929 62479': 'Shanu', '+91 93110 67678': 'Smayra' };
 
 function buildSmartTab(keepClock) {
   const d = draftRows(keepClock);
@@ -2583,7 +2583,185 @@ function updateFromGitHub_(force) {
   } catch (e) { webNote = ' :warning: Web app not moved: ' + String(e.message || e).slice(0, 200); }
 
   p.setProperty('CODE_SHA', last.sha);
+  // run one-time jobs of the new code a minute from now (this execution still runs the old code)
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'afterUpdate') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('afterUpdate').timeBased().after(60 * 1000).create();
   const text = ':arrows_counterclockwise: *Code updated from GitHub* (' + last.sha.slice(0, 7) + '): ' + msg + '.' + webNote;
   try { slack('chat.postMessage', { channel: ALERT_USER, text: text }); } catch (e) {}
   return text;
 }
+
+function afterUpdate() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'afterUpdate') ScriptApp.deleteTrigger(t); });
+  return guard('afterUpdate', () => { testHook_(); });
+}
+
+// ===================== TEST: theindianmemes + sarcaxmic, 1–14 Dec =====================
+// Three independent outputs on the same chat (user's experiment, 23 Dec 2026):
+//   Output 1 = Smart tracker (rules), Output 2 = Claude (written by Claude in chat), Output 3 = Gemini (Flash only).
+// Scope: every request made 1–14 Dec, plus every link that went live 1–14 Dec even if its request was earlier.
+const TEST = {
+  SHEET_ID: '1p2cSP2KoWN39rivhQbOhj_RaBkRpzKhp_-E-JVX1xy8',
+  PAGES: [
+    { page: 'theindianmemes', channel: 'theindianmemes-campaign-dp-team', group: /indian\s*memes/i, words: /\b(the\s*)?indians?\s*me[mn]es\b|\btheindianme[mn]es\b|\bTIM\b/i },
+    { page: 'sarcaxmic', channel: 'sarcaxmic-campaigns-dp-archived', group: /sarcaxmic/i, words: /\bsarcaxmic\b/i },
+  ],
+  FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
+  CONTEXT_FROM: '2026-11-01', CONTEXT_TO: '2026-12-21',   // chat shown: the previous month before, a week after (late links, statuses)
+  GEMINI_AT: '2026-12-23T13:40:00+05:30',        // after Google's daily reset (1:30 PM IST)
+  MODELS: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'],
+};
+const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by', 'Where', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Why'];
+
+function testHook_() {
+  const p = PropertiesService.getScriptProperties();
+  if (!p.getProperty('TEST2_PREP')) {
+    p.setProperty('TEST2_PREP', String(Date.now()));
+    testPrep_();
+    ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
+    const at = new Date(TEST.GEMINI_AT);
+    if (at.getTime() > Date.now() + 60000) ScriptApp.newTrigger('testGemini').timeBased().at(at).create();
+    else ScriptApp.newTrigger('testGemini').timeBased().after(60 * 1000).create();
+  }
+}
+
+function testEpochs_() {
+  const d = s => Date.parse(s + 'T00:00:00+05:30') / 1000;
+  return { from: d(TEST.FROM), to: d(TEST.TO) + 86400, cFrom: d(TEST.CONTEXT_FROM), cTo: d(TEST.CONTEXT_TO) + 86400 };
+}
+
+// The chat each output reads, per page: Slack channel (every message and every thread reply in the context window,
+// replies to older threads shown under their parent) + WhatsApp messages of the page's groups or naming the page.
+function testChat_(pg) {
+  const E = testEpochs_();
+  const fmt = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
+  const tsOf = r => Number((String(r[0]).split('|')[1] || '').split('.')[0]) || 0;
+  const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
+  const sl = rows.filter(r => String(r[2]).replace(/^#/, '') === pg.channel);
+  const inC = t => t >= E.cFrom && t < E.cTo;
+  const byTs = {}; sl.forEach(r => { byTs[String(r[0]).split('|')[1]] = r; });
+  const parentKeys = {};
+  sl.forEach(r => { if (String(r[10]) !== 'Yes' && inC(tsOf(r))) parentKeys[String(r[0]).split('|')[1]] = true; });
+  sl.forEach(r => { if (String(r[10]) === 'Yes' && inC(tsOf(r))) parentKeys[String(r[9]).replace(/^'/, '')] = true; });   // older thread with a reply in the window
+  const parents = Object.keys(parentKeys).map(k => byTs[k] || null).filter(Boolean).sort((a, b) => tsOf(a) - tsOf(b));
+  const chat = ['=== SLACK CHANNEL #' + pg.channel + ' (page: ' + pg.page + ') ==='];
+  const lines = [];
+  parents.forEach(pr => {
+    const pts = String(pr[0]).split('|')[1];
+    const old = !inC(tsOf(pr));
+    chat.push('[' + fmt(tsOf(pr)) + '] ' + pr[4] + ': ' + String(pr[5]).replace(/\s+/g, ' ').slice(0, old ? 300 : 1500) + (pr[6] ? ' LINKS: ' + pr[6] : '') + (pr[8] ? ' FILES: ' + pr[8] : '') + (old ? ' (older message, shown for its thread)' : ''));
+    lines.push([pg.page, 'Slack', fmt(tsOf(pr)), String(pr[4]), String(pr[5]).slice(0, 3000), String(pr[6]), String(pr[12] || '')]);
+    sl.filter(r => String(r[9]).replace(/^'/, '') === pts && String(r[10]) === 'Yes' && inC(tsOf(r))).sort((a, b) => tsOf(a) - tsOf(b)).forEach(r => {
+      chat.push('    ↳ reply [' + fmt(tsOf(r)) + '] ' + r[4] + ': ' + String(r[5]).replace(/\s+/g, ' ').slice(0, 800) + (r[6] ? ' LINKS: ' + r[6] : '') + (r[8] ? ' FILES: ' + r[8] : ''));
+      lines.push([pg.page, 'Slack (thread reply)', fmt(tsOf(r)), String(r[4]), String(r[5]).slice(0, 3000), String(r[6]), String(r[12] || '')]);
+    });
+  });
+  const ig = igCache().map;
+  const ownsLink = t => { let hit = false; String(t).replace(/instagram\.com\/(?:stories\/([^\/\s]+)|(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+))/g, (m, u, c) => { if ((u && u === pg.page) || (c && ig[c] && ig[c].user === pg.page)) hit = true; return m; }); return hit; };
+  const wsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WA_TAB);
+  const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => inC(Number(r[6]))) : [];
+  const groups = {};
+  wa.forEach(r => { if (pg.group.test(String(r[2])) || pg.words.test(String(r[4])) || ownsLink(String(r[4]) + ' ' + String(r[5]))) (groups[r[2]] = groups[r[2]] || []).push(r); });
+  Object.keys(groups).forEach(g => {
+    const own = pg.group.test(g);
+    chat.push('', '=== WHATSAPP GROUP "' + g + '"' + (own ? ' (group of this page)' : ' (only messages naming this page or linking to its posts)') + ' ===');
+    groups[g].sort((a, b) => Number(a[6]) - Number(b[6])).forEach(r => {
+      const who = WA_NAMES[String(r[3])] || String(r[3]);
+      chat.push('[' + fmt(Number(r[6])) + '] ' + who + ': ' + String(r[4]).replace(/\s+/g, ' ').slice(0, 800));
+      lines.push([pg.page, 'WhatsApp: ' + g, fmt(Number(r[6])), who, String(r[4]).slice(0, 3000), String(r[5]), '']);
+    });
+  });
+  const facts = [];
+  chat.join('\n').replace(/instagram\.com\/(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)/g, (m, c) => { if (ig[c] && facts.indexOf(c) < 0) facts.push(c); return m; });
+  const factLines = facts.map(c => c + ' = post on @' + ig[c].user + (ig[c].epoch ? ', went live ' + fmt(ig[c].epoch) : ''));
+  return { text: chat.join('\n'), lines: lines, facts: factLines };
+}
+
+function testPrep() { return guard('testPrep', testPrep_); }
+function testPrep_() {
+  RUN_START = Date.now();
+  const ss = SpreadsheetApp.openById(TEST.SHEET_ID);
+  const E = testEpochs_();
+  const fresh = (name, header) => { let sh = ss.getSheetByName(name); if (sh) sh.clearContents(); else sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); return sh; };
+  // chat
+  let all = [['Page', 'Where', 'Time (IST)', 'From', 'Message', 'Instagram links', 'Slack link']], n = {};
+  TEST.PAGES.forEach(pg => { const c = testChat_(pg); all = all.concat(c.lines); n[pg.page] = c.lines.length; });
+  const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, all.length, 7).setValues(all);
+  // Output 1: the Smart tracker
+  const t1 = Date.now();
+  const d = draftRows(true);
+  const sec = (Date.now() - t1) / 1000;
+  const pages = TEST.PAGES.map(x => x.page);
+  const postT = o => { const c = String(o.live || '').match(/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/); const ig = igCache().map; if (c && ig[c[1]] && ig[c[1]].epoch) return ig[c[1]].epoch; return o.post ? istEpoch(String(o.post).replace(/^'/, '').replace(/\n/, ' ')) : 0; };
+  const inW = t => t >= E.from && t < E.to;
+  const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' &&
+    (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
+  const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
+    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300)]);
+  const s1 = fresh('Output 1 – Smart tracker', T_HEAD);
+  if (v.length) s1.getRange(2, 1, v.length, T_HEAD.length).setValues(v);
+  const st = fresh('Run stats', ['Output', 'Who', 'Time', 'Tokens', 'Rows', 'Note']);
+  st.getRange(2, 1, 1, 6).setValues([['Output 1', 'Smart tracker (rules)', sec.toFixed(1) + ' s', '0', v.length, 'Chat: ' + Object.keys(n).map(k => k + ' ' + n[k] + ' messages').join(', ')]]);
+  ['Output 2 – Claude', 'Output 3 – Gemini'].forEach(x => fresh(x, T_HEAD));
+  const sh1 = ss.getSheetByName('Sheet1'); if (sh1 && ss.getSheets().length > 1) ss.deleteSheet(sh1);
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test sheet ready: chat (' + Object.keys(n).map(k => k + ' ' + n[k]).join(', ') + ' messages) and Output 1 (Smart tracker, ' + v.length + ' rows). Gemini runs at 1:40 PM. Tell Claude "test chat ready".' }); } catch (e) {}
+}
+
+// Output 3: Gemini, 4 calls (2 pages × 2 weeks). Each call sees the page's whole chat + the rulebook,
+// and lists only its own week. One call per run (Apps Script's 6-minute limit), the next one a minute later.
+function testGemini() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
+  return guard('testGemini', testGemini_);
+}
+function testGemini_() {
+  const p = PropertiesService.getScriptProperties();
+  const E = testEpochs_();
+  const weeks = [['2026-12-01', '2026-12-07'], ['2026-12-08', '2026-12-14']];
+  const jobs = []; TEST.PAGES.forEach((pg, i) => weeks.forEach((w, j) => jobs.push({ pg: i, w: w })));
+  let k = Number(p.getProperty('TEST2_GEM_K') || 0);
+  if (k >= jobs.length) return;
+  const job = jobs[k], pg = TEST.PAGES[job.pg];
+  const c = testChat_(pg);
+  const rb = rulebook();
+  const prompt = [
+    'You track campaign requests for the Instagram meme page @' + pg.page + ' (one of the "DP pages"). Below is the chat of its Slack campaign channel (thread replies are under their message, marked ↳) and the WhatsApp messages for this page, from ' + TEST.CONTEXT_FROM + ' to ' + TEST.CONTEXT_TO + '.',
+    'YOUR TASK: list (a) EVERY campaign request for @' + pg.page + ' that was MADE between ' + job.w[0] + ' and ' + job.w[1] + ' (inclusive, IST) – whatever happened to it: Live, Pending, On hold, Cancelled – and (b) EVERY live link of @' + pg.page + ' that went live between ' + job.w[0] + ' and ' + job.w[1] + ', even if its request was made earlier (then give that earlier request). One link = one row. Do not list anything outside this window.',
+    'Follow THE RULEBOOK below. It explains what is and is not a request, how to connect a link to its request, and the statuses.',
+    rb ? 'THE RULEBOOK:\n' + rb : '',
+    'Link facts (whose post a link is and when it went live): ' + (c.facts.join('; ') || 'none'),
+    'CHAT:\n' + c.text,
+    'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM or empty if no request found", "post_time": "dd-mm-yyyy h:mm AM/PM or empty", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled|Rejected by client", "why": "<short>"}]}',
+  ].filter(String).join('\n\n');
+  const ss = SpreadsheetApp.openById(TEST.SHEET_ID);
+  const out = ss.getSheetByName('Output 3 – Gemini') || ss.insertSheet('Output 3 – Gemini');
+  if (out.getLastRow() < 1) out.getRange(1, 1, 1, T_HEAD.length).setValues([T_HEAD]);
+  const stats = ss.getSheetByName('Run stats') || ss.insertSheet('Run stats');
+  let used = '', tried = [], list = null, usage = {}, t0 = Date.now();
+  for (let m = 0; m < TEST.MODELS.length && !list; m++) {
+    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + TEST.MODELS[m] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 32000 } }) });
+    if (r.getResponseCode() !== 200) { tried.push(TEST.MODELS[m] + ' ' + r.getResponseCode()); continue; }
+    const j = JSON.parse(r.getContentText()), um = j.usageMetadata || {};
+    usage = { in: um.promptTokenCount || 0, out: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0) };
+    const txt = j.candidates && j.candidates[0] && j.candidates[0].content ? j.candidates[0].content.parts.map(x => x.text || '').join('') : '';
+    try { list = JSON.parse(txt.replace(/```(json)?/g, '').trim()).requests; } catch (e) { const mm = txt.match(/\{[\s\S]*\}/); try { list = mm ? JSON.parse(mm[0]).requests : null; } catch (e2) { list = null; } }
+    if (list) used = TEST.MODELS[m]; else tried.push(TEST.MODELS[m] + ' bad JSON');
+  }
+  const sec = (Date.now() - t0) / 1000;
+  if (!list) {
+    const fails = Number(p.getProperty('TEST2_GEM_FAIL') || 0) + 1;
+    p.setProperty('TEST2_GEM_FAIL', String(fails));
+    if (fails <= 6) { ScriptApp.newTrigger('testGemini').timeBased().after(5 * 60 * 1000).create(); return; }   // busy: try again in 5 min
+    stats.appendRow(['Output 3 – part ' + (k + 1), pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', '', 0, 'FAILED: ' + tried.join(', ')]);
+  } else {
+    const rows = list.map(x => [pg.page, x.request_time || '', x.post_time || '', x.requested_by || '', x.where || '', x.campaign || '', x.deliverable || '', x.live_link || '', x.status || '', x.why || '']);
+    if (rows.length) out.getRange(out.getLastRow() + 1, 1, rows.length, T_HEAD.length).setValues(rows);
+    stats.appendRow(['Output 3 – part ' + (k + 1), 'Gemini ' + used + ' · ' + pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', usage.in + ' in + ' + usage.out + ' out', rows.length, tried.length ? 'busy first: ' + tried.join(', ') : '']);
+  }
+  p.setProperty('TEST2_GEM_K', String(k + 1));
+  p.deleteProperty('TEST2_GEM_FAIL');
+  if (k + 1 < jobs.length) ScriptApp.newTrigger('testGemini').timeBased().after(70 * 1000).create();
+  else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini test done (Output 3). Tell Claude "gemini done" for the comparison.' }); } catch (e) {}
+}
+
