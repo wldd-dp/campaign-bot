@@ -1148,17 +1148,15 @@ var LEARN = (function () {
   }
   function saveUsage(u) { PropertiesService.getScriptProperties().setProperty('GEMINI_USE', JSON.stringify(u)); }
 
+  // Gemini only (user's choice, 23 Dec 2026): Flash models first, Flash Lite only when their 20-a-day limits are used up.
   // Free models, best first. Each has its own limits (AI Studio → Rate limit): rpm = per minute, rpd = per day.
   // Failed tries count towards the limit too, so a busy model is not retried – the next model is used.
   var MODEL_LIST = [
-    { id: 'kimi-k3.1-pro', nv: 'moonshotai/kimi-k3.1-pro', rpm: 35, rpd: 5000 },   // NVIDIA's free endpoint (40 a minute), called through the bot (25 s limit)
     { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
-    { id: 'cf-deepseek-v4-flash', cf: '@cf/deepseek-ai/deepseek-v4-flash-0731', rpm: 20, rpd: 60 },   // Cloudflare's free AI, through the bot
     { id: 'gemini-3.5-flash-lite', rpm: 15, rpd: 500 },
     { id: 'gemini-3.1-flash-lite', rpm: 15, rpd: 500 },
-    { id: 'gemma-4-31b-it', rpm: 30, rpd: 14400 },
   ];
   var lastCall = {};
   function dayState() {
@@ -2483,9 +2481,7 @@ function threeWay_() {
     return j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
   };
   const chain = [
-    ['Kimi K3.1 Pro (NVIDIA)', () => viaBot('nv:moonshotai/kimi-k3.1-pro', { nvkey: CONFIG.NVIDIA_KEY, timeout: 110 })],
     ['Gemini 3.8 Flash', () => gem('gemini-3.8-flash')], ['Gemini 3.6 Flash', () => gem('gemini-3.6-flash')], ['Gemini 3 Flash', () => gem('gemini-3-flash-preview')],
-    ['DeepSeek V4 Flash (Cloudflare)', () => viaBot('@cf/deepseek-ai/deepseek-v4-flash-0731')],
     ['Gemini 3.5 Flash Lite', () => gem('gemini-3.5-flash-lite')], ['Gemini 3.1 Flash Lite', () => gem('gemini-3.1-flash-lite')],
   ];
   let n2 = 'failed', used = '', aiSec = 0, aiWaste = 0;
