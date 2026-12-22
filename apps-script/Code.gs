@@ -15,6 +15,7 @@ const CONFIG = {
   SCRAPE_KEY: 'PASTE_SCRAPECREATORS_KEY_HERE', // ScrapeCreators API key: real post type, post time and page from Instagram
   GEMINI_KEY: 'PASTE_GEMINI_KEY_HERE',         // Google AI Studio API key (free): Gemini checks the messages the rules are unsure about
   NVIDIA_KEY: 'PASTE_NVIDIA_KEY_HERE',         // build.nvidia.com API key (free): Kimi K3.1 Pro, the first AI the tracker asks
+  GITHUB_TOKEN: 'PASTE_GITHUB_TOKEN_HERE',     // read-only GitHub token: the script updates its own code from wldd-dp/campaign-bot
   GEMINI_DAILY: 400,                           // stop calling the AIs after this many checks a day; the rest wait for Claude
   WORKER_URL: 'https://campaign-bot.ritiksahu-dbb.workers.dev',   // the bot on Cloudflare (also runs Cloudflare's free DeepSeek AI)
   DASH_ID: '1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU',         // "Instagram Posting Data" – the dashboard sheet (Requests tab)
@@ -23,6 +24,16 @@ const CONFIG = {
   TAB: 'Slack log',
   TZ: 'Asia/Kolkata',
 };
+
+// Keys live in Script Properties (Project Settings → Script Properties), never in GitHub.
+// setup() moves them there once; after that this file can be updated from GitHub as it is.
+const SECRET_KEYS = ['SHARED_SECRET', 'SLACK_BOT_TOKEN', 'SCRAPE_KEY', 'GEMINI_KEY', 'NVIDIA_KEY', 'GITHUB_TOKEN'];
+(function loadSecrets() {
+  try {
+    const p = PropertiesService.getScriptProperties().getProperties();
+    SECRET_KEYS.forEach(k => { if (p[k] && /PASTE_/.test(CONFIG[k])) CONFIG[k] = p[k]; });
+  } catch (e) {}
+})();
 
 // Channel name → page(s). Used only to fill the "Page" column.
 const PAGE_BY_CHANNEL = {
@@ -2460,4 +2471,73 @@ function threeWay_() {
   const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2 (' + (used || 'no AI answered') + ') ' + n2 + '. Tell Claude "three-way done".';
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
   Logger.log(msg);
+}
+
+// ---------------- self-update from GitHub ----------------
+// Every hour the script checks GitHub. When apps-script/Code.gs has a new commit, it saves that file
+// over this one (Apps Script API), points the web app at the new version (same /exec URL) and DMs the user.
+// Code with a syntax error is refused by Google, so a bad push can never replace working code.
+const UPDATE = { REPO: 'wldd-dp/campaign-bot', BRANCH: 'main', PATH: 'apps-script/Code.gs' };
+
+// Run once from the editor: select "setup" → Run, and allow the permissions.
+function setup() {
+  const p = PropertiesService.getScriptProperties();
+  const saved = [];
+  SECRET_KEYS.forEach(k => { if (CONFIG[k] && !/PASTE_/.test(CONFIG[k])) { p.setProperty(k, CONFIG[k]); saved.push(k); } });
+  const missing = SECRET_KEYS.filter(k => !p.getProperty(k));
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'updateFromGitHub') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('updateFromGitHub').timeBased().everyHours(1).create();
+  Logger.log('Saved to Script Properties: ' + (saved.join(', ') || 'nothing new') + (missing.length ? ' · MISSING: ' + missing.join(', ') : ''));
+  Logger.log(updateFromGitHub_(true));
+}
+
+function updateFromGitHub() { return guard('updateFromGitHub', () => updateFromGitHub_(false)); }
+function updateFromGitHub_(force) {
+  const p = PropertiesService.getScriptProperties();
+  const token = CONFIG.GITHUB_TOKEN;
+  if (!token || /PASTE_/.test(token)) throw new Error('GITHUB_TOKEN is missing in Script Properties');
+  const gh = (path, raw) => {
+    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + UPDATE.REPO + path, { muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + token, Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+    if (r.getResponseCode() !== 200) throw new Error('GitHub ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
+    return raw ? r.getContentText() : JSON.parse(r.getContentText());
+  };
+  const last = gh('/commits?sha=' + UPDATE.BRANCH + '&path=' + encodeURIComponent(UPDATE.PATH) + '&per_page=1')[0];
+  if (!last) return 'No commits found';
+  if (!force && p.getProperty('CODE_SHA') === last.sha) return 'Already up to date (' + last.sha.slice(0, 7) + ')';
+  const code = gh('/contents/' + UPDATE.PATH + '?ref=' + last.sha, true);
+  if (!/const CONFIG = \{/.test(code) || !/function updateFromGitHub_/.test(code)) throw new Error('GitHub file does not look like this script; not updating');
+
+  const id = ScriptApp.getScriptId();
+  const api = (method, path, body) => {
+    const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + id + path, { method: method, muteHttpExceptions: true,
+      contentType: 'application/json', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: body ? JSON.stringify(body) : undefined });
+    const t = r.getContentText();
+    if (r.getResponseCode() !== 200) throw new Error('Apps Script API ' + r.getResponseCode() + ': ' + t.slice(0, 300));
+    return t ? JSON.parse(t) : {};
+  };
+  const files = api('get', '/content').files || [];
+  let mine = files.find(f => f.type === 'SERVER_JS' && f.name === 'Code') || files.find(f => f.type === 'SERVER_JS' && /const CONFIG = \{/.test(f.source));
+  if (!mine) throw new Error('Could not find Code.gs in the project');
+  const msg = String(last.commit && last.commit.message || '').split('\n')[0].slice(0, 150);
+  if (mine.source === code) { p.setProperty('CODE_SHA', last.sha); return 'Code already matches GitHub (' + last.sha.slice(0, 7) + ')'; }
+  mine.source = code;
+  api('put', '/content', { files: files.map(f => ({ name: f.name, type: f.type, source: f.source })) });   // refused by Google if the code has a syntax error
+
+  // Move the web app (the /exec URL the Cloudflare bot calls) to the new code, keeping the same URL.
+  let webNote = '';
+  try {
+    const v = api('post', '/versions', { description: 'GitHub ' + last.sha.slice(0, 7) + ': ' + msg });
+    const deps = (api('get', '/deployments').deployments || []).filter(d => d.deploymentConfig && d.deploymentConfig.versionNumber &&
+      (d.entryPoints || []).some(e => e.entryPointType === 'WEB_APP'));
+    deps.forEach(d => api('put', '/deployments/' + d.deploymentId, { deploymentConfig: { versionNumber: v.versionNumber,
+      manifestFileName: 'appsscript', description: 'GitHub ' + last.sha.slice(0, 7) } }));
+    webNote = deps.length ? ' Web app moved to version ' + v.versionNumber + '.' : ' (no web app deployment found)';
+    if (v.versionNumber >= 180) webNote += ' :warning: ' + v.versionNumber + ' of 200 Apps Script versions used.';
+  } catch (e) { webNote = ' :warning: Web app not moved: ' + String(e.message || e).slice(0, 200); }
+
+  p.setProperty('CODE_SHA', last.sha);
+  const text = ':arrows_counterclockwise: *Code updated from GitHub* (' + last.sha.slice(0, 7) + '): ' + msg + '.' + webNote;
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: text }); } catch (e) {}
+  return text;
 }
