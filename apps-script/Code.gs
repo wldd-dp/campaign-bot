@@ -1602,7 +1602,7 @@ var DASH = (function () {
 
 var SMART = (function () {
   // People who make the content / post it (their messages are never requests).
-  var PAGE_TEAM = ['Shivalika Talukdar', 'Ritik Sahu'];
+  var PAGE_TEAM = ['Shivalika Talukdar', 'Ritik Sahu', 'aryan naman yadav', 'Supriya', 'Kratika Vyas', 'Priyanka', 'Ayush', 'Chanda Kumari'];
 
   var GROUP_MINUTES = 10;        // same person, top-level, within 10 min = one request message
   var FOLLOWUP_HOURS = 24;       // a short note from the same person within 24 h = follow-up of their last request
@@ -2094,7 +2094,7 @@ var WA = (function () {
   var PAGE_USERS = PAGE_ALIASES.map(function (a) { return a[0]; });
 
   // People who make / post the content (never the requester).
-  var TEAM = /shivalika|chanda|ऋतिक|ritik|natasha|aaditya wldd|rushii|yash\b|aryan|chanchal|kratika|ayush/i;
+  var TEAM = /shivalika|chanda|ऋतिक|ritik|natasha|aaditya wldd|rushii|yash\b|aryan|chanchal|kratika|krutika|ayush|supriya|priyanka|pratiksha|prateeksha/i;
   var ASK_HI = /\b(take (this|it)? ?live|please take it live|post (this|it|on)|please post|pls post|(live|post) ?(kar|kr) ?(do|dena|dijiye|denge)|kar (do|dena)( na)? live|ye kar (do|dena)|approved[^.\n]{0,40}live|live (karo|kar do|lelo|le lo)|story (pe|par|on)|re-?share|upload|daal do|dal do|brief|go live)\b/i;
   var LIVE_ASK = /\b(take (this|it)? ?live|please take it live|(live|post) ?(kar|kr) ?(do|dena|dijiye|denge)|kar (do|dena)( na)? live|ye kar (do|dena)|approved[^.\n]{0,40}live|live (karo|kar do|lelo|le lo)|please post (this|it)|pls post (this|it))\b/i;
   function lcw(x) { return String(x || '').toLowerCase(); }
@@ -2205,14 +2205,24 @@ var WA = (function () {
       var own = links(m.text).filter(function (c) { return PAGE_USERS.indexOf(ownerUser(c)) >= 0; });
       if (own.length && clean(m.text.replace(/https?:\/\/\S+/g, ' ')).replace(/\b[\w.]*(memes|ind|standup|texts|mic|mind|journey|graduate_?|club|gram_?)\b/gi, ' ').trim().split(/\s+/).filter(Boolean).length <= 4 && !rp) return;
       var pg = pagesIn(m.text.replace(/https?:\/\/\S*instagram\.com\S*/gi, ' '));   // a page name inside a shared Instagram link is not an ask
+      // a link to one of our pages' PROFILES ("instagram.com/theindianmemes") names that page
+      (m.text.match(/instagram\.com\/([A-Za-z0-9._]+)\/?(?=[\s?]|$)/g) || []).forEach(function (u) { var n = u.replace(/^instagram\.com\//, '').replace(/\/$/, ''); if (PAGE_USERS.indexOf(n) >= 0 && pg.indexOf(n) < 0) pg.push(n); });
       var fromGroup = false;
       if (!pg.length && groupPages.length === 1 && (/^\W*brief\b|\bbrief\s*[:\-–]|\bnew\s*bri?e?f\b|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (is )?(today|tomorrow|tonight))\b/i.test(m.text) || LIVE_ASK.test(m.text) || rp || editAsk)) { pg = groupPages; fromGroup = true; }   // page-specific group: an ask = that page
       if (!pg.length) {
         // an ask with no page name ("ye kar dena na live please", "this is approved, please take it live", "For TSV") –
         // kept aside: a live link of our page posted soon after is matched to it
         var prevAsset = i > 0 && msgs[i - 1].from === m.from && /<media omitted>|drive\.google|https?:/i.test(msgs[i - 1].text);
-        if (LIVE_ASK.test(m.text) || rp || (/\b(?:[Ff]or|[Oo]n|pe|par)\s+[A-Z]{2,5}\b/.test(m.text) && prevAsset))
-          unnamed.push({ from: m.from, t: m.t, texts: (prevAsset ? [msgs[i - 1].text] : []).concat([m.text]), text: m.text, page: groupPages.length === 1 ? groupPages[0] : '' });
+        // whose page: the admin tagged in the ask (or right around it), else the first page-team person who answers within an hour
+        var near = msgs.filter(function (x) { return x.from === m.from && Math.abs(x.t - m.t) <= 3 * 60; });   // the same person's messages in the 3 minutes around
+        var nearText = near.map(function (x) { return x.text; }).join('\n');
+        var tagged = nearText.match(/@[~\w.\u0900-\u097F ]{2,30}/g) || [];
+        var forPages = [];
+        tagged.forEach(function (tg) { adminPages(tg).forEach(function (p) { if (forPages.indexOf(p) < 0) forPages.push(p); }); });
+        if (!forPages.length) for (var q = i + 1; q < msgs.length && msgs[q].t - m.t <= 3600; q++) if (isTeam(msgs[q].from) && msgs[q].from !== m.from) { forPages = adminPages(msgs[q].from); if (forPages.length) break; }
+        var schedAsk = /\bschedule (kar|kr) ?(do|dena|dijiye)\b/i.test(m.text) && /mandates?\b|#\w+/i.test(nearText) && tagged.length > 0 && /<media omitted>|drive\.google|https?:\/\//i.test(nearText);
+        if (LIVE_ASK.test(m.text) || rp || schedAsk || (/\b(?:[Ff]or|[Oo]n|pe|par)\s+[A-Z]{2,5}\b/.test(m.text) && prevAsset))
+          unnamed.push({ from: m.from, t: m.t, texts: schedAsk ? [nearText] : (prevAsset ? [msgs[i - 1].text] : []).concat([m.text]), text: schedAsk ? nearText : m.text, page: groupPages.length === 1 ? groupPages[0] : '', pages: forPages });
         return;
       }
       var c = clean(m.text);
@@ -2281,7 +2291,7 @@ var WA = (function () {
         // a request of that page made before the post went live (up to 14 days before)
         var fits = function (r) { return r.page === owner && !r.link && r.t <= postT + 3600 && postT - r.t <= MATCH_DAYS * 86400; };
         var open = reqs.filter(function (r) { return fits(r) && (!!r.story === wantStory || !wantStory && !r.story); });
-        if (!open.length) open = reqs.filter(fits);
+        if (!open.length) open = reqs.filter(function (r) { return fits(r) && postT - r.t <= 86400; });   // other kind (story ↔ post) only for an ask from the last day
         // the most recent open request made before the post; one made just after it (≤1 h) only if there is none before
         var before = open.filter(function (x) { return x.t <= postT; });
         var r = before.length ? before[before.length - 1] : open[open.length - 1];
@@ -2302,7 +2312,9 @@ var WA = (function () {
           if (old.length === 1) { r = old[0]; r.sure = false; r.why.push('paired with an older open request (only one of this page since last month) – Claude to check'); }
         }
         if (!r) {
-          var cands = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner); });
+          var cands = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner) && (!x.pages || !x.pages.length || x.pages.indexOf(owner) >= 0); });
+          var postedFor = adminPages(m.from);   // the admin who posted the link narrows it too
+          if (postedFor.length) { var narrowed = cands.filter(function (x) { return !x.pages || !x.pages.length || x.pages.some(function (p) { return postedFor.indexOf(p) >= 0; }); }); if (narrowed.length) cands = narrowed; }
           var first = lcw(m.from).replace(/\s*wldd\s*$/, '').split(/\s+/)[0];
           var u = cands.filter(function (x) { return first && lcw(x.text).indexOf('@' + first) >= 0; })[0] || cands[0];
           if (u) { u.used = true; r = { page: owner, from: u.from, t: u.t, lastT: u.t, texts: u.texts, links: [], why: ['ask without a page name ("' + clean(u.text).slice(0, 50) + '"), matched to this live link by time'], sure: false }; reqs.push(r); }
@@ -2676,6 +2688,23 @@ function updateFromGitHub_(force) {
   return text;
 }
 
+// Page team (rulebook "Deciding the page"): who usually answers for which page (99% of the time, not a hard rule).
+// Ritik is on every page, so his name never decides the page.
+const PAGE_ADMINS = [
+  [/shivalika/i, ['theindianmemes', 'sarcaxmic', 'jhalla.wallah']],
+  [/supriya/i, ['theindianmemes']],
+  [/aryan/i, ['sarcaxmic', 'indian.standup']],
+  [/aaditya/i, ['indiansavagetexts']],
+  [/kratika|krutika/i, ['freshindianmemes', 'sarcaxmind', 'tandoorimemes', 'totalchutzpa']],
+  [/chanchal|khushi\s*chanchal/i, ['unemployed.graduate_', 'thedopeindian']],
+  [/priyanka/i, ['news.parody']],
+  [/ayush/i, ['theinternet.club']],
+  [/chanda/i, ['sarcastic.ind']],
+  [/\byash\b/i, ['sarcastic.ind']],
+  [/pratiksha|prateeksha|pratiksh/i, ['the.startupjourney']],
+];
+function adminPages(name) { const out = []; PAGE_ADMINS.forEach(a => { if (a[0].test(String(name || ''))) a[1].forEach(p => { if (out.indexOf(p) < 0) out.push(p); }); }); return out; }
+
 // Campaign names (rulebook "Filling each field"): no links, no "Post link …" tails, no generic words alone.
 function cleanName(n) {
   let x = String(n || '').replace(/\s*[-–:]?\s*post link\b[\s\S]*$/i, '').replace(/https?:\/\/\S+/g, ' ').replace(/[*_]/g, '').replace(/\s+/g, ' ').replace(/[\s\-–:|]+$/, '').trim();
@@ -2712,7 +2741,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '2') { p.setProperty('TEST_O1_VER', '2'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '3') { p.setProperty('TEST_O1_VER', '3'); testOutput1_(); }
   if (!p.getProperty('TEST3_PREP')) {
     p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
