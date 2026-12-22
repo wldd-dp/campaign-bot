@@ -1359,7 +1359,7 @@ var LEARN = (function () {
       ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create();
     } catch (e) {}
   }
-  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne };
+  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, apply: apply, rowFrom: rowFrom };
 })();
 
 // ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
@@ -2241,4 +2241,103 @@ function testKimi() {
   const res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: 'nv:moonshotai/kimi-k3.1-pro', nvkey: CONFIG.NVIDIA_KEY, prompt: 'Reply with JSON only: {"ok": true}' }) });
   Logger.log('Kimi via bot ' + res.getResponseCode() + ' in ' + Math.round((Date.now() - t) / 1000) + ' s: ' + res.getContentText().slice(0, 600));
+}
+
+
+// ===================== END-TO-END SAMPLE TEST =====================
+// Run sampleRun once from the editor. It runs the whole bot process (raw data → rules → AI → comparison → what the bot
+// would add to the dashboard) for ONE page and a few days, and writes every step to a separate test sheet.
+// It changes nothing in the real sheets (no Tracker words, no dashboard). Claude's own saved answers are NOT used,
+// so the rules and the AI are tested on their own. It continues by itself every minute until done, then DMs you.
+const SAMPLE = { SHEET_ID: '1p2cSP2KoWN39rivhQbOhj_RaBkRpzKhp_-E-JVX1xy8', PAGE: 'theindianmemes', CHANNEL: 'theindianmemes-campaign-dp-team',
+  FROM: '2026-12-01', TO: '2026-12-05' };
+function sampleRun() { return guard('sampleRun', sampleRun_); }
+function sampleRun_() {
+  RUN_START = Date.now();
+  const p = PropertiesService.getScriptProperties();
+  const from = Date.parse(SAMPLE.FROM + 'T00:00:00+05:30') / 1000, to = Date.parse(SAMPLE.TO + 'T00:00:00+05:30') / 1000 + 86400;
+  const inT = t => t >= from && t < to;
+  const ss = SpreadsheetApp.openById(SAMPLE.SHEET_ID);
+  const tab = (name, header) => { let sh = ss.getSheetByName(name); if (!sh) { sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); } return sh; };
+  const dt = x => x ? String(x).replace(/^(\d\d-\d\d-\d{4}) /, '$1\n') : '';
+  const runs = Number(p.getProperty('SAMPLE_RUNS') || 0) + 1; p.setProperty('SAMPLE_RUNS', String(runs));
+  const d = draftRows(true);
+  const words = d.words; words.checks = {};                      // test the rules + AI alone, without Claude's saved answers
+  const inWin = o => o.page === SAMPLE.PAGE && (inT(o.requestTs || 0) || inT(istEpoch(String(o.post || ''))));
+  const rules = d.all.filter(inWin).map(o => JSON.parse(JSON.stringify(o)));
+  const skipped = (d.unsure || []).filter(c => c.page === SAMPLE.PAGE && inT(c.requestTs || 0));
+  // 1) raw data (first run only)
+  if (!ss.getSheetByName('1 Raw Slack')) {
+    const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
+    const ch = r => String(r[2]).replace(/^#/, '') === SAMPLE.CHANNEL;
+    const tsIn = r => { const k = String(r[0]).split('|')[1] || ''; return inT(Number(k.split('.')[0]) || 0); };
+    const parents = {}; rows.forEach(r => { if (ch(r) && tsIn(r)) parents[String(r[0]).split('|')[1]] = 1; });
+    const raw = rows.filter(r => ch(r) && (tsIn(r) || parents[String(r[9])]));
+    const s1 = tab('1 Raw Slack', HEADERS); if (raw.length) s1.getRange(2, 1, raw.length, HEADERS.length).setValues(raw);
+    const wsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WA_TAB);
+    const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => inT(Number(r[6]) || 0)) : [];
+    const s2 = tab('1 Raw WhatsApp', WA_HEADERS); if (wa.length) s2.getRange(2, 1, wa.length, WA_HEADERS.length).setValues(wa);
+    const RH = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Rules sure?', 'Why (rules)', 'Key'];
+    const s3 = tab('2 Rules', RH);
+    const out = rules.map(o => [dt(o.request), dt(o.post), o.page, o.campaign, o.deliverable, o.live, o.source, o.status, o.from, o.slack || '', o.group || '', o.sure === false ? 'Unsure' : 'Sure', o.why, o.key]);
+    if (out.length) s3.getRange(2, 1, out.length, RH.length).setValues(out);
+    const s3b = tab('2 Rules skipped', ['Time', 'From', 'Message', 'Why skipped', 'Key']);
+    const sk = skipped.map(c => [c.request || '', c.from || '', String(c.text || '').slice(0, 500), c.why || '', c.key]);
+    if (sk.length) s3b.getRange(2, 1, sk.length, 5).setValues(sk);
+  }
+  // 2) AI: every non-live request row + every skipped message with signs of an ask
+  const AH = ['Key', 'Kind', 'Message (short)', 'Model', 'AI: request?', 'AI: page', 'AI: campaign', 'AI: deliverable', 'AI: status', 'AI: reason'];
+  const s4 = tab('3 AI', AH);
+  const done = {}; if (s4.getLastRow() > 1) s4.getRange(2, 1, s4.getLastRow() - 1, 1).getValues().forEach(r => done[r[0]] = 1);
+  const todo = rules.filter(o => !o.live).map(o => ({ o: o, row: true })).concat(skipped.map(c => ({ o: c, row: false }))).filter(t => !done[t.o.key]);
+  const add = []; let err = '';
+  for (let i = 0; i < todo.length; i++) {
+    if (Date.now() - RUN_START > 270 * 1000) { err = 'time'; break; }
+    const t = todo[i]; let a = null;
+    try { a = LEARN.pickOne(LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), words)), t.o.page); } catch (e) { err = String(e).slice(0, 120); break; }
+    if (a && a.limit) { err = 'all AI daily limits used'; break; }
+    add.push([t.o.key, t.row ? 'rules row' : 'rules skipped', String(t.o.text || '').slice(0, 200), (a && a._model) || 'no answer',
+      a && typeof a.is_request === 'boolean' ? (a.is_request ? 'Yes' : 'No') : '?', (a && a.page) || '', (a && a.campaign) || '', (a && a.deliverable) || '', (a && a.status) || '', (a && a.reason) || '']);
+  }
+  if (add.length) s4.getRange(s4.getLastRow() + 1, 1, add.length, AH.length).setValues(add);
+  const left = todo.length - add.length;
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'sampleRun') ScriptApp.deleteTrigger(t); });
+  if (left > 0 && runs < 20 && !/daily limits/.test(err)) { ScriptApp.newTrigger('sampleRun').timeBased().after(60 * 1000).create(); Logger.log('sample: ' + left + ' AI checks left, continuing'); return; }
+  // 3) comparison + what the bot would add to the dashboard
+  const ai = {}; if (s4.getLastRow() > 1) s4.getRange(2, 1, s4.getLastRow() - 1, AH.length).getValues().forEach(r => {
+    if (r[4] === '?') return; ai[r[0]] = { is_request: r[4] === 'Yes', page: r[5], campaign: r[6], deliverable: r[7], status: r[8], reason: r[9] }; });
+  const fin = rules.map(o => JSON.parse(JSON.stringify(o)));
+  fin.forEach(o => { if (ai[o.key]) LEARN.apply(o, ai[o.key], 'AI'); else if (!o.checked) o.checked = o.live ? 'Rules + live link' : (o.sure === false ? 'Rules (unsure)' : 'Rules'); });
+  skipped.forEach(c => { const a = ai[c.key]; if (a && a.is_request) fin.push(LEARN.rowFrom(c, a, 'AI')); });
+  const CH = ['Key', 'Message (short)', 'Rules said', 'AI said', 'Agree?', 'Checked by'];
+  const s5 = tab('4 Comparison', CH);
+  const cmp = rules.map(o => { const a = ai[o.key]; const f = fin.filter(x => x.key === o.key)[0] || {};
+      return [o.key, String(o.text || '').slice(0, 200), 'Request (' + o.status + ')', o.live ? '(live link – not asked)' : a ? (a.is_request ? 'Request' : 'Not a request') + ' – ' + a.reason : 'no answer',
+        o.live ? 'n/a' : a ? (a.is_request ? 'Yes' : 'NO') : '?', f.checked || ''];
+    }).concat(skipped.map(c => { const a = ai[c.key];
+      return [c.key, String(c.text || '').slice(0, 200), 'Not a request (skipped: ' + c.why + ')', a ? (a.is_request ? 'Request' : 'Not a request') + ' – ' + a.reason : 'no answer',
+        a ? (a.is_request ? 'NO' : 'Yes') : '?', a && a.is_request ? 'Disagree – Claude decides' : 'Rules + AI agree (skip)']; }));
+  if (cmp.length) s5.getRange(2, 1, cmp.length, CH.length).setValues(cmp);
+  const BH = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Old link', 'Type', 'Source', 'Request status',
+    'Likes', 'Comments', 'Views', 'Portal card status', 'Match (Bot / To check)', 'Requested by', 'Slack link', 'WhatsApp group', 'Checked by'];
+  const s6 = tab('5 Bot to dashboard', BH);
+  const brows = fin.filter(o => o.status !== 'Not a request').sort((a, b) => (a.requestTs || 0) - (b.requestTs || 0)).map(o => {
+    const c = SMART.igCode(o.live || ''), ok = PAGE_USERS.indexOf(o.page) >= 0 && (!!o.live || /^(Rules \+ AI agree|Claude|Rules \+ live link)$/.test(o.checked || ''));
+    const type = o.source !== 'WhatsApp' || /rahul/i.test(o.group || '') ? 'Internal' : (WA_EXTERNAL_PEOPLE.test(o.from || '') ? 'External' : 'Internal');
+    return [dt(o.request), dt(o.post), o.page, o.campaign || 'Not named', o.deliverable || '—', c ? c.url : (o.live || ''), '', type, o.source || 'Slack', o.status || 'Pending',
+      o.likes === undefined ? '' : o.likes, o.comments === undefined ? '' : o.comments, o.views === undefined ? '' : o.views, '', ok ? 'Bot' : 'To check', o.from ? "'" + o.from : '', o.slack || '', o.group || '', o.checked || ''];
+  });
+  if (brows.length) s6.getRange(2, 1, brows.length, BH.length).setValues(brows);
+  // the truth: the real dashboard rows of this page for these days (already checked and corrected by Claude)
+  const dsh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests');
+  const dd = dsh.getRange(2, 1, dsh.getLastRow() - 1, 19).getValues().filter(r => String(r[2]) === SAMPLE.PAGE &&
+    (inT(istEpoch(String(r[0]).replace(/\n/, ' '))) || inT(istEpoch(String(r[1]).replace(/\n/, ' ')))));
+  const s7 = tab('6 Truth (dashboard)', ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Old link', 'Type', 'Source', 'Request status',
+    'Likes', 'Comments', 'Views', 'Portal card status', 'Match', 'Requested by', 'Slack link', 'WhatsApp group', 'Key']);
+  if (dd.length) s7.getRange(2, 1, dd.length, 19).setValues(dd);
+  p.deleteProperty('SAMPLE_RUNS');
+  const msg = ':test_tube: Sample test done (' + SAMPLE.PAGE + ', ' + SAMPLE.FROM + ' to ' + SAMPLE.TO + '): ' + rules.length + ' rules rows, ' + skipped.length +
+    ' skipped messages, ' + Object.keys(ai).length + ' AI answers, ' + brows.length + ' rows the bot would add, ' + dd.length + ' real dashboard rows. Tell Claude "sample done".';
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
+  Logger.log(msg);
 }
