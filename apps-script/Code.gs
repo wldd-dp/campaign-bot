@@ -2341,3 +2341,99 @@ function sampleRun_() {
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
   Logger.log(msg);
 }
+
+// ===================== THREE-WAY TEST =====================
+// Run threeWay once from the editor. Same raw data for everyone:
+//  "0 Chat (readable)"  = the Slack channel (threads under their message) + every WhatsApp group, written like a chat
+//  "Output 1 – Smart tracker" = the rules alone
+//  "Output 2a / 2b – AI"     = an AI alone reads the whole chat and lists every request itself (it never sees the rules' answer)
+// Claude then reads the same chat for Output 3 and compares. Writes only to the test sheet.
+function threeWay() { return guard('threeWay', threeWay_); }
+function threeWay_() {
+  RUN_START = Date.now();
+  const ss = SpreadsheetApp.openById(SAMPLE.SHEET_ID);
+  const from = Date.parse(SAMPLE.FROM + 'T00:00:00+05:30') / 1000, to = Date.parse(SAMPLE.TO + 'T00:00:00+05:30') / 1000 + 86400, upto = to + 2 * 86400;
+  const fmt = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
+  const fresh = (name, header) => { let sh = ss.getSheetByName(name); if (sh) sh.clearContents(); else sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); return sh; };
+  // ---- the readable chat ----
+  const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
+  const tsOf = r => Number((String(r[0]).split('|')[1] || '').split('.')[0]) || 0;
+  const sl = rows.filter(r => String(r[2]).replace(/^#/, '') === SAMPLE.CHANNEL);
+  const parents = sl.filter(r => String(r[10]) !== 'Yes' && tsOf(r) >= from && tsOf(r) < upto).sort((a, b) => tsOf(a) - tsOf(b));
+  const lines = [['Where', 'Time (IST)', 'From', 'Message', 'Instagram links in it']];
+  const chat = ['=== SLACK CHANNEL #' + SAMPLE.CHANNEL + ' (page: ' + SAMPLE.PAGE + ') ==='];
+  parents.forEach(pr => {
+    const pts = String(pr[0]).split('|')[1];
+    const txt = String(pr[5]).replace(/\s+/g, ' ').slice(0, 1200);
+    chat.push('[' + fmt(tsOf(pr)) + '] ' + pr[4] + ': ' + txt + (pr[6] ? ' LINKS: ' + pr[6] : '') + (pr[8] ? ' FILES: ' + pr[8] : ''));
+    lines.push(['Slack', fmt(tsOf(pr)), String(pr[4]), String(pr[5]).slice(0, 3000), String(pr[6])]);
+    sl.filter(r => String(r[9]) === pts && String(r[10]) === 'Yes').sort((a, b) => tsOf(a) - tsOf(b)).forEach(r => {
+      chat.push('    ↳ reply [' + fmt(tsOf(r)) + '] ' + r[4] + ': ' + String(r[5]).replace(/\s+/g, ' ').slice(0, 600) + (r[6] ? ' LINKS: ' + r[6] : ''));
+      lines.push(['Slack (thread reply)', fmt(tsOf(r)), String(r[4]), String(r[5]).slice(0, 3000), String(r[6])]);
+    });
+  });
+  const wsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WA_TAB);
+  const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => Number(r[6]) >= from && Number(r[6]) < upto) : [];
+  const groups = {}; wa.forEach(r => (groups[r[2]] = groups[r[2]] || []).push(r));
+  Object.keys(groups).forEach(g => {
+    chat.push('', '=== WHATSAPP GROUP "' + g + '" ===');
+    groups[g].sort((a, b) => Number(a[6]) - Number(b[6])).forEach(r => {
+      const who = WA_NAMES[String(r[3])] || String(r[3]);
+      chat.push('[' + fmt(Number(r[6])) + '] ' + who + ': ' + String(r[4]).replace(/\s+/g, ' ').slice(0, 800));
+      lines.push(['WhatsApp: ' + g, fmt(Number(r[6])), who, String(r[4]).slice(0, 3000), String(r[5])]);
+    });
+  });
+  // facts about every Instagram link (owner + post time), the same facts the rules get
+  const ig = igCache().map, facts = [];
+  chat.join('\n').replace(/instagram\.com\/(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)/g, (m, c) => { const i = ig[c]; if (i && facts.indexOf(c) < 0) facts.push(c); return m; });
+  const factLines = facts.map(c => c + ' = post on @' + ig[c].user + (ig[c].epoch ? ', live ' + fmt(ig[c].epoch) : ''));
+  const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, lines.length, 5).setValues(lines);
+  // ---- Output 1: the rules alone ----
+  const d = draftRows(true);
+  const inT = t => t >= from && t < to;
+  const rules = d.all.filter(o => o.page === SAMPLE.PAGE && inT(o.requestTs || 0));
+  const OH = ['Request date & time', 'Requested by', 'Where (Slack / WhatsApp group)', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Message (short)'];
+  const s1 = fresh('Output 1 – Smart tracker', OH);
+  const o1 = rules.sort((a, b) => a.requestTs - b.requestTs).map(o => [o.request, o.from, o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign, o.deliverable, o.live, o.status, String(o.text || '').replace(/\s+/g, ' ').slice(0, 200)]);
+  if (o1.length) s1.getRange(2, 1, o1.length, OH.length).setValues(o1);
+  // ---- Output 2: an AI reads the whole chat on its own ----
+  const prompt = [
+    'You track campaign requests for the Instagram meme page @' + SAMPLE.PAGE + ' (one of the "DP pages"). Below is the full chat of its Slack campaign channel (thread replies are under their message) and of every WhatsApp group, from ' + SAMPLE.FROM + ' to 2 days after ' + SAMPLE.TO + '.',
+    'List EVERY campaign request for @' + SAMPLE.PAGE + ' that was MADE between ' + SAMPLE.FROM + ' and ' + SAMPLE.TO + ' (inclusive, IST).',
+    'Rules: a request = an ask to post / take live / reshare something on @' + SAMPLE.PAGE + ' (a brief, an asset to go live, "take it live", "kar dena live", a story asked in a thread). Every page and every story ask is its own request. A request counts even if it was cancelled or never went live. In the Slack channel the page is @' + SAMPLE.PAGE + ' unless another page is named. In WhatsApp, count only requests for @' + SAMPLE.PAGE + ' (named, or a group that is only for this page). NOT requests: approvals of a draft, edits on a live post, "please check", chasers for a live link, insight/screenshot requests, the page team talking.',
+    'Live link: the Instagram link of @' + SAMPLE.PAGE + ' that was posted for that request (usually a reply in its thread, or the next link in that WhatsApp group). One link = one request. Use the link facts below to know whose post a link is.',
+    'Link facts: ' + (factLines.join('; ') || 'none'),
+    'CHAT:\n' + chat.join('\n'),
+    'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled", "why": "<short>"}]}',
+  ].join('\n\n');
+  const outAI = (name, list, note) => {
+    const sh = fresh(name, OH.concat(['Why (AI)']));
+    sh.getRange(1, 10).setValue(note);
+    const v = (list || []).map(x => [x.request_time || '', x.requested_by || '', x.where || '', x.campaign || '', x.deliverable || '', x.live_link || '', x.status || '', '', x.why || '']);
+    if (v.length) sh.getRange(2, 1, v.length, 9).setValues(v);
+    return v.length;
+  };
+  const parse = t => { const s = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(json)?/g, ''); try { return JSON.parse(s.trim()); } catch (e) {} const m = s.match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : null; } catch (e) { return null; } };
+  const res = {};
+  // 2a: the best Gemini model that still has free quota today (tries the best first)
+  ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].some(m => {
+    if (res.a) return true;
+    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8000 } }) });
+    if (r.getResponseCode() !== 200) { Logger.log(m + ' ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 150)); return false; }
+    const j = JSON.parse(r.getContentText()), txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
+    const a = parse(txt); if (!a) return false;
+    res.a = outAI('Output 2a – AI (Gemini)', a.requests, 'Model: ' + m); return true;
+  });
+  // 2b: Cloudflare's free DeepSeek, through the bot
+  try {
+    const r = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: '@cf/deepseek-ai/deepseek-v4-flash-0731', prompt: prompt, max_tokens: 6000 }) });
+    const j = JSON.parse(r.getContentText() || '{}'), a = parse(j.text);
+    res.b = a ? outAI('Output 2b – AI (DeepSeek)', a.requests, 'Model: DeepSeek V4 Flash') : 'failed ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 150);
+  } catch (e) { res.b = 'failed ' + e; }
+  const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2a (Gemini) ' + (res.a || 'failed') + ', Output 2b (DeepSeek) ' + res.b + '. Tell Claude "three-way done".';
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
+  Logger.log(msg);
+}

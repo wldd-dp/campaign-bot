@@ -626,7 +626,7 @@ async function handleAi(body, env) {
         { role: "system", content: "Reply with one JSON object only, no other text." },
         { role: "user", content: String(j.prompt || "").slice(0, 20000) },
       ],
-      max_tokens: 600,
+      max_tokens: Math.min(Number(j.max_tokens) || 600, 6000),
       temperature: 0,
     });
     const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || "";
