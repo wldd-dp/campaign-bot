@@ -613,6 +613,7 @@ function draftRows(keepClock) {
   // which page each recent post belongs to (needed to match live links to requests)
   try { prefetchOwners(rows); } catch (e) { Logger.log('owners: ' + e); }
   const ig = igCache().map;
+  try { LINK_NAMES = SMART.insightNames(rows); } catch (e) { LINK_NAMES = {}; }
   const res = SMART.build(rows, { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team,
     ownerOf: code => (ig[code] && ig[code].user) || '', fimPages: FIM_PAGES.map(x => x[0]) });
   const slackReqs = res.requests.map(o => Object.assign(o, { type: 'Internal', source: 'Slack', group: '' }));
@@ -622,6 +623,13 @@ function draftRows(keepClock) {
   const waReqs = buildWhatsAppRequests(words, shares, waData).filter(o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); });
   const all = slackReqs.concat(waReqs);
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
+  all.forEach(o => {
+    o.campaign = cleanName(o.campaign);
+    if (o.campaign === 'Not named') { const c = SMART.igCode(o.live || ''); if (c && LINK_NAMES[c.code]) o.campaign = LINK_NAMES[c.code]; }
+    // a story's post time is read from the story id, not the time the link was shared
+    const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
+    if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
+  });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
 
@@ -856,7 +864,7 @@ function buildWhatsAppRequests(words, shares, data) {
 
   const out = [];
   Object.keys(byGroup).forEach(g => {
-    const rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null });
+    const rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, linkNames: LINK_NAMES, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null });
     rows.forEach(o => {
       if ((o.requestTs || 0) < startT) return;
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
@@ -877,6 +885,7 @@ function buildWhatsAppRequests(words, shares, data) {
 const IG_CACHE_TAB = 'IG cache';
 // Instagram look-ups stop ~4.5 min into a run (Google stops scripts at 6 min); the rest continue in the next run.
 let RUN_START = Date.now();
+let LINK_NAMES = {};   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
@@ -1136,6 +1145,7 @@ function prefetchOwners(rows) {
 // suggests a rule; the rule is used straight away, so next time the tracker is sure on its own and Gemini isn't needed.
 var LEARN = (function () {
   var PER_RUN = 20, DAYS_BACK = 4;
+  var BATCH = 12, BATCH_HOURS = 2, MAX_BATCHES = 4;   // up to 12 items per AI call, at most every 2 h (sooner if 12 are waiting), 4 calls per run
 
   function okKey(k) { return k && !/PASTE_/.test(k); }
   function haveKey() { return okKey(CONFIG.GEMINI_KEY) || okKey(CONFIG.NVIDIA_KEY); }
@@ -1269,6 +1279,15 @@ var LEARN = (function () {
     ].filter(String).join('\n\n');
   }
 
+  // One call for many items: same instructions as prompt(), answers come back by id.
+  function batchPrompt(items, words) {
+    var one = prompt({ note: 'see the list below' }, words).split('\n\nMessage to check:')[0];
+    return [one,
+      'Messages to check (' + items.length + '), each with an "id":\n' + JSON.stringify(items, null, 1),
+      'Answer for EVERY id, each only for its own row and page. Reply with exactly this JSON: {"answers": [{"id": 1, "is_request": true or false, "page": "<instagram username of our page, or empty>", "campaign": "<brand / campaign name, or empty>", "deliverable": "Post|Reel|Carousel|Story|", "status": "Pending|Live|On hold|Cancelled|Rejected by client|", "reason": "<one short sentence>", "rule": {"type": "request|not a request|", "phrase": "<2-6 words copied exactly from the message, or empty>"}}]}',
+    ].join('\n\n');
+  }
+
   function itemOf(o, isRow) {
     return {
       source: o.source || (String(o.key).indexOf('WA|') === 0 ? 'WhatsApp' : 'Slack'),
@@ -1314,40 +1333,46 @@ var LEARN = (function () {
       .sort(function (a, b) { return b.o.requestTs - a.o.requestTs; });
     rows.forEach(function (o) { if (!o.checked) o.checked = o.sure === false ? 'Rules (unsure)' : 'Rules'; });
     if (!haveKey()) { todo.forEach(function (t) { if (t.row) t.o.checked = 'Needs check'; }); return; }
+    // Batches (rulebook "How the tracker works"): the AI gets up to BATCH items in ONE call, and runs at most every
+    // BATCH_HOURS unless a full batch is waiting – so Gemini Flash's 60 calls a day are never the limit.
     var more = false, u = usage(), sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-    for (var i = 0; i < todo.length; i++) {
-      var t = todo[i];
-      if (u.n >= (CONFIG.GEMINI_DAILY || 200)) { if (t.row) t.o.checked = 'Needs check'; continue; }      // daily limit: Claude's check covers the rest
-      if (i >= PER_RUN || !timeLeft()) { if (t.row) t.o.checked = 'Needs check'; more = true; continue; }   // more next run
+    var props = PropertiesService.getScriptProperties(), lastBatch = Number(props.getProperty('AI_LAST_BATCH') || 0);
+    if (todo.length && todo.length < BATCH && Date.now() - lastBatch < BATCH_HOURS * 3600 * 1000) {
+      todo.forEach(function (t) { if (t.row && !t.o.checked) t.o.checked = 'Rules (AI batch later)'; });
+      return;
+    }
+    var calls = 0;
+    for (var i = 0; i < todo.length; i += BATCH) {
+      var chunk = todo.slice(i, i + BATCH);
+      if (calls >= MAX_BATCHES || !timeLeft()) { chunk.forEach(function (t) { if (t.row) t.o.checked = 'Needs check'; }); more = true; continue; }
       var a;
-      try { a = ask(prompt(itemOf(t.o, t.row), words)); } catch (e) {
+      try { a = ask(batchPrompt(chunk.map(function (t, n) { var it = itemOf(t.o, t.row); it.id = n + 1; return it; }), words)); } catch (e) {
         Logger.log('Gemini: ' + e);
-        for (var j = i; j < todo.length; j++) if (todo[j].row) todo[j].o.checked = 'Needs check';
+        for (var j2 = i; j2 < todo.length; j2++) if (todo[j2].row) todo[j2].o.checked = 'Needs check';
         if (/busy/.test(String(e))) busyRetry();
         break;
       }
-      u.n++;
-      if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
-      a = pickOne(a, t.o.page);
-      if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
-      // rules skipped it and the AI also says "not a request": ask a second, different model before dropping it
-      if (!t.row && a.is_request === false && timeLeft()) {
-        try { var b2 = pickOne(ask(prompt(itemOf(t.o, false), words), [a._model]), t.o.page); u.n++;
-          if (b2 && b2.is_request === true) { b2.reason = 'second opinion (' + b2._model + '): ' + (b2.reason || ''); a = b2; } } catch (e) {}
-      }
-      add.push(['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '' }),
-        String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
-      if (t.row) apply(t.o, a, 'AI');
-      else if (a.is_request) rows.push(rowFrom(t.o, a, 'AI'));
-      // the lesson for the rules: a short exact phrase from the message
-      var r = a.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
-      var smart = /^gemini-3(\.\d)?-flash$|deepseek|kimi/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
-      if (smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
-          String(t.o.text || '').toLowerCase().indexOf(ph) >= 0 && !words.rules[ph] && !/@|wldd|https?:/.test(ph) &&
-          !words.team.concat(PAGE_USERS).some(function (n) { return ph.indexOf(String(n).toLowerCase().split(/[ ._]/)[0]) >= 0; })) {
-        words.rules[ph] = 1;
-        add.push([r.type, ph, '', 'Gemini, from: ' + String(t.o.text || '').slice(0, 200), 'Gemini', 'New (Gemini)', stamp]);
-      }
+      calls++; u.n++;
+      props.setProperty('AI_LAST_BATCH', String(Date.now()));
+      if (a && a.limit) { for (var j3 = i; j3 < todo.length; j3++) if (todo[j3].row) todo[j3].o.checked = 'Needs check'; break; }
+      var list = a && (a.answers || (Array.isArray(a) ? a : null)) || [];
+      chunk.forEach(function (t, n) {
+        var x = list.filter(function (y) { return y && Number(y.id) === n + 1; })[0];
+        if (!x || typeof x.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; return; }
+        x._model = a._model;
+        add.push(['check', t.o.key, JSON.stringify({ is_request: x.is_request, page: x.page || '', campaign: x.campaign || '', deliverable: x.deliverable || '', status: x.status || '', reason: x.reason || '' }),
+          String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
+        if (t.row) apply(t.o, x, 'AI');
+        else if (x.is_request) rows.push(rowFrom(t.o, x, 'AI'));
+        // the lesson for the rules: a short exact phrase from the message
+        var r = x.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
+        if (/^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
+            String(t.o.text || '').toLowerCase().indexOf(ph) >= 0 && !words.rules[ph] && !/@|wldd|https?:/.test(ph) &&
+            !words.team.concat(PAGE_USERS).some(function (nn) { return ph.indexOf(String(nn).toLowerCase().split(/[ ._]/)[0]) >= 0; })) {
+          words.rules[ph] = 1;
+          add.push([r.type, ph, '', 'Gemini, from: ' + String(t.o.text || '').slice(0, 200), 'Gemini', 'New (Gemini)', stamp]);
+        }
+      });
     }
     saveUsage(u);
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
@@ -1655,7 +1680,8 @@ var SMART = (function () {
       if (!RE.insight.test(t)) return;
       var m = /campaign name\s*[-:–]\s*([^\n]+)/i.exec(t);
       if (!m) return;
-      var nm = m[1].replace(/@[A-Z][\w.]*( [A-Z][\w.]*)?/g, '').replace(/\s+/g, ' ').trim();
+      var nm = cleanName(m[1].replace(/@[A-Z][\w.]*( [A-Z][\w.]*)?/g, ''));
+      if (nm === 'Not named') return;
       igLinks(r).forEach(function (c) { if (!map[c.code]) map[c.code] = nm; });
     });
     return map;
@@ -1766,6 +1792,7 @@ var SMART = (function () {
       if (ourLive.length && !askNow && !files.length && !RE.insight.test(all)) { liveMsgs.push({ g: g, links: ourLive }); return; }
       if (isTeam(g.from)) { skipped.push([g, 'page team message', true]); return; }
       if (RE.insight.test(all)) { skipped.push([g, 'insight request', true]); return; }
+      if (repostOnly(all)) { skipped.push([g, 'Instagram repost / comment ask (not a post)', true]); return; }
       var notPhrase = hasPhrase(all, W_NOT);
       if (notPhrase && !reqPhrase && !RE.ask.test(all)) { skipped.push([g, 'not a request ("' + notPhrase + '" – Tracker words)', true]); return; }
       var hasAsset = files.length > 0 || otherLinks || links.length > 0;
@@ -1778,10 +1805,18 @@ var SMART = (function () {
         prev.why.push('follow-up message on ' + fmt(t0) + ' merged');
         return;
       }
+      // follow-up of an announcement: the same person announced a campaign with no asset ("assets tomorrow") and now sends
+      // the asset with a short "take it live" and no new brief → the same request (rulebook: a follow-up is not a new request)
+      if (prev && !prev.files.length && !prev.hadLink && t0 - prev.lastTs <= 5 * 86400 && !explicitNew && w <= 10 && (files.length || otherLinks) &&
+          !/\bbrief\b|campaign\s*(name|brief)?\s*[:\-–]/i.test(all)) {
+        prev.msgs = prev.msgs.concat(g.msgs); prev.extraThreads.push(g); prev.lastTs = ts(g.msgs[g.msgs.length - 1]);
+        prev.files = prev.files.concat(files); prev.why.push('asset + "take it live" on ' + fmt(t0) + ' = follow-up of this request (no new brief)');
+        return;
+      }
       if (!hasAsset && RE.slotAsk.test(all) && w <= 15) { skipped.push([g, 'slot ask, no asset', w < 6]); return; }
       if (!hasAsset && !briefWords && w < 5) { skipped.push([g, 'tag / short message', w < 3 || CHATTER_ONLY(all)]); return; }
       // An older-thread style reshare: the only link is one of our own pages' posts + "story" ask
-      var req = { channel: g.channel, page: g.page, from: g.from, msgs: g.msgs.slice(), files: files, extraThreads: [g], first: g.msgs[0], lastTs: ts(g.msgs[g.msgs.length - 1]), why: [] };
+      var req = { channel: g.channel, page: g.page, from: g.from, msgs: g.msgs.slice(), files: files, extraThreads: [g], first: g.msgs[0], lastTs: ts(g.msgs[g.msgs.length - 1]), why: [], hadLink: links.length > 0 || otherLinks };
       req.why.push(files.length ? 'asset shared' : (briefWords ? 'brief / ask words' : 'message with link'));
       if (reqPhrase) req.why.push('"' + reqPhrase + '" – Tracker words');
       // sure = clear ask (asset + ask words, or a known request phrase); the rest is checked by Gemini
@@ -1923,9 +1958,17 @@ var SMART = (function () {
           var byBrand = tok.length ? same.filter(function (o) { var tx = (o.text + ' ' + o.campaign).toLowerCase(); return tok.some(function (w) { return tx.indexOf(w) >= 0; }); }) : [];
           if (byBrand.length === 1) { pick = byBrand[0]; how = 'brand "' + names[c.code] + '" matches the request (paired later)'; }
         }
+        // time alone never decides: a request over a day older than the link needs a matching brand
+        if (pick && t - pick.requestTs > 86400) {
+          var tk = brandTokens(names[c.code]);
+          if (tk.length) {
+            var tx = (pick.text + ' ' + pick.campaign).toLowerCase();
+            if (!tk.some(function (w) { return tx.indexOf(w) >= 0; })) { pick = null; how = ''; }
+          } else how += ' (request over a day old, brand not confirmed – Claude to check)';
+        }
         taken[c.code] = true;
         if (pick) {
-          pick.live = c.url; pick.status = 'Live'; pick.post = fmt(t); pick.sure = true;
+          pick.live = c.url; pick.status = 'Live'; pick.post = fmt(t); pick.sure = !/Claude to check/.test(how);
           if (!pick.deliverable || pick.deliverable === 'Post') pick.deliverable = deliverable(c.kind === 'story' ? 'story' : '', [], c, []);
           pick.why = pick.why.replace('; no live link yet', '') + '; live link posted as a new message by ' + lm.g.from + ' on ' + fmt(t) + ' – ' + how;
         } else {
@@ -2018,7 +2061,7 @@ var SMART = (function () {
     return { requests: out, skipped: skipped, unsure: unsure };
   }
 
-  return { build: build, igCode: igCode, PAGE_TEAM: PAGE_TEAM };
+  return { build: build, igCode: igCode, PAGE_TEAM: PAGE_TEAM, insightNames: insightNames };
 })();
 
 
@@ -2059,6 +2102,9 @@ var WA = (function () {
 
   var MATCH_DAYS = 7;    // Step A: a live link goes to the latest open request of the same page from the last 7 days (WhatsApp links often come 4–5 days later)
   var GROUP_MIN = 20;    // same person's messages within 20 min = one request message
+  // an asset / clip plus an edit instruction is an ask even without "take it live" (rulebook: "Isme Amol wala part katna hai")
+  var EDIT_ASK = /\b(isme|is ?me|isko|iska)\b[^\n]{0,40}\b(katna|kaatna|kaat|cut|nikal|bana|banana|use)\b|\b(cut|trim|clip) (this|the|out|that)\b[^\n]{0,40}\b(part|clip|scene|portion)\b|\b(make|create|bana ?(do|dena)?) (a )?(post|reel|carousel|meme|static)\b|\bkatna hai\b|\btime ?stamp\b/i;
+  var HOLD_WA = /\b(hold|pause|skip( for)?( today| now| this)?|don'?t take|do not take|mat (lena|karna|daalna)|cancel(led)?|drop (it|this)|not needed)\b/i;
 
   // ---------- parsing ----------
   var LINE = /^\[?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?[\s\u202f]*([ap]\.?\s?m\.?)?\]?\s+[-–]?\s*([^:]{1,60}?):\s([\s\S]*)$/i;
@@ -2153,12 +2199,14 @@ var WA = (function () {
       if (isTeam(m.from)) return;
       var rp = phrase(m.text, W_REQ), np = phrase(m.text, W_NOT);
       if (np && !rp && !ASK_HI.test(m.text)) return;                       // known "not a request" wording (Tracker words)
+      if (repostOnly(m.text)) return;                                        // Instagram repost / comment ask: not a post on our page
+      var editAsk = EDIT_ASK.test(m.text);
       // a message that is just a live link of our page (+ the page name) is the answer to an ask, not a new ask
       var own = links(m.text).filter(function (c) { return PAGE_USERS.indexOf(ownerUser(c)) >= 0; });
       if (own.length && clean(m.text.replace(/https?:\/\/\S+/g, ' ')).replace(/\b[\w.]*(memes|ind|standup|texts|mic|mind|journey|graduate_?|club|gram_?)\b/gi, ' ').trim().split(/\s+/).filter(Boolean).length <= 4 && !rp) return;
       var pg = pagesIn(m.text.replace(/https?:\/\/\S*instagram\.com\S*/gi, ' '));   // a page name inside a shared Instagram link is not an ask
       var fromGroup = false;
-      if (!pg.length && groupPages.length === 1 && (/^\W*brief\b|\bbrief\s*[:\-–]|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (today|tomorrow|tonight))\b/i.test(m.text) || LIVE_ASK.test(m.text) || rp)) { pg = groupPages; fromGroup = true; }   // page-specific group: an ask = that page
+      if (!pg.length && groupPages.length === 1 && (/^\W*brief\b|\bbrief\s*[:\-–]|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (today|tomorrow|tonight))\b/i.test(m.text) || LIVE_ASK.test(m.text) || rp || editAsk)) { pg = groupPages; fromGroup = true; }   // page-specific group: an ask = that page
       if (!pg.length) {
         // an ask with no page name ("ye kar dena na live please", "this is approved, please take it live", "For TSV") –
         // kept aside: a live link of our page posted soon after is matched to it
@@ -2179,18 +2227,43 @@ var WA = (function () {
       var story = /\bstor(y|ies)\b/i.test(m.text);
       var ctxText = ctx.join('\n');
       var hasAsset = /<media omitted>|drive\.google|docs\.google|https?:\/\/|\.(pdf|mp4|jpe?g|png)\b/i.test(ctxText) || clean(ctxText).split(' ').length >= 25;
-      var askWords = ASK_HI.test(ctxText) || !!rp;
+      var askWords = ASK_HI.test(ctxText) || !!rp || (editAsk && /https?:|<media omitted>/i.test(ctxText));
       if (!askWords && phrase(ctxText, W_NOT)) return;   // part of a "not a request" message (Tracker words)
       if (!hasAsset && !askWords) return;          // only talking about the page
       var broadcast = pg.length >= 4;              // a list of many pages: rows only for pages that go live
       pg.forEach(function (p) {
         // same person + same page within 20 min → same request
         var prev = reqs.filter(function (r) { return r.page === p && r.from === m.from && m.t - r.lastT <= GROUP_MIN * 60; })[0];
-        if (prev) { prev.lastT = m.t; prev.t = m.t; prev.texts.push(m.text); if (story) prev.story = true; return; }
+        // the same person talking about the same ask later that day, with no new asset or brief ("1st whitelist then will take live") = same request
+        if (!prev && !/<media omitted>|https?:\/\/|\bbrief\b/i.test(m.text) && !editAsk)
+          prev = reqs.filter(function (r) { return r.page === p && r.from === m.from && !r.link && m.t - r.lastT <= 6 * 3600; }).pop();
+        if (prev) { prev.lastT = m.t; prev.texts.push(m.text); if (story) prev.story = true; return; }   // request time stays the first message of the ask
         reqs.push({ page: p, from: m.from, t: m.t, lastT: m.t, texts: ctx.slice(), story: story, links: [], why: (fromGroup ? ['no page named; page from the group name'] : []).concat(rp ? ['"' + rp + '" – Tracker words'] : []), broadcast: broadcast,
           sure: !fromGroup && !broadcast && (askWords || !!rp) && !/\?\s*$/.test(clean(m.text)) }); 
       });
     });
+
+    // 1b) hold / skip / cancel from the requester's side (rulebook "Status": same in WhatsApp as in Slack).
+    //     In the page's own group the page need not be named; elsewhere the message must name the page.
+    reqs.forEach(function (r) {
+      msgs.forEach(function (m) {
+        if (m.t <= r.lastT || m.t - r.t > 3 * 86400 || isTeam(m.from)) return;
+        if (m.from !== r.from && pagesIn(m.text).indexOf(r.page) < 0) return;
+        var t = m.text;
+        if (!HOLD_WA.test(t)) return;
+        if (pagesIn(t).indexOf(r.page) < 0 && !/meme pages/i.test(t) && !(groupPages.length === 1 && groupPages[0] === r.page && m.from === r.from)) return;
+        if (r.statusAt && r.statusAt > m.t) return;
+        r.status = /\b(cancel|drop|not needed|don'?t take|do not take|mat )/i.test(t) ? 'Cancelled' : 'On hold'; r.statusAt = m.t;
+        r.why.push(r.status.toLowerCase() + ' by ' + who(m.from) + ': "' + clean(t).slice(0, 60) + '"');
+      });
+    });
+    var linkNames = opts.linkNames || {};
+    var brandOk = function (r, c) {
+      var nm = String(linkNames[c.code] || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(campaign|amplification|post|reel|story|wldd|india|indian|memes|launch|brand)$/.test(w); });
+      if (!nm.length) return null;                       // brand unknown
+      var tx = r.texts.join(' ').toLowerCase();
+      return nm.some(function (w) { return tx.indexOf(w) >= 0; });
+    };
 
     // 2) live links of our pages → earliest open request of that page
     var out = [];
@@ -2212,6 +2285,15 @@ var WA = (function () {
         // the most recent open request made before the post; one made just after it (≤1 h) only if there is none before
         var before = open.filter(function (x) { return x.t <= postT; });
         var r = before.length ? before[before.length - 1] : open[open.length - 1];
+        // time alone never decides: a request over a day older than the post must match its brand
+        if (r && postT - r.t > 86400) {
+          var ok = brandOk(r, c);
+          if (ok === false) {
+            var alt = open.filter(function (x) { return x !== r && brandOk(x, c) === true; });
+            r = alt.length ? alt[alt.length - 1] : null;
+            if (!r) { out.push({ page: owner, from: '', t: 0, liveAt: postT, link: c, texts: [], why: ['live link of our page; the open request before it is for a different brand – Claude to check'], orphan: true, poster: m.from }); return; }
+          } else if (ok === null) { r.sure = false; r.why.push('request over a day older than the link, brand not confirmed – Claude to check'); }
+        }
         // Step B: nothing in 7 days → an open request of that page from this month or the previous month,
         // only when exactly one fits; marked for Claude to check
         if (!r) {
@@ -2236,7 +2318,7 @@ var WA = (function () {
       msgs.forEach(function (m) {
         if (m.t < r.t || m.t - r.t > 3 * 86400 || isTeam(m.from)) return;
         var t = m.text;
-        if (/\b(skip(ping)?|cancel(led)?|drop|don'?t take|hold)\b/i.test(t) && (pagesIn(t).indexOf(r.page) >= 0 || /meme pages/i.test(t))) {
+        if (!r.status && /\b(skip(ping)?|cancel(led)?|drop|don'?t take|hold)\b/i.test(t) && (pagesIn(t).indexOf(r.page) >= 0 || /meme pages/i.test(t))) {
           r.status = /hold/i.test(t) ? 'On hold' : 'Cancelled'; r.why.push(r.status.toLowerCase() + ': "' + clean(t).slice(0, 60) + '"');
         }
       });
@@ -2251,7 +2333,7 @@ var WA = (function () {
         request: r.t ? fmt(r.t) : '',
         post: r.liveAt ? fmt(r.liveAt) : '',
         page: r.page,
-        campaign: nameFromText(r.texts) || 'Not named',
+        campaign: cleanName(nameFromText(r.texts) || (r.link && linkNames[r.link.code]) || ''),
         deliverable: deliv,
         live: link ? link.url : '',
         status: link ? 'Live' : (r.status || 'Pending'),
@@ -2594,6 +2676,18 @@ function updateFromGitHub_(force) {
   return text;
 }
 
+// Campaign names (rulebook "Filling each field"): no links, no "Post link …" tails, no generic words alone.
+function cleanName(n) {
+  let x = String(n || '').replace(/\s*[-–:]?\s*post link\b[\s\S]*$/i, '').replace(/https?:\/\/\S+/g, ' ').replace(/[*_]/g, '').replace(/\s+/g, ' ').replace(/[\s\-–:|]+$/, '').trim();
+  if (!x || /^(ad|ads|brief|new brief|campaign|post|reel|story|carousel|not named|na|n\/a)$/i.test(x) || x.length < 2) return 'Not named';
+  return x.slice(0, 90);
+}
+// Rulebook "What counts as a request": asking for Instagram's own Repost button or for comments is not a post on our page.
+// Judged on the whole message: a story / post / take-live ask in the same message still makes it a request.
+const REPOST_ONLY = /\b(re-?post(ing)?|comment(s)?\s+(on|karo|kar ?do|karke|from)|please comment|pls comment)\b/i;
+const REAL_ASK = /\b(stor(y|ies)|take (this|it)? ?live|post (this|it)\b|please post|pls post|kar ?(do|dena) live|reshare|re-share|meme dump|carousel|reel\b)/i;
+function repostOnly(t) { t = String(t || ''); return REPOST_ONLY.test(t) && !REAL_ASK.test(t.replace(/re-?post/ig, ' ')); }
+
 function afterUpdate() {
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'afterUpdate') ScriptApp.deleteTrigger(t); });
   return guard('afterUpdate', () => { testHook_(); });
@@ -2611,15 +2705,15 @@ const TEST = {
   ],
   FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
   CONTEXT_FROM: '2026-11-01', CONTEXT_TO: '2026-12-21',   // chat shown: the previous month before, a week after (late links, statuses)
-  GEMINI_AT: '2026-12-23T03:20:00+05:30',        // user: run now (right after the chat + Output 1)
+  GEMINI_AT: '2026-12-23T03:50:00+05:30',        // run right after the chat + Output 1
   MODELS: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'],
 };
 const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by', 'Where', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Why'];
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (!p.getProperty('TEST2_PREP')) {
-    p.setProperty('TEST2_PREP', String(Date.now()));
+  if (!p.getProperty('TEST3_PREP')) {
+    p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
     ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
     const at = new Date(TEST.GEMINI_AT);
@@ -2664,10 +2758,14 @@ function testChat_(pg) {
   const wsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WA_TAB);
   const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => inC(Number(r[6]))) : [];
   const groups = {};
-  wa.forEach(r => { if (pg.group.test(String(r[2])) || pg.words.test(String(r[4])) || ownsLink(String(r[4]) + ' ' + String(r[5]))) (groups[r[2]] = groups[r[2]] || []).push(r); });
+  // the page's own groups, and EVERY message of any shared group that mentions the page or links to its posts in the window
+  // (rulebook "Testing the three outputs": Shanu's plain briefs in Rahul DP Campaign name no page)
+  const shared = {};
+  wa.forEach(r => { if (!pg.group.test(String(r[2])) && (pg.words.test(String(r[4])) || ownsLink(String(r[4]) + ' ' + String(r[5])))) shared[r[2]] = true; });
+  wa.forEach(r => { if (pg.group.test(String(r[2])) || shared[r[2]]) (groups[r[2]] = groups[r[2]] || []).push(r); });
   Object.keys(groups).forEach(g => {
     const own = pg.group.test(g);
-    chat.push('', '=== WHATSAPP GROUP "' + g + '"' + (own ? ' (group of this page)' : ' (only messages naming this page or linking to its posts)') + ' ===');
+    chat.push('', '=== WHATSAPP GROUP "' + g + '"' + (own ? ' (group of this page)' : ' (shared group – all messages)') + ' ===');
     groups[g].sort((a, b) => Number(a[6]) - Number(b[6])).forEach(r => {
       const who = WA_NAMES[String(r[3])] || String(r[3]);
       chat.push('[' + fmt(Number(r[6])) + '] ' + who + ': ' + String(r[4]).replace(/\s+/g, ' ').slice(0, 800));
@@ -2721,7 +2819,8 @@ function testGemini_() {
   const E = testEpochs_();
   const weeks = [['2026-12-01', '2026-12-07'], ['2026-12-08', '2026-12-14']];
   const jobs = []; TEST.PAGES.forEach((pg, i) => weeks.forEach((w, j) => jobs.push({ pg: i, w: w })));
-  let k = Number(p.getProperty('TEST2_GEM_K') || 0);
+  if (!p.getProperty('TEST3_PREP')) return;   // the chat + Output 1 come first
+  let k = Number(p.getProperty('TEST3_GEM_K') || 0);
   if (k >= jobs.length) return;
   const job = jobs[k], pg = TEST.PAGES[job.pg];
   const c = testChat_(pg);
@@ -2753,8 +2852,8 @@ function testGemini_() {
   }
   const sec = (Date.now() - t0) / 1000;
   if (!list) {
-    const fails = Number(p.getProperty('TEST2_GEM_FAIL') || 0) + 1;
-    p.setProperty('TEST2_GEM_FAIL', String(fails));
+    const fails = Number(p.getProperty('TEST3_GEM_FAIL') || 0) + 1;
+    p.setProperty('TEST3_GEM_FAIL', String(fails));
     if (fails <= 6) { ScriptApp.newTrigger('testGemini').timeBased().after(5 * 60 * 1000).create(); return; }   // busy: try again in 5 min
     stats.appendRow(['Output 3 – part ' + (k + 1), pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', '', 0, 'FAILED: ' + tried.join(', ')]);
   } else {
@@ -2762,8 +2861,8 @@ function testGemini_() {
     if (rows.length) out.getRange(out.getLastRow() + 1, 1, rows.length, T_HEAD.length).setValues(rows);
     stats.appendRow(['Output 3 – part ' + (k + 1), 'Gemini ' + used + ' · ' + pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', usage.in + ' in + ' + usage.out + ' out', rows.length, tried.length ? 'busy first: ' + tried.join(', ') : '']);
   }
-  p.setProperty('TEST2_GEM_K', String(k + 1));
-  p.deleteProperty('TEST2_GEM_FAIL');
+  p.setProperty('TEST3_GEM_K', String(k + 1));
+  p.deleteProperty('TEST3_GEM_FAIL');
   if (k + 1 < jobs.length) ScriptApp.newTrigger('testGemini').timeBased().after(70 * 1000).create();
   else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini test done (Output 3). Tell Claude "gemini done" for the comparison.' }); } catch (e) {}
 }
