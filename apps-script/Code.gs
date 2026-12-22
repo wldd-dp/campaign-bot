@@ -1341,7 +1341,8 @@ var LEARN = (function () {
       if (!o.live && a.status && a.status !== d.status) out.push({ f: 'status', t: 'Status: ' + d.status + ' → ' + a.status });
       if (!noName(a.campaign) && !same(a.campaign, d.campaign === 'Not named' ? '' : d.campaign)) out.push({ f: 'campaign', t: 'Campaign: ' + (d.campaign || 'Not named') + ' → ' + a.campaign });
     }
-    if (a.missing && !/^(none|no|empty|n\/a|-)\.?$/i.test(String(a.missing).trim())) out.push({ f: 'missing', t: 'AI says a row is missing: ' + String(a.missing).slice(0, 150) });
+    var storyRow = (d.deliverable === 'Story' || (o.others || []).some(function (x) { return x.split(' | ').indexOf('Story') >= 0; })) && /stor(y|ies)/i.test(String(a.missing || ''));
+    if (a.missing && !storyRow && !/^(none|no|empty|n\/a|-)\.?$/i.test(String(a.missing).trim())) out.push({ f: 'missing', t: 'AI says a row is missing: ' + String(a.missing).slice(0, 150) });
     return out;
   }
   function noName(x) { return /^\s*(not named|none|n\/a|unknown|-)?\s*$/i.test(String(x || '')); }
@@ -1672,6 +1673,13 @@ var SMART = (function () {
     if (/\s(x|X|×|–)\s/.test(first) && first.length <= 90 && !/@/.test(first)) return first;
     var f = (files || []).filter(function (x) { return /brief|campaign|amplification| x /i.test(x); })[0];
     if (f) return f.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\s*\[[^\]]*\]/, '').replace(/(\s*\(\d+\))+$/, '').replace(/\s_\s/g, ' – ').trim().slice(0, 80);
+    // last resort: the brand hashtags of the ask ("#Ather #Rizta" → "Ather Rizta")
+    var tags = [];
+    all.replace(/(?:^|\s)#([A-Za-z][A-Za-z0-9]{2,30})(?![\w-])/g, function (x, h) {
+      if (!/^(ad|ads|collab|paid|meme|memes|viral|trending|reel|reels|story|post|live|today|india|explore|fyp|foryou|instagram|partnership|sponsored|promo)$/i.test(h) && tags.indexOf(h) < 0) tags.push(h);
+      return x;
+    });
+    if (tags.length) return tags.slice(0, 2).join(' ');
     return '';
   }
 
