@@ -118,6 +118,34 @@ Use the first rule that gives an answer:
 
 A request in one page’s channel that names another page belongs to the page named, and it is counted once (where it was finally asked).
 
+**Two teams.** The **campaign team** (anyone: Shanu, Smayra, Pradheeksha, Sid, Rajdeep, Gamana…) sends the requests. The **page team** posts them and answers for their pages. A page-team member is never the requester.
+
+**Page team** (who answers for which page, 99% of the time; not a hard rule). Ritik is on every page, so his name never decides the page.
+
+| Page | Page team |
+| --- | --- |
+| theindianmemes | Supriya, Shivalika |
+| sarcaxmic | Shivalika, Aryan |
+| *relatablegram* | Ritik |
+| indiansavagetexts | Aaditya |
+| freshindianmemes, sarcaxmind, tandoorimemes, totalchutzpa | Kratika |
+| unemployed.graduate\_ | Khushi Chanchal (same person, either name) |
+| indian.standup | Aryan |
+| thedopeindian | Khushi Chanchal |
+| news.parody | Priyanka |
+| jhalla.wallah | Shivalika |
+| theinternet.club | Ayush |
+| sarcastic.ind | Chanda, Yash |
+| reelyflix | Ritik |
+| the.startupjourney | Pratiksha |
+
+**Using the page team when no page is named** (mostly shared WhatsApp groups like Rahul DP Campaign):
+
+- An ask belongs to the pages of the page-team member it **tags**; if nobody is tagged, to the pages of the page-team member who **answers** it (“Ji”, “on it”). (Example: Shanu, 4 Dec 11:31 AM, “Ye kar dena na live please”, answered by Chanda = sarcastic.ind, not theindianmemes; 11:36 AM “@Shivalika this is approved, please take it live” = Shivalika’s pages.)
+- The page-team member who **posts** the link narrows it further: a link posted by Shivalika goes to an ask for her pages.
+- **“Schedule kar dena” + mandates or hashtags + an asset, tagged to a page admin, is a request.** (Example: Shanu, 4 Dec 9:20 PM, Angel One mandates #TheSoundOfAngelOne + “ye subha ke liye schedule kar dena” to Shivalika → link DgkX\_7\_k0NA on 5 Dec.)
+- A link to one of our pages’ **profiles** (instagram.com/theindianmemes) names that page, just like writing its name.
+
 ## Matching live links to requests
 
 **One live link = one campaign = one row.** There are never two campaigns in one post. If two rows share a link, they are merged into one.
@@ -318,5 +346,6 @@ Every rule in this rulebook is now in the Smart tracker’s code, but these were
 | 10 | The AI checks in batches: up to 12 items per call, at most every 2 hours (sooner if 12 are waiting) | How the tracker works |
 | 11 | Test chat includes all of shared groups like Rahul DP Campaign | Testing the three outputs |
 | – | Slack link matching Step A / Step B | Matching live links |
+| 12 | Page team: unnamed asks go to the tagged or answering admin’s pages; “schedule kar dena” + mandates is an ask; profile links name the page | Deciding the page |
 
 **Data still missing:** the TSI WhatsApp group has never been uploaded, and Rahul DP Campaign is uploaded only up to 17 Dec. WhatsApp is only as current as the last upload.
