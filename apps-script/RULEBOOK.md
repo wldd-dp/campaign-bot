@@ -82,6 +82,7 @@ The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is
 - Every page named in one brief is its own request (“Pages: theindianmemes, sarcaxmic, indiansavagetexts” = 3 requests).
 - Post + story asked together = 2 requests.
 - Different briefs from the same person back to back = separate requests.
+- **A follow-up is not a new request.** When the same person, in the same channel or group, a few days after a brief or campaign announcement, sends "please take it live" (with or without the asset) and **no new brief**, it belongs to the earlier request: one row, request time = the earlier message. (Example: Prabhleen's 3 Dec Mahindra Kabira announcement + her 6 Dec "please take it live" = one request.) A new brief, a different brand or a different asset is still a new request.
 - A request that never went live, was put on hold or was dropped still counts.
 - A live link of our page with no ask found is still a campaign: it gets a row, and the ask is looked for (own thread first).
 
