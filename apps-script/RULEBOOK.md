@@ -46,7 +46,7 @@ Messages flow in from Slack (live) and WhatsApp (uploads) into the bot sheet. Th
 | Log every Slack message and thread reply | Bot | Instantly | Free |
 | Log WhatsApp | Bot | When you upload a chat export | Free |
 | Draft requests, links, status | Smart tracker | On every new message | Free |
-| Second opinion | AI (Gemini 3.8 / 3.6 / 3 Flash, then Flash Lite) | In batches | Free |
+| Second opinion | AI (Gemini 3.8 / 3.6 / 3 Flash) | In batches | Free |
 | Add rows to the dashboard | Bot | Minutes after a message | Free |
 | Review, fix, RCA, teach | Claude | 11:13 AM, 3:13 PM, 7:13 PM, 11:13 PM | Your Claude limit |
 | Portal cards and names | Claude, on your laptop | Once a day (2–11 PM) | Your Claude limit |

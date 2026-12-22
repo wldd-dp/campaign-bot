@@ -1148,15 +1148,13 @@ var LEARN = (function () {
   }
   function saveUsage(u) { PropertiesService.getScriptProperties().setProperty('GEMINI_USE', JSON.stringify(u)); }
 
-  // Gemini only (user's choice, 23 Dec 2026): Flash models first, Flash Lite only when their 20-a-day limits are used up.
+  // Gemini only (user's choice, 23 Dec 2026): the 3 Flash models only (20 a day each); past that, rows wait for Claude ("Needs check").
   // Free models, best first. Each has its own limits (AI Studio → Rate limit): rpm = per minute, rpd = per day.
   // Failed tries count towards the limit too, so a busy model is not retried – the next model is used.
   var MODEL_LIST = [
     { id: 'gemini-3.8-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
-    { id: 'gemini-3.5-flash-lite', rpm: 15, rpd: 500 },
-    { id: 'gemini-3.1-flash-lite', rpm: 15, rpd: 500 },
   ];
   var lastCall = {};
   function dayState() {
@@ -2482,7 +2480,6 @@ function threeWay_() {
   };
   const chain = [
     ['Gemini 3.8 Flash', () => gem('gemini-3.8-flash')], ['Gemini 3.6 Flash', () => gem('gemini-3.6-flash')], ['Gemini 3 Flash', () => gem('gemini-3-flash-preview')],
-    ['Gemini 3.5 Flash Lite', () => gem('gemini-3.5-flash-lite')], ['Gemini 3.1 Flash Lite', () => gem('gemini-3.1-flash-lite')],
   ];
   let n2 = 'failed', used = '', aiSec = 0, aiWaste = 0;
   for (let k = 0; k < chain.length; k++) {
