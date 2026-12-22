@@ -300,24 +300,23 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 - The window: every request made in the period, plus every link that went live in the period even if its request was earlier (this month or the previous month).
 - For each output record the time taken and the tokens used. The standard is every request and link found by any output, checked against the actual messages.
 
-## Not in the code yet (as of 23 Dec)
+## Code status (as of 23 Dec, night)
 
-These rules are in this rulebook but the Smart tracker’s code does not follow them yet. Until it does, Claude’s check catches them.
+Every rule in this rulebook is now in the Smart tracker’s code, but these were added on 23 Dec and are **still being tested** on the 1–14 Dec test and on new messages. Claude’s check catches anything they get wrong.
 
 | # | Rule | Where in this rulebook |
 | --- | --- | --- |
 | 1 | WhatsApp: an asset or reel link plus an edit instruction is a request | What counts as a request |
-| 2 | WhatsApp: hold, skip and cancel words change the status | Status |
-| 3 | Time alone never decides a link; brand must match when the request is over a day old | Matching live links |
+| 2 | WhatsApp: hold, skip and cancel words change the status (checked before links are matched) | Status |
+| 3 | Time alone never decides a link; brand must match when the request is over a day old (Slack and WhatsApp) | Matching live links |
 | 4 | Instagram repost and comment asks are not requests | What counts as a request |
-| 5 | A follow-up “take it live” with no new brief is the same request | What counts as a request |
+| 5 | A follow-up “take it live” with no new brief is the same request (announcement + asset later; same person later the same day) | What counts as a request |
 | 6 | Request time is the ask, not a later message | Filling each field |
 | 7 | Clean campaign names, in the order portal → insight request → brief → Not named | Filling each field |
-| 8 | Post type only from Instagram, never “Carousel” by default | Filling each field |
+| 8 | Post type only from Instagram (already in the code: the Instagram type replaces the guess once the link is checked) | Filling each field |
 | 9 | A story’s post time from the story id | Filling each field |
-| 10 | The AI checks in batches, a few times a day | How the tracker works |
+| 10 | The AI checks in batches: up to 12 items per call, at most every 2 hours (sooner if 12 are waiting) | How the tracker works |
 | 11 | Test chat includes all of shared groups like Rahul DP Campaign | Testing the three outputs |
-
-The Slack link matching (Step A / Step B) is in the code since 23 Dec and still needs a few real days to be proven.
+| – | Slack link matching Step A / Step B | Matching live links |
 
 **Data still missing:** the TSI WhatsApp group has never been uploaded, and Rahul DP Campaign is uploaded only up to 17 Dec. WhatsApp is only as current as the last upload.
