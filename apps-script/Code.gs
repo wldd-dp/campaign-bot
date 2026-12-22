@@ -2537,7 +2537,10 @@ function setup() {
   Logger.log(updateFromGitHub_(true));
 }
 
-function updateFromGitHub() { return guard('updateFromGitHub', () => updateFromGitHub_(false)); }
+function updateFromGitHub() {
+  try { guard('testHook', testHook_); } catch (e) {}   // one-time jobs, run by the newest code each hour (idempotent)
+  return guard('updateFromGitHub', () => updateFromGitHub_(false));
+}
 function updateFromGitHub_(force) {
   const p = PropertiesService.getScriptProperties();
   const token = CONFIG.GITHUB_TOKEN;
