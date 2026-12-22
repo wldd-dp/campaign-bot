@@ -2206,7 +2206,7 @@ var WA = (function () {
       if (own.length && clean(m.text.replace(/https?:\/\/\S+/g, ' ')).replace(/\b[\w.]*(memes|ind|standup|texts|mic|mind|journey|graduate_?|club|gram_?)\b/gi, ' ').trim().split(/\s+/).filter(Boolean).length <= 4 && !rp) return;
       var pg = pagesIn(m.text.replace(/https?:\/\/\S*instagram\.com\S*/gi, ' '));   // a page name inside a shared Instagram link is not an ask
       var fromGroup = false;
-      if (!pg.length && groupPages.length === 1 && (/^\W*brief\b|\bbrief\s*[:\-–]|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (today|tomorrow|tonight))\b/i.test(m.text) || LIVE_ASK.test(m.text) || rp || editAsk)) { pg = groupPages; fromGroup = true; }   // page-specific group: an ask = that page
+      if (!pg.length && groupPages.length === 1 && (/^\W*brief\b|\bbrief\s*[:\-–]|\bnew\s*bri?e?f\b|\b(take (this|it) live|please post (this|it)|pls post (this|it)|go live (is )?(today|tomorrow|tonight))\b/i.test(m.text) || LIVE_ASK.test(m.text) || rp || editAsk)) { pg = groupPages; fromGroup = true; }   // page-specific group: an ask = that page
       if (!pg.length) {
         // an ask with no page name ("ye kar dena na live please", "this is approved, please take it live", "For TSV") –
         // kept aside: a live link of our page posted soon after is matched to it
@@ -2712,6 +2712,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '2') { p.setProperty('TEST_O1_VER', '2'); testOutput1_(); }
   if (!p.getProperty('TEST3_PREP')) {
     p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
@@ -2806,6 +2807,23 @@ function testPrep_() {
   ['Output 2 – Claude', 'Output 3 – Gemini'].forEach(x => fresh(x, T_HEAD));
   const sh1 = ss.getSheetByName('Sheet1'); if (sh1 && ss.getSheets().length > 1) ss.deleteSheet(sh1);
   try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test sheet ready: chat (' + Object.keys(n).map(k => k + ' ' + n[k]).join(', ') + ' messages) and Output 1 (Smart tracker, ' + v.length + ' rows). Gemini runs at 1:40 PM. Tell Claude "test chat ready".' }); } catch (e) {}
+}
+
+// Output 1 again (after a tracker fix), leaving the chat, Output 2 and Output 3 as they are.
+function testOutput1() { return guard('testOutput1', testOutput1_); }
+function testOutput1_() {
+  RUN_START = Date.now();
+  const ss = SpreadsheetApp.openById(TEST.SHEET_ID), E = testEpochs_();
+  const t1 = Date.now(), d = draftRows(true), sec = (Date.now() - t1) / 1000;
+  const pages = TEST.PAGES.map(x => x.page), ig = igCache().map;
+  const postT = o => { const c = String(o.live || '').match(/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/); if (c && ig[c[1]] && ig[c[1]].epoch) return ig[c[1]].epoch; return o.post ? istEpoch(String(o.post).replace(/^'/, '').replace(/\n/, ' ')) : 0; };
+  const inW = t => t >= E.from && t < E.to;
+  const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' && (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
+  const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
+    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300)]);
+  const s1 = ss.getSheetByName('Output 1 – Smart tracker'); s1.clearContents(); s1.getRange(1, 1, 1, T_HEAD.length).setValues([T_HEAD]);
+  if (v.length) s1.getRange(2, 1, v.length, T_HEAD.length).setValues(v);
+  const st = ss.getSheetByName('Run stats'); st.getRange(2, 3, 1, 3).setValues([[sec.toFixed(1) + ' s', '0', v.length]]);
 }
 
 // Output 3: Gemini, 4 calls (2 pages × 2 weeks). Each call sees the page's whole chat + the rulebook,
