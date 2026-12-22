@@ -1184,6 +1184,7 @@ var LEARN = (function () {
     { id: 'gemini-3.6-flash', rpm: 5, rpd: 20 },
     { id: 'gemini-3-flash', rpm: 5, rpd: 20 },
     { id: 'cf-deepseek-v4-flash', cf: '@cf/deepseek-ai/deepseek-v4-flash-0731', rpm: 20, rpd: 60 },   // Cloudflare's free AI, through the bot
+    { id: 'nvidia', nv: true, rpm: 30, rpd: 300 },            // NVIDIA's free models; used only when NVIDIA_KEY is set (Project Settings → Script properties)
     { id: 'gemini-3.5-flash-lite', rpm: 15, rpd: 500 },
     { id: 'gemini-3.1-flash-lite', rpm: 15, rpd: 500 },
     { id: 'gemma-4-31b-it', rpm: 30, rpd: 14400 },
@@ -1214,57 +1215,105 @@ var LEARN = (function () {
   }
   function saveDay(st) { PropertiesService.getScriptProperties().setProperty('GEMINI_MODELS', JSON.stringify(st)); }
 
-  function ask(prompt) {
+  // NVIDIA (build.nvidia.com): the key is kept in Script properties, so pasting new code never removes it.
+  function nvKey() { return PropertiesService.getScriptProperties().getProperty('NVIDIA_KEY') || ''; }
+  // best Nemotron model in NVIDIA's own list (or the one in the NVIDIA_MODEL property); looked up once a day
+  function nvModel(st) {
+    var own = PropertiesService.getScriptProperties().getProperty('NVIDIA_MODEL');
+    if (own) return own;
+    if (st.nvModel) return st.nvModel;
+    var r = UrlFetchApp.fetch('https://integrate.api.nvidia.com/v1/models', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + nvKey() } });
+    if (r.getResponseCode() !== 200) return '';
+    var ids = (JSON.parse(r.getContentText()).data || []).map(function (x) { return String(x.id); })
+      .filter(function (x) { return /nemotron/i.test(x) && !/embed|rerank|reward|guard|safety|vl\b|vision|parse|retriev|ocr|speech|voice/i.test(x); });
+    var rank = function (x) { return (/ultra/i.test(x) ? 300 : /super/i.test(x) ? 400 : /nano/i.test(x) ? 100 : 50) + Number((/nemotron-(\d+)(?!\d*b)/i.exec(x) || [0, 0])[1]) * 10; };
+    ids.sort(function (x, y) { return rank(y) - rank(x); });
+    return (st.nvModel = ids[0] || '');
+  }
+  function post(url, body, headers) {
+    var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: headers || {}, payload: JSON.stringify(body) });
+    return { code: r.getResponseCode(), body: r.getContentText() };
+  }
+
+  // Asks the best model that is free right now. only = test just this model (testModels).
+  // Every failure is remembered in st.err, so testModels can show why a model was skipped.
+  function ask(prompt, only) {
     var st = dayState(), busy = '';
+    st.err = st.err || {}; st.until = st.until || {};
     try {
       for (var i = 0; i < MODEL_LIST.length; i++) {
         var m = MODEL_LIST[i];
-        if (st.out[m.id] || st.gone[m.id] || (st.used[m.id] || 0) >= m.rpd) continue;   // used up today / not available
+        if (only && m.id !== only) continue;
+        if (m.nv && !nvKey()) { st.err[m.id] = 'no NVIDIA_KEY in Script properties'; continue; }
+        if (!only && (st.out[m.id] || (st.used[m.id] || 0) >= m.rpd || (st.until[m.id] || 0) > Date.now())) continue;   // used up today / failed a short while ago
         // stay under the per-minute limit (+1 s spare)
         var gap = Math.ceil(60000 / m.rpm) + 1000, wait = (lastCall[m.id] || 0) + gap - Date.now();
         if (wait > 0) Utilities.sleep(wait);
         lastCall[m.id] = Date.now();
         st.used[m.id] = (st.used[m.id] || 0) + 1;
-        var res, code, body;
-        if (m.cf) {
-          res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-            payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt }) });
-          code = res.getResponseCode(); body = res.getContentText();
-        } else {
-          // Google's exact model name can carry "-preview" / "-latest": try the variants once, remember the one that works
-          st.idOf = st.idOf || {};
-          var names = st.idOf[m.id] ? [st.idOf[m.id]] : [m.id, m.id + '-preview', m.id + '-latest'];
-          for (var v = 0; v < names.length; v++) {
-            res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + names[v] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-              method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-              payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-            });
-            code = res.getResponseCode(); body = res.getContentText();
-            if (!(code === 404 || (code === 400 && /not found|not supported|invalid model/i.test(body)))) { st.idOf[m.id] = names[v]; break; }
+        var r = null, txt = '', name = m.id;
+        var fail = function (why, minutes) { st.err[m.id] = String(why).slice(0, 250); if (minutes) st.until[m.id] = Date.now() + minutes * 60000; };
+        try {
+          if (m.cf) {
+            r = post(CONFIG.WORKER_URL + '/ai', { secret: CONFIG.SHARED_SECRET, model: m.cf, prompt: prompt });
+            if (r.code === 401) { fail(/bad signature/i.test(r.body) ? 'the Cloudflare bot is an old version without /ai – deploy it again' : 'SHARED_SECRET in Cloudflare and in Code.gs are different', 60); continue; }
+            if (r.code === 429) { st.out[m.id] = 1; fail('free daily limit used: ' + r.body); continue; }
+            if (r.code !== 200) { fail(r.code + ': ' + r.body, 15); if (r.code >= 500) busy = m.id + ' busy'; continue; }
+            txt = (JSON.parse(r.body) || {}).text;
+          } else if (m.nv) {
+            var nm = nvModel(st);
+            if (!nm) { fail('no Nemotron model found for this key', 60); continue; }
+            name = nm;
+            r = post('https://integrate.api.nvidia.com/v1/chat/completions', { model: nm, temperature: 0, max_tokens: 3000,
+              messages: [{ role: 'system', content: 'Reply with one JSON object only, no other text.' }, { role: 'user', content: prompt }] }, { Authorization: 'Bearer ' + nvKey() });
+            if (r.code === 429) { fail('per-minute limit', 2); busy = m.id + ' per-minute limit'; continue; }
+            if (r.code !== 200) { fail(r.code + ': ' + r.body, r.code >= 500 ? 15 : 60); if (r.code >= 500) busy = m.id + ' busy'; continue; }
+            var ch = (JSON.parse(r.body).choices || [])[0];
+            txt = ch && ch.message && ch.message.content || '';
+          } else {
+            // Google's exact model name can carry "-preview" / "-latest": try the variants once, remember the one that works
+            st.idOf = st.idOf || {};
+            var names = st.idOf[m.id] ? [st.idOf[m.id]] : [m.id, m.id + '-preview', m.id + '-latest'], none = false;
+            for (var v = 0; v < names.length; v++) {
+              r = post('https://generativelanguage.googleapis.com/v1beta/models/' + names[v] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY),
+                { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } });
+              none = r.code === 404 || (r.code === 400 && /not found|not supported|invalid model/i.test(r.body));
+              if (!none) { st.idOf[m.id] = names[v]; break; }
+            }
+            if (none) { st.used[m.id]--; fail('model name not available on this key', 360); continue; }
+            if (r.code === 429) {
+              if (/per.?day|PerDay|daily/i.test(r.body)) { st.out[m.id] = 1; fail('free daily limit used (new limit at midnight Pacific = afternoon in India)'); }
+              else { busy = m.id + ' per-minute limit'; fail('per-minute limit', 2); }
+              continue;
+            }
+            if (r.code === 503 || r.code === 500) { busy = m.id + ' busy'; fail('Google says the model is overloaded (' + r.code + ')', 5); continue; }
+            if (r.code !== 200) { fail(r.code + ': ' + r.body, 60); if (only) continue; throw new Error('Gemini ' + r.code + ' (' + m.id + '): ' + r.body.slice(0, 200)); }
+            var j = JSON.parse(r.body);
+            txt = j.candidates && j.candidates[0] && j.candidates[0].content && (j.candidates[0].content.parts || []).map(function (x) { return x.text || ''; }).join('');
           }
+        } catch (e) {
+          if (/^Error: Gemini \d/.test(String(e))) throw e;
+          fail('call failed: ' + e, 15); busy = m.id + ' busy'; continue;
         }
-        if (m.cf) {
-          if (code === 401 || code === 404) { st.gone[m.id] = 1; continue; }            // bot not updated yet / secret mismatch
-          if (code === 429) { st.out[m.id] = 1; continue; }                             // Cloudflare's free daily allowance used up
-          if (code !== 200) { busy = m.id + ' busy'; continue; }
-          var cj = {}; try { cj = JSON.parse(body); } catch (e) {}
-          var cout = parseJson(cj.text);
-          if (cout) cout._model = m.id;
-          return cout;
-        }
-        if (code === 404 || (code === 400 && /not found|not supported|invalid model/i.test(body))) { st.gone[m.id] = 1; st.used[m.id]--; continue; }   // name not available
-        if (code === 429) { if (/per.?day|PerDay|daily/i.test(body)) st.out[m.id] = 1; else busy = m.id + ' per-minute limit'; continue; }
-        if (code === 503 || code === 500) { busy = m.id + ' busy'; continue; }
-        if (code !== 200) throw new Error('Gemini ' + code + ' (' + m.id + '): ' + body.slice(0, 200));
-        var j = JSON.parse(body);
-        var txt = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
         var out = parseJson(txt);
-        if (out) out._model = m.id;
+        if (!out) { fail('answer was not JSON: ' + String(txt).slice(0, 120)); busy = m.id + ' busy'; continue; }    // unreadable answer → next model
+        delete st.err[m.id]; delete st.until[m.id];
+        out._model = name;
         return out;
       }
     } finally { saveDay(st); }
+    if (only) return null;
     if (!busy) return { limit: true };          // every model's free daily quota used up
     throw new Error('Gemini busy (' + busy + ') – try again later');
+  }
+  // one line per model: works / why not
+  function testAll() {
+    return MODEL_LIST.map(function (m) {
+      var t = Date.now(), a = null, e = '';
+      try { a = ask('Reply with exactly this JSON: {"is_request": true, "reason": "test"}', m.id); } catch (x) { e = String(x); }
+      var st = dayState();
+      return [m.id, a ? 'WORKS (' + Math.round((Date.now() - t) / 1000) + ' s)' + (a._model !== m.id ? ' – ' + a._model : '') : 'FAILS – ' + ((st.err || {})[m.id] || e || 'no answer'), (st.used[m.id] || 0) + ' calls today'];
+    });
   }
 
   function prompt(item, words) {
@@ -1445,7 +1494,7 @@ var LEARN = (function () {
       // the lesson for the rules: a short exact phrase from the message 
       // rules were unsure → used straight away; rules were sure but Gemini disagrees → only a suggestion until Claude sets it to OK
       var r = a.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
-      var smart = /^gemini-3(\.\d)?-flash$|deepseek/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
+      var smart = /^gemini-3(\.\d)?-flash$|deepseek|nemotron/i.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
       var unsureItem = t.row ? t.o.sure === false : !t.o.sureSkip;
       var disagree = df.some(function (x) { return x.f === 'request'; });
       if ((unsureItem || disagree) && smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
@@ -1473,8 +1522,19 @@ var LEARN = (function () {
       ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create();
     } catch (e) {}
   }
-  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, compare: compare };
+  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, compare: compare, testAll: testAll };
 })();
+
+// Run this from the Apps Script editor to see which AI models work and why the others don't.
+// The result goes to the log, to your Slack DM and to "Tracker words" (Type "test"; the tracker ignores those rows).
+function testModels() {
+  const res = LEARN.testAll(), stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'), sh = wordsSheet();
+  sh.getRange(sh.getLastRow() + 1, 1, res.length, WORDS_HEADERS.length).setValues(res.map(r => ['test', 'model: ' + r[0], r[1], r[2], 'Model test', 'Test', stamp]));
+  const msg = ':robot_face: AI models, in order of priority:\n' + res.map((r, i) => (i + 1) + '. ' + r[0] + ' – ' + r[1]).join('\n');
+  Logger.log(msg);
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
+  return msg;
+}
 
 // ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
 // to Gemini and saves the answers in "Tracker words" as Type "test" rows (the tracker ignores them),
