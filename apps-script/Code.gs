@@ -630,6 +630,7 @@ function draftRows(keepClock) {
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
   });
+  try { resolveWithMedia(all); } catch (e) { Logger.log('media check: ' + e); }
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
 
@@ -768,7 +769,7 @@ function runWhatsApp_() {
         const r = readWhatsAppFile(f, job.from, job.to);
         newMsgs += r.added;
         groups.push(r.group);
-        lines.push(r.read ? `*${r.group}*: ${r.read} messages read, ${r.added} new` : `*${r.group}*: already read for these dates – nothing new`);
+        lines.push((r.read ? `*${r.group}*: ${r.read} messages read, ${r.added} new` : `*${r.group}*: already read for these dates – nothing new`) + (r.media ? ` (${r.media})` : ''));
       } catch (e) { lines.push(`*${f.name}*: could not read it (${e.message})`); }
     });
     let summary = '';
@@ -803,9 +804,11 @@ function readWhatsAppFile(f, from, to) {
   let blob = res.getBlob();
   let name = f.name || '';
   if (/\.zip$/i.test(name) || blob.getContentType() === 'application/zip') {
-    const txt = Utilities.unzip(blob.setContentType('application/zip')).filter(b => /\.txt$/i.test(b.getName()))[0];
+    const parts = Utilities.unzip(blob.setContentType('application/zip'));
+    const txt = parts.filter(b => /\.txt$/i.test(b.getName()))[0];
     if (!txt) throw new Error('no .txt chat inside the zip');
     blob = txt; name = txt.getName();
+    WA_ZIP_MEDIA = parts.filter(b => /\.(jpe?g|png|webp|mp4|mov)$/i.test(b.getName()));   // exported "with media": saved below
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
   // Window = the chosen dates + the 10 days before them, read in full every time (no duplicates are saved).
@@ -826,8 +829,18 @@ function readWhatsAppFile(f, from, to) {
       reviewFlag(m.text, /https?:|<media omitted>|\.(pdf|mp4|jpe?g|png)\b/i.test(m.text))]);
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, WA_HEADERS.length).setValues(rows);
+  // media of this window (chat exported with media): saved to Drive "Campaign bot media/WhatsApp/<group>", read later only if needed
+  let mediaNote = '';
+  if (WA_ZIP_MEDIA && WA_ZIP_MEDIA.length) {
+    try {
+      const want = {}; msgs.forEach(m => (String(m.text).match(/[\w-]+\.(jpe?g|png|webp|mp4|mov)(?=\s*\(file attached\))/ig) || []).forEach(n => { want[n] = m; }));
+      const saved = MEDIA.saveWhatsAppMedia(group, WA_ZIP_MEDIA.filter(b => want[b.getName()]), want);
+      mediaNote = saved ? saved + ' media files saved' : '';
+    } catch (e) { mediaNote = 'media not saved (' + String(e.message || e).slice(0, 80) + ')'; }
+    WA_ZIP_MEDIA = null;
+  }
   addCoverage('WA_' + group, winStart, winEnd);
-  return { group, read: msgs.length, added: rows.length };
+  return { group, read: msgs.length, added: rows.length, media: mediaNote };
 }
 
 function buildWhatsAppRequests(words, shares, data) {
@@ -885,7 +898,8 @@ function buildWhatsAppRequests(words, shares, data) {
 const IG_CACHE_TAB = 'IG cache';
 // Instagram look-ups stop ~4.5 min into a run (Google stops scripts at 6 min); the rest continue in the next run.
 let RUN_START = Date.now();
-let LINK_NAMES = {};   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
+let LINK_NAMES = {};
+let WA_ZIP_MEDIA = null;   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
@@ -893,7 +907,7 @@ function igCache() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(IG_CACHE_TAB);
   if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.setFrozenRows(1); }
-  sh.getRange(1, 1, 1, 9).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views']]);
+  sh.getRange(1, 1, 1, 13).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views', 'Caption', 'Slides', 'Slide captions', 'Slide text']]);
   const last = sh.getLastRow();
   const map = {};
   if (last > 1) sh.getRange(2, 1, last - 1, 9).getValues().forEach((r, i) => {
@@ -943,8 +957,15 @@ function igLookup(url) {
   const comments = num(cnt(m.edge_media_to_parent_comment), cnt(m.edge_media_to_comment), m.comment_count);
   let views = isVideo ? num(m.video_play_count, m.video_view_count, m.play_count, m.view_count) : '-';
   // counts are kept only once the post is 7 days old (final numbers); younger posts get them on a later run
-  if (ts && Date.now() / 1000 - ts < 7 * 86400) return { type, at, user, epoch: ts, likes: '', comments: '', views: '' };
-  return { type, at, user, epoch: ts, likes, comments, views };
+  // caption, and every slide's image + its own caption (Instagram allows a caption per slide since June 2026)
+  const capOf = x => { if (!x) return ''; if (typeof x.caption === 'string') return x.caption; if (x.caption && x.caption.text) return x.caption.text;
+    const e = x.edge_media_to_caption && x.edge_media_to_caption.edges; return e && e[0] && e[0].node ? e[0].node.text || '' : (x.carousel_caption || x.slide_caption || ''); };
+  const imgOf = x => x.display_url || x.thumbnail_src || (x.image_versions2 && x.image_versions2.candidates && x.image_versions2.candidates[0] && x.image_versions2.candidates[0].url) || '';
+  const list = kids && kids.length ? kids.map(k => k.node || k) : [m];
+  const slides = list.map(k => ({ img: imgOf(k), caption: kids && kids.length ? capOf(k) : '', alt: k.accessibility_caption || '' }));
+  const media = { caption: capOf(m), slides: slides };
+  if (ts && Date.now() / 1000 - ts < 7 * 86400) return { type, at, user, epoch: ts, likes: '', comments: '', views: '', media };
+  return { type, at, user, epoch: ts, likes, comments, views, media };
 }
 
 function enrichFromInstagram(requests) {
@@ -2741,7 +2762,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '3') { p.setProperty('TEST_O1_VER', '3'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '4') { p.setProperty('TEST_O1_VER', '4'); testOutput1_(); }
   if (!p.getProperty('TEST3_PREP')) {
     p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
@@ -2912,5 +2933,232 @@ function testGemini_() {
   p.deleteProperty('TEST3_GEM_FAIL');
   if (k + 1 < jobs.length) ScriptApp.newTrigger('testGemini').timeBased().after(70 * 1000).create();
   else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini test done (Output 3). Tell Claude "gemini done" for the comparison.' }); } catch (e) {}
+}
+
+// ===================== MEDIA CHECK =====================
+// Rulebook "Matching live links": used ONLY when a live link has no request it surely belongs to.
+// Reads the text of the request's images (final creative = an image the campaign team approved: "approved", "gtg",
+// "good to go", "take this live") and the live post's caption, per-slide captions and the text on every slide,
+// then pairs the link with the open request whose text clearly matches. Text is read with Google Drive (free OCR).
+// Images are kept in Drive "Campaign bot media"; what was read goes in the "Media text" tab and in IG cache (J–M).
+const MEDIA_TAB = 'Media text';
+const MEDIA_HEADERS = ['Source', 'Message key', 'Time (IST)', 'Sent by', 'File name', 'Final creative', 'Text read', 'Drive link', 'Read at'];
+const MEDIA_PER_RUN = 2;    // links checked this way per run (rare cases)
+
+var MEDIA = (function () {
+  function tok() { return ScriptApp.getOAuthToken(); }
+  function api(method, url, payload, contentType) {
+    const o = { method: method, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + tok() } };
+    if (payload !== undefined) { o.payload = payload; if (contentType) o.contentType = contentType; }
+    const r = UrlFetchApp.fetch(url, o);
+    if (r.getResponseCode() >= 300) throw new Error('Drive ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 160));
+    return r;
+  }
+  function folder(path) {                       // "Campaign bot media/WhatsApp/<group>" → folder id (made once, then remembered)
+    const p = PropertiesService.getScriptProperties(), key = 'MEDIA_DIR_' + Utilities.base64EncodeWebSafe(path).slice(0, 80);
+    const hit = p.getProperty(key); if (hit) return hit;
+    let parent = 'root', id = '';
+    path.split('/').forEach(name => {
+      const q = "name = '" + name.replace(/'/g, "\\'") + "' and mimeType = 'application/vnd.google-apps.folder' and '" + parent + "' in parents and trashed = false";
+      const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)').getContentText()).files || [];
+      id = f.length ? f[0].id : JSON.parse(api('post', 'https://www.googleapis.com/drive/v3/files?fields=id', JSON.stringify({ name: name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }), 'application/json').getContentText()).id;
+      parent = id;
+    });
+    p.setProperty(key, id);
+    return id;
+  }
+  function upload(blob, name, dir) {
+    const meta = { name: name, parents: [dir] }, bd = 'mediab' + Date.now();
+    const body = Utilities.newBlob('--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: ' + (blob.getContentType() || 'application/octet-stream') + '\r\n\r\n').getBytes()
+      .concat(blob.getBytes()).concat(Utilities.newBlob('\r\n--' + bd + '--').getBytes());
+    return JSON.parse(api('post', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', body, 'multipart/related; boundary=' + bd).getContentText());
+  }
+  function find(name, dir) {
+    const q = "name = '" + String(name).replace(/'/g, "\\'") + "' and '" + dir + "' in parents and trashed = false";
+    const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,webViewLink,mimeType,thumbnailLink)').getContentText()).files || [];
+    return f[0] || null;
+  }
+  // text in an image (or a video's thumbnail) kept in Drive: copy it as a Google Doc with OCR, read the text, delete the copy
+  function ocrFile(id, mime) {
+    if (/video/i.test(mime || '')) {
+      const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files/' + id + '?fields=thumbnailLink').getContentText());
+      if (!f.thumbnailLink) return '';
+      const thumb = UrlFetchApp.fetch(f.thumbnailLink.replace(/=s\d+$/, '=s1000'), { headers: { Authorization: 'Bearer ' + tok() }, muteHttpExceptions: true });
+      if (thumb.getResponseCode() !== 200) return '';
+      const t = upload(thumb.getBlob().setName('thumb.jpg'), 'thumb-' + id + '.jpg', folder('Campaign bot media/tmp'));
+      id = t.id;
+    }
+    const doc = JSON.parse(api('post', 'https://www.googleapis.com/drive/v3/files/' + id + '/copy?ocrLanguage=en&fields=id', JSON.stringify({ mimeType: 'application/vnd.google-apps.document', parents: [folder('Campaign bot media/tmp')] }), 'application/json').getContentText());
+    const text = api('get', 'https://www.googleapis.com/drive/v3/files/' + doc.id + '/export?mimeType=text/plain').getContentText();
+    try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + doc.id); } catch (e) {}
+    return String(text || '').replace(/\uFEFF/g, '').replace(/\s+/g, ' ').trim().slice(0, 3000);
+  }
+  function ocrBlob(blob, name, dir) { const f = upload(blob, name, dir); return { text: ocrFile(f.id, blob.getContentType()), link: f.webViewLink || '' }; }
+
+  function tab() {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sh = ss.getSheetByName(MEDIA_TAB);
+    if (!sh) { sh = ss.insertSheet(MEDIA_TAB); sh.setFrozenRows(1); sh.getRange(1, 1, 1, MEDIA_HEADERS.length).setValues([MEDIA_HEADERS]); }
+    return sh;
+  }
+  function known() {                             // message key|file name → row already read
+    const sh = tab(), n = sh.getLastRow(), m = {};
+    if (n > 1) sh.getRange(2, 1, n - 1, MEDIA_HEADERS.length).getValues().forEach((r, i) => { m[r[1] + '|' + r[4]] = { r: r, row: i + 2 }; });
+    return m;
+  }
+  function stamp() { return "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); }
+
+  // WhatsApp zip "with media": keep the window's files in Drive (text is read later, only when needed)
+  function saveWhatsAppMedia(group, blobs, byName) {
+    if (!blobs.length) return 0;
+    const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), have = known(), add = [];
+    let n = 0;
+    blobs.slice(0, 150).forEach(b => {
+      const m = byName[b.getName()], key = WA.keyOf(m);
+      if (have[key + '|' + b.getName()] || find(b.getName(), dir)) return;
+      const f = upload(b, b.getName(), dir); n++;
+      add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', f.webViewLink || '', '']);
+    });
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
+    return n;
+  }
+
+  // the images of a Slack request: the request message's own files + files in its thread that the campaign team approved
+  function slackImages(o) {
+    const k = String(o.key || '').split('|'), ch = k[0], ts = k[1];
+    if (!ch || !ts) return [];
+    const row = SLACK_ROWS_BY_TS[ch + '|' + ts], thread = row ? (String(row[9] || '').replace(/^'/, '') || ts) : ts;
+    let msgs = [];
+    try { msgs = slack('conversations.replies', { channel: ch, ts: thread, limit: 200 }).messages || []; } catch (e) { return []; }
+    const out = [];
+    msgs.forEach((m, i) => {
+      (m.files || []).forEach(f => {
+        if (!/^(image|video)\//.test(f.mimetype || '')) return;
+        const own = m.ts === ts;
+        const later = msgs.slice(i + 1).filter(x => Number(x.ts) - Number(m.ts) <= 6 * 3600);
+        const approved = later.some(x => /\b(approved|gtg|good to go|take (this|it) live|go ahead|works|go live)\b/i.test(x.text || ''));
+        if (own || approved) out.push({ url: f.url_private_download || f.url_private, name: f.name || f.id, mime: f.mimetype, by: m.user || '', ts: m.ts, final: approved, key: ch + '|' + m.ts });
+      });
+    });
+    return out.slice(0, 6);
+  }
+  function waImages(o) {
+    const names = String(o.text || '').match(/[\w-]+\.(jpe?g|png|webp|mp4|mov)(?=\s*\(file attached\))/ig) || [];
+    if (!names.length || !o.group) return [];
+    const dir = folder('Campaign bot media/WhatsApp/' + String(o.group).replace(/[\/\\]/g, '-'));
+    return names.slice(0, 6).map(n => { const f = find(n, dir); return f ? { drive: f, name: n, mime: f.mimeType, final: true, key: o.key } : null; }).filter(Boolean);
+  }
+  // text of a request's media (read once, then taken from the Media text tab)
+  function requestText(o, have, sh) {
+    const imgs = o.source === 'WhatsApp' ? waImages(o) : slackImages(o);
+    let txt = '';
+    imgs.forEach(im => {
+      const k = im.key + '|' + im.name;
+      if (have[k] && have[k].r[6]) { txt += ' ' + have[k].r[6]; return; }
+      let r = { text: '', link: '' };
+      if (im.drive) r = { text: ocrFile(im.drive.id, im.mime), link: im.drive.webViewLink || '' };
+      else {
+        const dl = UrlFetchApp.fetch(im.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
+        if (dl.getResponseCode() !== 200) return;
+        r = ocrBlob(dl.getBlob().setName(im.name), im.name, folder('Campaign bot media/Slack'));
+      }
+      const line = [o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', im.key, "'" + (o.request || ''), o.from || '', im.name, im.final ? 'yes' : '', r.text, r.link, stamp()];
+      if (have[k] && have[k].row) { line[7] = line[7] || have[k].r[7]; sh.getRange(have[k].row, 1, 1, MEDIA_HEADERS.length).setValues([line]); }
+      else { sh.appendRow(line); have[k] = { r: line, row: sh.getLastRow() }; }
+      txt += ' ' + r.text;
+    });
+    return txt;
+  }
+  // text of the live post: caption + each slide's caption + the text on every slide (fresh lookup: image links expire)
+  function postText(code, url) {
+    const info = igLookup(url);
+    if (!info || !info.media) return { text: '', caption: '' };
+    const sl = info.media.slides || [], dir = folder('Campaign bot media/Posts');
+    const slideCaps = sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ');
+    const slideText = [];
+    sl.slice(0, 20).forEach((x, i) => {
+      if (!x.img) return;
+      try {
+        const r = UrlFetchApp.fetch(x.img, { muteHttpExceptions: true });
+        if (r.getResponseCode() !== 200) return;
+        const t = ocrBlob(r.getBlob().setName(code + '-' + (i + 1) + '.jpg'), code + '-' + (i + 1) + '.jpg', dir).text;
+        if (t || x.alt) slideText.push('slide ' + (i + 1) + ': ' + (t || '') + (x.alt ? ' [' + x.alt + ']' : ''));
+      } catch (e) {}
+    });
+    try {
+      const c = igCache(); const row = c.map[code] && c.map[code].row;
+      if (row) c.sh.getRange(row, 10, 1, 4).setValues([[String(info.media.caption || '').slice(0, 2000), sl.length, slideCaps.slice(0, 4000), slideText.join(' | ').slice(0, 20000)]]);
+    } catch (e) {}
+    return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '' };
+  }
+  return { saveWhatsAppMedia: saveWhatsAppMedia, requestText: requestText, postText: postText, known: known, tab: tab };
+})();
+
+let SLACK_ROWS_BY_TS = {};
+const MEDIA_STOP = /^(this|that|with|from|have|will|your|page|post|reel|story|live|link|please|take|campaign|brief|caption|slide|meme|dump|wldd|india|indian|memes|just|like|when|what|they|them|their|there|then|than|into|only|also|more|most|some|very|been|were|being|about|after|before|today|tomorrow|https|http|instagram|www|com)$/;
+function mediaTokens(t) {
+  const s = String(t || '').toLowerCase();
+  const tags = (s.match(/#[a-z0-9_]{3,}/g) || []);
+  const words = s.replace(/https?:\/\/\S+/g, ' ').replace(/#[a-z0-9_]+/g, ' ').split(/[^a-z0-9\u0900-\u097F]+/).filter(w => w.length >= 4 && !MEDIA_STOP.test(w));
+  return { tags: Array.from(new Set(tags)), words: Array.from(new Set(words)) };
+}
+function mediaScore(a, b) {
+  const A = mediaTokens(a), B = mediaTokens(b);
+  const tags = A.tags.filter(x => B.tags.indexOf(x) >= 0), words = A.words.filter(x => B.words.indexOf(x) >= 0);
+  return { score: tags.length * 3 + words.length, tags: tags, words: words };
+}
+
+// Live links with no request (and only those): try the media check, at most MEDIA_PER_RUN new links per run.
+// Decisions are remembered (Script Properties), so later runs apply them without reading anything again.
+function resolveWithMedia(all) {
+  if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
+  const p = PropertiesService.getScriptProperties();
+  let done = {}; try { done = JSON.parse(p.getProperty('MEDIA_DECISIONS') || '{}'); } catch (e) {}
+  const orphans = all.filter(o => o.live && !o.request && o.status === 'Live');
+  if (!orphans.length) return;
+  try { const log = sheet(), n = log.getLastRow(); SLACK_ROWS_BY_TS = {}; if (n > 1) log.getRange(2, 1, n - 1, 12).getValues().forEach(r => { SLACK_ROWS_BY_TS[String(r[0])] = r; }); } catch (e) {}
+  let budget = MEDIA_PER_RUN, have = null, sh = null, changed = false;
+  orphans.forEach(o => {
+    const c = SMART.igCode(o.live || ''); if (!c) return;
+    const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
+    const back = (() => { const d = new Date(postT * 1000 + 19800000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800; })();
+    const cands = all.filter(r => !r.live && r.request && r.status !== 'Not a request' && r.status !== 'Cancelled' &&
+      String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back);
+    const apply = (r, why) => {
+      r.live = o.live; r.post = o.post; r.status = 'Live'; r.sure = true;
+      if (o.deliverable) r.deliverable = o.deliverable;
+      ['likes', 'comments', 'views'].forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
+      r.why = String(r.why || '').replace('; no live link yet', '') + '; ' + why;
+      const i = all.indexOf(o); if (i >= 0) all.splice(i, 1);
+    };
+    const prev = done[c.code];
+    if (prev) {
+      if (prev.key) { const r = cands.filter(x => x.key === prev.key)[0]; if (r) apply(r, prev.why); }
+      else o.why = String(o.why || '') + '; ' + prev.why;
+      return;
+    }
+    if (!cands.length || budget <= 0 || !timeLeft()) return;
+    budget--;
+    if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
+    let post;
+    try { post = MEDIA.postText(c.code, o.live); } catch (e) { o.why += '; media check failed (' + String(e.message || e).slice(0, 60) + ')'; return; }
+    const scored = cands.map(r => {
+      let t = String(r.text || '') + ' ' + String(r.campaign || '');
+      try { t += ' ' + MEDIA.requestText(r, have, sh); } catch (e) {}
+      return { r: r, s: mediaScore(t, post.text) };
+    }).sort((a, b) => b.s.score - a.s.score);
+    const best = scored[0], second = scored[1];
+    if (best && best.s.score >= 3 && (!second || best.s.score >= 2 * second.s.score)) {
+      const why = 'matched by the media check: ' + (best.s.tags.length ? 'hashtags ' + best.s.tags.slice(0, 3).join(' ') + (best.s.words.length ? ' + ' : '') : '') +
+        (best.s.words.length ? 'words "' + best.s.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the live post';
+      done[c.code] = { key: best.r.key, why: why }; changed = true;
+      apply(best.r, why);
+    } else {
+      const why = 'media check: no request clearly matches' + (best ? ' (best: ' + (best.r.request || '') + ', score ' + best.s.score + ')' : '') + ' – Claude to check';
+      done[c.code] = { key: '', why: why }; changed = true;
+      o.why = String(o.why || '') + '; ' + why;
+    }
+  });
+  if (changed) { const ks = Object.keys(done); while (ks.length > 40) delete done[ks.shift()]; p.setProperty('MEDIA_DECISIONS', JSON.stringify(done)); }
 }
 
