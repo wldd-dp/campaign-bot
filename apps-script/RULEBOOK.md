@@ -52,6 +52,10 @@ Messages flow in from Slack (live) and WhatsApp (uploads) into the bot sheet. Th
 | Portal cards and names | Claude, on your laptop | Once a day (2–11 PM) | Your Claude limit |
 | Missing-row check + report | Bot | 11:45 PM | Free |
 
+- **The AI is Gemini only:** 3.8 Flash, then 3.6 Flash, then 3 Flash (20 checks a day each, 60 in all). Flash Lite, Gemma, Kimi and DeepSeek are not used. Past 60, rows are marked “Needs check” and Claude decides them.
+- **The AI checks in batches, a few times a day**, never one message at a time, so 60 a day is enough on busy days.
+- **The rulebook has one master: this doc.** A copy lives in GitHub (apps-script/RULEBOOK.md). Every change to this doc is copied there in the same go. The AI gets the GitHub copy with every check; Claude reads it at the start of every run and adds new worked examples to both.
+
 ## Pages and sources
 
 The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is 17: theindianmemes, thedopeindian, freshindianmemes, sarcaxmind, tandoorimemes, totalchutzpa, indian.standup, indiansavagetexts, sarcaxmic, news.parody, theinternet.club, reelyflix, jhalla.wallah, unemployed.graduate\_, \_relatablegram\_, sarcastic.ind, the.startupjourney.
@@ -82,9 +86,10 @@ The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is
 - Every page named in one brief is its own request (“Pages: theindianmemes, sarcaxmic, indiansavagetexts” = 3 requests).
 - Post + story asked together = 2 requests.
 - Different briefs from the same person back to back = separate requests.
-- **A follow-up is not a new request.** When the same person, in the same channel or group, a few days after a brief or campaign announcement, sends "please take it live" (with or without the asset) and **no new brief**, it belongs to the earlier request: one row, request time = the earlier message. (Example: Prabhleen's 3 Dec Mahindra Kabira announcement + her 6 Dec "please take it live" = one request.) A new brief, a different brand or a different asset is still a new request.
+  - **A follow-up is not a new request.** When the same person, in the same channel or group, a few days after a brief or campaign announcement, sends “please take it live” (with or without the asset) and **no new brief**, it belongs to the earlier request: one row, request time = the earlier message. (Example: Prabhleen’s 3 Dec Mahindra Kabira announcement + her 6 Dec “please take it live” = one request.) A new brief, a different brand or a different asset is still a new request.
 - A request that never went live, was put on hold or was dropped still counts.
 - A live link of our page with no ask found is still a campaign: it gets a row, and the ask is looked for (own thread first).
+- **An asset or reel link plus an edit instruction** tagged to the page admin, even with no “take it live” words: “Isme Amol wala part katna hai”, “cut this part”, “make a post from this”. (Example: Sid’s 7 Dec Amol Parashar / Call Me Bae message in The Indian Memes Internal.) This holds in WhatsApp as much as in Slack.
 
 **These are not requests:**
 
@@ -96,7 +101,7 @@ The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is
 - The page team talking among themselves.
 - A WhatsApp message about a campaign that was asked on Slack (that is an insight or follow-up message).
 - A request redirected to another channel (“share this in the FIM channel”): the request is counted where it is re-sent, once.
-- **Instagram repost or comment asks** ("repost this from Indian Memes", "comment on this from the pages"): using Instagram's own Repost button or commenting is not a post on our page. No request row, no live link. Judge by context, not by the word: "reshare this in story" or "post this" is still a request.
+- **Instagram repost or comment asks** (“repost this from Indian Memes”, “comment on this from the pages”): using Instagram’s own Repost button or commenting is not a post on our page. No request row, no live link. Judge by context, not by the word: “reshare this in story” or “post this” is still a request.
 
 **When unsure:** if no existing row covers that page and campaign, it is a new request (Pending). A missing request is worse than an extra row, because an extra row is visible and gets fixed.
 
@@ -130,6 +135,8 @@ Tracking works in two separate steps:
 2. The link is in the **next message or the next few messages** after the request, for that page, by the requester or the page team.
 3. The link is inside a thread, and the **request is in that thread or 2–3 messages above it**.
 4. **WhatsApp:** a link posted by the person who was tagged in an ask (or by their page), after the ask.
+
+**Time alone never decides.** In Step A too, when the open request is more than a day older than the link, its brand or campaign must match the post (caption, tagged brand, portal name). If it does not match, the link goes to the newer request it does match, or gets its own row marked “To check”. (Example: Sid’s 7 Dec Amol Parashar link must not join his 1 Dec Hotstar brief, which was on hold.)
 
 **Step B — the leftovers (connect only when very sure):**
 
@@ -185,6 +192,8 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 - A later live link turns On hold or Pending into Live.
 - Only Claude can mark a row “Not a request” (and then removes it from the dashboard, with a reason in the Decisions tab).
 
+* **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
+
 ## Type and Source
 
 **Type has only three values: Internal, External, FOC.**
@@ -222,6 +231,11 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 | Slack link / WhatsApp group | The ask’s Slack link; the WhatsApp group name exactly as in the WhatsApp log (“Rahul DP Campaign”, not “Rahul grp”) |
 | Likes, Comments, Views | From the Instagram API **7 days after the post went live** (final numbers). Portal numbers only where the API has none |
 | Portal card status | Only the latest: Approved beats Rejected |
+
+- **Request time is the ask, not a later message.** (Example: Sid’s Hotstar brief was sent at 10:46 AM on 1 Dec; 12:31 PM was a later message in the same chat, so the request time is 10:46.)
+- **Campaign names are clean.** No links inside a name, no generic words alone (“Ad”, “Brief”, “Campaign”). Use, in order: the portal name; the name in an insight request for the same link (“Campaign name – X Post link – …”); the brand or title in the brief (“Spotify Wrapped”, “Diet Coke x BLUORNG”); else “Not named”.
+- **Post type is never guessed.** It comes from Instagram (post, reel, carousel, story). Until Instagram answers, leave the brief’s type; never write “Carousel” by default.
+- **A story’s post time is the time read from the story id**, not the time the link was shared. (Example: District story 4043090773989538348 went live 12:16 PM on 2 Dec; it was shared at 12:20.)
 
 **Dates** are written as dd-mm-yyyy with the time on the next line (h:mm AM/PM, IST).
 
@@ -278,3 +292,32 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Smayra, 1 Dec: Wild Stone story asked for 9 pages | One request **per page named** (8 of ours) | Every page named is its own request |
 | Palak, 3 Dec “take live on tim” in the theindianmemes channel | Request for theindianmemes | TIM = theindianmemes |
 | Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask with an asset is a request |
+
+## Testing the three outputs
+
+- The Smart tracker (Output 1), Claude (Output 2) and Gemini (Output 3) each work **alone** on the **same chat**; none sees another’s answer. The portal is used only to check the results afterwards.
+- The test chat must hold **everything** the tracker can read: every Slack message and thread reply (replies in the window to older threads included, under their parent), every message of the page’s own WhatsApp groups, and **every message of shared groups such as Rahul DP Campaign** in the window, not only the ones that name the page. (In the 1–14 Dec test, Shanu’s plain briefs were left out, so Claude and Gemini saw two links without their requests.)
+- The window: every request made in the period, plus every link that went live in the period even if its request was earlier (this month or the previous month).
+- For each output record the time taken and the tokens used. The standard is every request and link found by any output, checked against the actual messages.
+
+## Not in the code yet (as of 23 Dec)
+
+These rules are in this rulebook but the Smart tracker’s code does not follow them yet. Until it does, Claude’s check catches them.
+
+| # | Rule | Where in this rulebook |
+| --- | --- | --- |
+| 1 | WhatsApp: an asset or reel link plus an edit instruction is a request | What counts as a request |
+| 2 | WhatsApp: hold, skip and cancel words change the status | Status |
+| 3 | Time alone never decides a link; brand must match when the request is over a day old | Matching live links |
+| 4 | Instagram repost and comment asks are not requests | What counts as a request |
+| 5 | A follow-up “take it live” with no new brief is the same request | What counts as a request |
+| 6 | Request time is the ask, not a later message | Filling each field |
+| 7 | Clean campaign names, in the order portal → insight request → brief → Not named | Filling each field |
+| 8 | Post type only from Instagram, never “Carousel” by default | Filling each field |
+| 9 | A story’s post time from the story id | Filling each field |
+| 10 | The AI checks in batches, a few times a day | How the tracker works |
+| 11 | Test chat includes all of shared groups like Rahul DP Campaign | Testing the three outputs |
+
+The Slack link matching (Step A / Step B) is in the code since 23 Dec and still needs a few real days to be proven.
+
+**Data still missing:** the TSI WhatsApp group has never been uploaded, and Rahul DP Campaign is uploaded only up to 17 Dec. WhatsApp is only as current as the last upload.
