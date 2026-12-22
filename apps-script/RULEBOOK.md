@@ -177,6 +177,15 @@ After step A, take every **request with no link** and every **link with no reque
 
 If two requests could fit, or anything does not match, **do not pair**. Leave the request as Pending, give the link its own row, and mark both “To check” so Claude decides. A wrong pair is worse than an unpaired one.
 
+**Step C — the media check (only when unsure).** When a live link still has no request it surely belongs to, compare what the request showed with what went live:
+
+- **The request’s side:** the text in the request’s images. The **final creative** is the image the campaign team approved (“approved”, “gtg”, “good to go”, “take this live”, “go ahead”); the request message’s own image counts too. A video counts by its thumbnail.
+- **The live post’s side:** the post caption, **each slide’s own caption** (Instagram allows one per slide), and the **text on every slide** (the campaign slide is often slide 5, 6 or 10).
+- **Pair** only when one open request clearly matches (shared hashtags such as #TheSoundOfAngelOne, or several shared brand words) and no other request comes close. Otherwise leave it for Claude, with the best guess written in “Why”.
+- Never needed when the link is in the request’s own thread or the next messages (Step A). Expect 1–2 cases a day.
+- **Cost:** one Instagram lookup (the slide images and captions come in the same answer); reading text from images is free (Google Drive). Images are kept in Drive “Campaign bot media”; the text read goes in the **Media text** tab and in IG cache (Caption, Slides, Slide captions, Slide text).
+- **WhatsApp:** images are only there when the chat is exported **with media** (zip); the bot keeps that window’s images in Drive and reads them only when needed.
+
 **Never:**
 
 - Join a link to a request that **already has its own link**.
@@ -347,5 +356,6 @@ Every rule in this rulebook is now in the Smart tracker’s code, but these were
 | 11 | Test chat includes all of shared groups like Rahul DP Campaign | Testing the three outputs |
 | – | Slack link matching Step A / Step B | Matching live links |
 | 12 | Page team: unnamed asks go to the tagged or answering admin’s pages; “schedule kar dena” + mandates is an ask; profile links name the page | Deciding the page |
+| 13 | Media check (Step C): request images vs live post caption, slide captions and slide text, only for links with no request | Matching live links |
 
 **Data still missing:** the TSI WhatsApp group has never been uploaded, and Rahul DP Campaign is uploaded only up to 17 Dec. WhatsApp is only as current as the last upload.
