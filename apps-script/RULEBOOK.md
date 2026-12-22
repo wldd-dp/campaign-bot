@@ -4,7 +4,7 @@ Dec 23, 2026 · @WLDD DP Team
 
 ## How to use this rulebook
 
-This is the one set of rules for campaign tracking. The Smart tracker (bot code), the AI (Kimi / Gemini) and Claude all follow it, and their outputs are compared against it.
+This is the one set of rules for campaign tracking. The Smart tracker (bot code), the AI (Gemini) and Claude all follow it, and their outputs are compared against it.
 
 - **Smart tracker** follows these rules as code. A rule that is not in the code yet is listed as a code fix in the daily report.
 - **AI** gets this rulebook with every question, plus past examples of mistakes.
@@ -29,7 +29,7 @@ Instagram · owner, time, counts\
 Portal · creator.wldd.in cards\
 Bot sheet: Slack log + WhatsApp log · every message and thread reply, written like a chat\
 Smart tracker (rules) · runs on every new message, free · requests, live links, status\
-AI (Kimi, then Gemini Flash) · reads the same chat on its own · second opinion, free\
+AI (Gemini Flash) · reads the same chat on its own · second opinion, free\
 Claude teaches\
 Compare rules and AI · agree: Bot · disagree: To check\
 Dashboard · Requests tab (final data) · bot adds every request · one row per link · fills blanks only\
@@ -46,7 +46,7 @@ Messages flow in from Slack (live) and WhatsApp (uploads) into the bot sheet. Th
 | Log every Slack message and thread reply | Bot | Instantly | Free |
 | Log WhatsApp | Bot | When you upload a chat export | Free |
 | Draft requests, links, status | Smart tracker | On every new message | Free |
-| Second opinion | AI (Kimi, then Gemini 3.8 / 3.6 / 3 Flash) | In batches | Free |
+| Second opinion | AI (Gemini 3.8 / 3.6 / 3 Flash, then Flash Lite) | In batches | Free |
 | Add rows to the dashboard | Bot | Minutes after a message | Free |
 | Review, fix, RCA, teach | Claude | 11:13 AM, 3:13 PM, 7:13 PM, 11:13 PM | Your Claude limit |
 | Portal cards and names | Claude, on your laptop | Once a day (2–11 PM) | Your Claude limit |
