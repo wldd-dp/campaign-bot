@@ -2234,3 +2234,13 @@ var WA = (function () {
   return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage };
 })();
 
+
+// Run from the Apps Script editor: one test call to Kimi (NVIDIA). The log shows the answer or the exact error.
+function testKimi() {
+  const res = UrlFetchApp.fetch('https://integrate.api.nvidia.com/v1/chat/completions', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + CONFIG.NVIDIA_KEY, Accept: 'application/json' },
+    payload: JSON.stringify({ model: 'moonshotai/kimi-k3.1-pro', messages: [{ role: 'user', content: 'Reply with JSON only: {"ok": true}' }], max_tokens: 200, temperature: 0, stream: false, reasoning_effort: 'low' }) });
+  Logger.log('Kimi ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 600));
+  const st = PropertiesService.getScriptProperties().getProperty('GEMINI_MODELS');
+  Logger.log('AI models today: ' + st);
+}
