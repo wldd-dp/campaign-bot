@@ -95,6 +95,7 @@ The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is
 - The page team talking among themselves.
 - A WhatsApp message about a campaign that was asked on Slack (that is an insight or follow-up message).
 - A request redirected to another channel (“share this in the FIM channel”): the request is counted where it is re-sent, once.
+- **Instagram repost or comment asks** ("repost this from Indian Memes", "comment on this from the pages"): using Instagram's own Repost button or commenting is not a post on our page. No request row, no live link. Judge by context, not by the word: "reshare this in story" or "post this" is still a request.
 
 **When unsure:** if no existing row covers that page and campaign, it is a new request (Pending). A missing request is worse than an extra row, because an extra row is visible and gets fixed.
 
