@@ -22,6 +22,11 @@ const CONFIG = {
 };
 
 // Channel name → page(s). Used only to fill the "Page" column.
+// Settings that are not secret (your keys stay in CONFIG above)
+CONFIG.GEMINI_DAILY = 500;            // stop after this many AI checks a day; the rest wait for Claude
+CONFIG.AI_FROM = '2026-12-21';        // every message from this date on is checked by Gemini / the other models
+CONFIG.WORKER_URL = CONFIG.WORKER_URL || 'https://campaign-bot.ritiksahu-dbb.workers.dev';
+
 const PAGE_BY_CHANNEL = {
   'theindianmemes-campaign-dp-team': 'theindianmemes',
   'sarcaxmic-campaigns-dp-archived': 'sarcaxmic',
@@ -552,7 +557,8 @@ function setupCheck() {
 // =====================================================================
 const SMART_TAB = 'Smart requests';
 const SMART_HEADERS = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link',
-  'Type', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Why (how the bot decided)', 'Key', 'Likes', 'Comments', 'Views', 'Checked by'];
+  'Type', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Why (how the bot decided)', 'Key', 'Likes', 'Comments', 'Views', 'Checked by',
+  'Tracker said', 'Gemini said', 'Difference', 'Gemini feedback', 'Claude feedback'];
 // Instagram usernames of our pages.
 const PAGE_USERS = ['the.startupjourney', 'theindianmemes', 'sarcastic.ind', 'sarcaxmic', 'indiansavagetexts', '_relatablegram_', 'freshindianmemes', 'sarcaxmind',
   'tandoorimemes', 'totalchutzpa', 'unemployed.graduate_', 'indian.standup', 'thedopeindian', 'news.parody', 'jhalla.wallah', 'theinternet.club', 'reelyflix'];
@@ -571,7 +577,7 @@ const WA_NAMES = { '+91 78929 62479': 'Shanu' };
 function buildSmartTab(keepClock) {
   const d = draftRows(keepClock);
   const all = d.all, words = d.words, res = { unsure: d.unsure }, slackReqs = d.slack, waReqs = d.wa;
-  // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
+  // Gemini / the other models check everything the rules did; Claude's answers (from the daily check) always win
   try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
   return writeSmartTab(all, slackReqs, waReqs);
 }
@@ -601,10 +607,11 @@ function draftRows(keepClock) {
   // WhatsApp
   // One live link = one request: if a link is already a Slack request, the WhatsApp copy is dropped.
   const slackCodes = new Set(slackReqs.map(o => (SMART.igCode(o.live || '') || {}).code).filter(Boolean));
-  const waReqs = buildWhatsAppRequests(words, shares, waData).filter(o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); });
+  const waAll = buildWhatsAppRequests(words, shares, waData);
+  const waReqs = waAll.filter(o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); });
   const all = slackReqs.concat(waReqs);
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
-  return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
+  return { all: all, unsure: (res.unsure || []).concat(waAll.skipped || []), words: words, slack: slackReqs, wa: waReqs };
 }
 
 function writeSmartTab(all, slackReqs, waReqs) {
@@ -617,8 +624,9 @@ function writeSmartTab(all, slackReqs, waReqs) {
   const out = all.map(o => [dt(o.request), dt(o.post), o.page, o.campaign, o.deliverable, o.live,
     o.type, o.source, o.status, o.from, o.slack || '', o.group || '', o.why, o.key,
     o.likes === undefined ? '' : o.likes, o.comments === undefined ? '' : o.comments, o.views === undefined ? '' : o.views,
-    o.checked || (o.sure === false ? 'Needs check' : 'Rules')]);
+    o.checked || (o.sure === false ? 'Needs check' : 'Rules'), o.trackerSaid || '', o.aiSaid || '', o.diff || '', o.fbGemini || '', o.fbClaude || '']);
   sh.clearContents();
+  if (sh.getMaxColumns() < SMART_HEADERS.length) sh.insertColumnsAfter(sh.getMaxColumns(), SMART_HEADERS.length - sh.getMaxColumns());
   sh.getRange(1, 1, 1, SMART_HEADERS.length).setValues([SMART_HEADERS]);
   if (out.length) sh.getRange(2, 1, out.length, SMART_HEADERS.length).setValues(out);
   return { total: out.length, slack: slackReqs.length, whatsapp: waReqs };
@@ -815,7 +823,7 @@ function buildWhatsAppRequests(words, shares, data) {
   const startT = new Date(WA_START + 'T00:00:00+05:30').getTime() / 1000;
   const byGroup = {};
   data.forEach((r, i) => {
-    const m = { t: Number(r[6]), n: i, from: String(r[3]), text: applyShares(String(r[4]), shares || {}), group: String(r[2]) };
+    const m = { key: String(r[0]), t: Number(r[6]), n: i, from: String(r[3]), text: applyShares(String(r[4]), shares || {}), group: String(r[2]) };
     (byGroup[m.group] = byGroup[m.group] || []).push(m);
   });
   // look up the Instagram links once (owner + post time) so links can be matched to pages
@@ -837,6 +845,8 @@ function buildWhatsAppRequests(words, shares, data) {
   if (more) markSmartDirty(); // more links left – continue in the next run
 
   const out = [];
+  out.skipped = [];
+  const aiFrom = new Date(CONFIG.AI_FROM + 'T00:00:00+05:30').getTime() / 1000;
   Object.keys(byGroup).forEach(g => {
     const rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null });
     rows.forEach(o => {
@@ -848,8 +858,36 @@ function buildWhatsAppRequests(words, shares, data) {
       o.source = 'WhatsApp';
       out.push(o);
     });
+    waSkipped(byGroup[g], g, rows, words, aiFrom).forEach(x => out.skipped.push(x));
   });
   return out;
+}
+
+// WhatsApp messages the rules did NOT turn into a request (page team and plain chatter left out).
+// The same person's messages within 20 minutes are one item; the messages around it go along as context.
+function waSkipped(msgs, group, rows, words, fromT) {
+  const used = '\n' + rows.map(o => String(o.text || '')).join('\n') + '\n';
+  const list = msgs.slice().sort((a, b) => a.t - b.t || a.n - b.n);
+  const media = t => String(t).replace(/<media omitted>/ig, ' ').trim();
+  const blocks = [], last = {};
+  list.forEach((m, i) => {
+    if (m.t < fromT || WA.isTeam(m.from, words.team)) return;
+    const b = last[m.from];
+    if (b && m.t - b.lastT <= 20 * 60) { b.msgs.push(m); b.lastT = m.t; b.end = i; return; }
+    blocks.push(last[m.from] = { msgs: [m], lastT: m.t, start: i, end: i });
+  });
+  const pages = WA.pagesIn(group);
+  return blocks.filter(b => {
+    if (b.msgs.some(m => media(m.text) && used.indexOf(m.text.slice(0, 200)) >= 0)) return false;       // already part of a request row
+    return b.msgs.some(m => reviewFlag(media(m.text), WA.links(m.text).length > 0) === 'Yes');
+  }).map(b => {
+    const m0 = b.msgs[0], text = b.msgs.map(m => m.text).join('\n');
+    const named = WA.pagesIn(text);
+    return { key: m0.key, requestTs: m0.t, request: WA.fmt(m0.t), page: named[0] || (pages.length === 1 ? pages[0] : ''), from: String(WA_NAMES[m0.from] || m0.from).replace(/\s*WLDD\s*$/i, ''),
+      slack: '', group: group, source: 'WhatsApp', text: text.slice(0, 1500), files: '', sureSkip: true, why: 'no request found by the rules', replies: b.msgs.length,
+      type: !/rahul/i.test(group) && WA_EXTERNAL_PEOPLE.test(m0.from) ? 'External' : 'Internal',
+      thread: list.slice(Math.max(0, b.start - 5), b.end + 7).filter(m => b.msgs.indexOf(m) < 0).map(m => m.from + ': ' + m.text.slice(0, 200)).join('\n') };
+  });
 }
 
 
@@ -1004,14 +1042,19 @@ function wordsSheet() {
 }
 
 function readWords() {
-  const out = { team: [], req: [], not: [], examples: [], checks: {}, rules: {} };
+  const out = { team: [], req: [], not: [], examples: [], checks: {}, gem: {}, rules: {} };
   let sh;
   try { sh = wordsSheet(); } catch (e) { return out; }
   const last = sh.getLastRow();
   if (last < 2) return out;
-  sh.getRange(2, 1, last - 1, WORDS_HEADERS.length).getValues().forEach(r => {
+  sh.getRange(2, 1, last - 1, WORDS_HEADERS.length).getValues().forEach((r, i) => {
     const type = String(r[0]).trim().toLowerCase(), text = String(r[1]).trim(), status = String(r[5]);
-    if (!text || /rejected/i.test(status)) return;
+    if (/^(request|not a request)$/.test(type)) out.rules[text.toLowerCase()] = 1;   // known, whatever its status
+    // the AI's latest answer for each message, also when Claude rejected it (shown in "Gemini said", never asked twice)
+    if (type === 'check' && text && !/claude/i.test(String(r[4]) + ' ' + status)) {
+      try { out.gem[text] = { answer: JSON.parse(String(r[2])), row: i + 2, model: String(r[4]), rejected: /rejected/i.test(status) }; } catch (e) {}
+    }
+    if (!text || /rejected|suggested/i.test(status)) return;   // "Suggested" rules wait for Claude's OK
     if (type === 'team') out.team.push(text);
     else if (type === 'request') { out.req.push(text); out.rules[text.toLowerCase()] = 1; }
     else if (type === 'not a request') { out.not.push(text); out.rules[text.toLowerCase()] = 1; }
@@ -1112,12 +1155,17 @@ function prefetchOwners(rows) {
 }
 
 // ===================== GEMINI CHECK =====================
-// The rules mark each draft row "sure" or "unsure". Only unsure rows (and skipped messages that might be requests)
-// go to Gemini, newest first, at most 8 per run and CONFIG.GEMINI_DAILY per day. Each answer is saved in
-// "Tracker words" (type check) so a message is never sent twice. When Gemini sees a clear phrase, it also
-// suggests a rule; the rule is used straight away, so next time the tracker is sure on its own and Gemini isn't needed.
+// Step 1: the Smart tracker (rules) makes the draft. Step 2 (here): Gemini or, when it is busy / used up, the next model
+// checks EVERYTHING from CONFIG.AI_FROM on: every draft row (also the ones the rules were sure about, also live ones) and the
+// messages the rules skipped (only the page team's own messages and plain chatter are left out). Step 3: Claude checks both.
+//  - "Tracker said" / "Gemini said" / "Difference" in Smart requests show both answers side by side.
+//  - Rules unsure -> the AI's answer is used. Rules sure but the AI disagrees -> the tracker's row stays as it is and
+//    "Checked by" says "Disagree - Claude decides".
+//  - On a difference Gemini writes feedback for the tracker ("Gemini feedback"); Claude's answer and feedback come from its own
+//    check rows ("Claude feedback") and always win. Phrases Gemini suggests against a sure rule are used only after Claude's OK.
+//  - Answers are saved in "Tracker words" (type check). A row is checked again only when it changes (goes live, new replies ...).
 var LEARN = (function () {
-  var PER_RUN = 8, DAYS_BACK = 4;
+  var PER_RUN = 15;
 
   function haveKey() { return CONFIG.GEMINI_KEY && !/PASTE_/.test(CONFIG.GEMINI_KEY); }
   function usage() {
@@ -1226,12 +1274,15 @@ var LEARN = (function () {
       'Our pages (Instagram usernames): ' + PAGE_USERS.join(', ') + '.',
       'The Slack channel or WhatsApp group decides the page when no page is named. The Fresh Indian Memes channel covers freshindianmemes, sarcaxmind, tandoorimemes and totalchutzpa. A page-specific group (e.g. "The Indian Memes Internal") = that page.',
       'A REQUEST is an ask to post / take live / reshare on one of our pages: a brief, an asset or creative to go live, "take it live", "kar dena live", a story or extra post asked inside a thread. Every page and every story ask is its own request. A clear ask is a request even if it never went live.',
+      'A live link of one of our pages is ALWAYS a campaign: a row with a live_link is a request, even if the message is only the link (it answers an earlier ask).',
       'NOT a request: approving a draft ("this one is gtg", "which one is approved"), "please check", "please brief here / X will be your POC" intros, edits to a post already live (move slide, change caption, tag someone, remove something, use this music), chasing a live link ("live link pls"), insight requests, status updates ("not live yet"), the page team talking, a WhatsApp message about a Slack campaign (that is an insight request), a request moved to another channel ("share this in the FIM channel").',
       'Never change facts you are not asked about: the live link, which page a link belongs to and the post time come from Instagram.',
       ex ? 'Past mistakes and their right answers (learn from these):\n' + ex : '',
       'Message to check:\n' + JSON.stringify(item, null, 1),
+      'other_rows lists the requests that already have their own row for the same thread. If the only ask in a skipped message already has a row there, answer is_request false. In "missing" list asks of the message or thread that have NO row yet (e.g. "also as a story" with only a post row); empty if none.',
+      'Check the draft critically and give your own answer; do not just repeat the draft.',
       'Answer ONLY for this one row and its page (page_by_channel / draft.page), as ONE JSON object – never a list, even if the message names several pages.',
-      'Answer with exactly this JSON: {"is_request": true or false, "page": "<instagram username of our page, or empty>", "campaign": "<brand / campaign name, or empty>", "deliverable": "Post|Reel|Carousel|Story|", "status": "Pending|Live|On hold|Cancelled|Rejected by client|", "reason": "<one short sentence>", "rule": {"type": "request|not a request|", "phrase": "<2-6 words copied exactly from the message that show the answer, so simple rules can learn it; empty if no clear phrase>"}}',
+      'Answer with exactly this JSON: {"is_request": true or false, "page": "<instagram username of our page, or empty>", "campaign": "<brand / campaign name, or empty>", "deliverable": "Post|Reel|Carousel|Story|", "status": "Pending|Live|On hold|Cancelled|Rejected by client|", "reason": "<one short sentence>", "missing": "<asks without a row, short, or empty>", "feedback": "<only if the draft is wrong or incomplete: what the rules got wrong, why, and how the rules should decide next time, max 40 words; else empty>", "rule": {"type": "request|not a request|", "phrase": "<2-6 words copied exactly from the message that show the answer, so simple rules can learn it; empty if no clear phrase>"}}',
     ].filter(String).join('\n\n');
   }
 
@@ -1240,8 +1291,8 @@ var LEARN = (function () {
       source: o.source || (String(o.key).indexOf('WA|') === 0 ? 'WhatsApp' : 'Slack'),
       channel_or_group: o.group || (o.slack ? 'Slack channel of page ' + o.page : ''),
       page_by_channel: o.page, from: o.from, time: o.request || o.post,
-      message: String(o.text || '').slice(0, 1500), thread_replies: String(o.thread || '').slice(0, 2500), files: o.files || '',
-      draft: isRow ? { is_request: true, page: o.page, campaign: o.campaign, deliverable: o.deliverable, status: o.status, live_link: o.live || '', why: o.why }
+      message: String(o.text || '').slice(0, 1500), thread_replies: String(o.thread || '').slice(-4000), files: o.files || '', other_rows: o.others || [],
+      draft: isRow ? Object.assign({ live_link: o.live || '', why: o.why }, o.draft || { is_request: true, page: o.page, campaign: o.campaign, deliverable: o.deliverable, status: o.status })
         : { is_request: false, why: 'rules skipped it: ' + o.why },
     };
   }
@@ -1253,58 +1304,154 @@ var LEARN = (function () {
     if (a.is_request === false && (!o.live || by === 'Claude')) { o.status = 'Not a request'; o.why += '; ' + why; o.checked = by; return; }
     if (a.is_request === false) { o.why += '; ' + why + ' (kept: it has a live link)'; o.checked = by; return; }
     if (a.campaign && (!o.campaign || o.campaign === 'Not named' || by === 'Claude')) o.campaign = String(a.campaign).slice(0, 80);
-    if (!o.live && a.page && PAGE_USERS.indexOf(a.page) >= 0) o.page = a.page;
+    if ((!o.live || PAGE_USERS.indexOf(o.page) < 0) && a.page && PAGE_USERS.indexOf(a.page) >= 0) o.page = a.page;
     if (!o.live && a.deliverable) o.deliverable = a.deliverable;
     if (!o.live && /^(Pending|On hold|Cancelled|Rejected by client)$/.test(a.status || '')) o.status = a.status;
     o.why += '; ' + why; o.checked = by;
   }
   function rowFrom(c, a, by) {
-    return { requestTs: c.requestTs, request: c.request, post: '', page: (a.page && PAGE_USERS.indexOf(a.page) >= 0) ? a.page : c.page,
+    return { requestTs: c.requestTs, request: c.request, post: '', page: (a.page && PAGE_USERS.indexOf(a.page) >= 0) ? a.page : (c.page || 'page not mentioned'),
       campaign: a.campaign || 'Not named', deliverable: a.deliverable || '', live: '', status: /^(On hold|Cancelled|Rejected by client)$/.test(a.status || '') ? a.status : 'Pending',
-      from: c.from, slack: c.slack, group: '', key: c.key, type: 'Internal', source: 'Slack',
+      from: c.from, slack: c.slack, group: c.group || '', key: c.key, type: c.type || 'Internal', source: c.source || 'Slack',
       why: 'missed by the rules (' + c.why + '); ' + (by === 'Claude' ? 'Claude: ' : 'Gemini: ') + String(a.reason || '').slice(0, 120), checked: by, sure: true };
   }
 
+  // ---------- tracker vs AI ----------
+  // a phrase with a person's or page's name in it is no general rule
+  function hasName(ph, team) {
+    var flat = ph.replace(/[^a-z0-9]/g, '');
+    return (team || []).some(function (n) { var f = String(n).toLowerCase().split(/\s+/)[0]; return f.length >= 3 && ph.split(/[^a-z0-9]+/).indexOf(f) >= 0; }) ||
+      PAGE_USERS.some(function (p) { return flat.indexOf(p.replace(/[^a-z0-9]/g, '')) >= 0; });
+  }
+  function snap(o) { return { is_request: true, page: o.page || '', campaign: o.campaign || '', deliverable: o.deliverable || '', status: o.status || '' }; }
+  // changes when the tracker's draft changes or new replies arrive → the row is checked again
+  function print(o) { var d = o.draft; return [d.is_request ? 1 : 0, d.page, d.campaign, d.deliverable, d.status, o.live || '', o.replies || 0].join('~'); }
+  function same(a, b) {
+    var n = function (x) { return String(x || '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, ''); };
+    a = n(a); b = n(b);
+    return a === b || (a.length > 2 && b.length > 2 && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0));
+  }
+  // list of differences; for a live post the page, type and status come from Instagram, so only request / campaign are compared
+  function compare(o, a) {
+    var d = o.draft, out = [];
+    if (d.is_request !== a.is_request) out.push({ f: 'request', t: 'Request: ' + (d.is_request ? 'yes' : 'no') + ' → ' + (a.is_request ? 'yes' : 'no') });
+    else if (a.is_request) {
+      if (!o.live && a.page && PAGE_USERS.indexOf(a.page) >= 0 && a.page !== d.page) out.push({ f: 'page', t: 'Page: ' + d.page + ' → ' + a.page });
+      if (!o.live && a.deliverable && a.deliverable !== d.deliverable) out.push({ f: 'deliverable', t: 'Deliverable: ' + (d.deliverable || 'blank') + ' → ' + a.deliverable });
+      if (!o.live && a.status && a.status !== d.status) out.push({ f: 'status', t: 'Status: ' + d.status + ' → ' + a.status });
+      if (!noName(a.campaign) && !same(a.campaign, d.campaign === 'Not named' ? '' : d.campaign)) out.push({ f: 'campaign', t: 'Campaign: ' + (d.campaign || 'Not named') + ' → ' + a.campaign });
+    }
+    if (a.missing && !/^(none|no|empty|n\/a|-)\.?$/i.test(String(a.missing).trim())) out.push({ f: 'missing', t: 'AI says a row is missing: ' + String(a.missing).slice(0, 150) });
+    return out;
+  }
+  function noName(x) { return /^\s*(not named|none|n\/a|unknown|-)?\s*$/i.test(String(x || '')); }
+  function said(a) { return a.is_request ? ['Request', a.page, a.campaign, a.deliverable, a.status].filter(Boolean).join(' | ') : 'Not a request'; }
+  function show(row, o, a, model) {
+    var df = compare(o, a);
+    row.trackerSaid = o.draft.is_request ? said(o.draft) : 'Not a request (' + o.why0 + ')';
+    row.aiSaid = said(a) + (a.reason ? ' – ' + String(a.reason).slice(0, 200) : '') + (model ? ' [' + String(model).replace(/^Gemini \((.*)\)$/, '$1') + ']' : '');
+    row.fbGemini = df.length ? String(a.feedback || '').slice(0, 400) : '';
+    row.diff = df.length ? df.map(function (x) { return x.t; }).join('; ') : 'Same';
+    return df;
+  }
+  // the AI's answer on a draft row
+  function applyAI(o, a, df) {
+    var big = df.some(function (x) { return /^(request|page|deliverable|status)$/.test(x.f); });
+    if (o.sure !== false && big) {                    // rules were sure: keep the tracker's row, Claude decides
+      if (a.is_request && a.campaign && (!o.campaign || o.campaign === 'Not named')) o.campaign = String(a.campaign).slice(0, 80);
+      o.checked = 'Disagree – Claude decides';
+      return;
+    }
+    if (o.live && !a.is_request) { apply(o, a, 'Gemini'); o.checked = 'Disagree – Claude decides'; return; }
+    apply(o, a, 'Gemini');
+    o.checked = o.sure === false ? 'Gemini' : (df.length ? 'Rules + Gemini (see Difference)' : 'Rules + Gemini');
+  }
+
   function run(rows, unsure, words) {
-    var checks = words.checks || {};
-    // 1) saved answers (Claude's win over Gemini's)
-    rows.forEach(function (o) { var c = checks[o.key]; if (c) apply(o, c.answer, c.by); });
-    unsure.forEach(function (c) { var k = checks[c.key]; if (k && k.answer && k.answer.is_request === true && !rows.some(function (o) { return o.key === c.key; })) rows.push(rowFrom(c, k.answer, k.by)); });
-    // 2) new things to check, newest first
-    var since = Date.now() / 1000 - DAYS_BACK * 86400;
-    var todo = rows.filter(function (o) { return o.sure === false && !o.live && !checks[o.key] && (o.requestTs || 0) >= since; }).map(function (o) { return { o: o, row: true }; })
-      .concat(unsure.filter(function (c) { return !checks[c.key] && c.requestTs >= since; }).map(function (c) { return { o: c, row: false }; }))
-      .sort(function (a, b) { return b.o.requestTs - a.o.requestTs; });
-    rows.forEach(function (o) { if (o.sure === false && !o.checked) o.checked = 'Rules (unsure)'; });
-    if (!haveKey()) { todo.forEach(function (t) { if (t.row) t.o.checked = 'Needs check'; }); return; }
+    var checks = words.checks || {}, gem = words.gem || {}, since = new Date(CONFIG.AI_FROM + 'T00:00:00+05:30').getTime() / 1000;
+    // the tracker's own answer, kept before anything changes it
+    rows.forEach(function (o) { o.draft = snap(o); o.why0 = o.why; });
+    unsure.forEach(function (c) { c.draft = { is_request: false, page: c.page || '', campaign: '', deliverable: '', status: '' }; c.why0 = c.why; });
+    // rows of the same Slack thread know about each other
+    var base = function (o) { var m = /thread_ts=([\d.]+)/.exec(o.slack || ''); var p = String(o.key).split('|'); return p[0] === 'WA' ? p.slice(0, 3).join('|') : p[0] + '|' + (m ? Number(m[1]) : p[1]); };
+    var byBase = {};
+    rows.forEach(function (o) { var b = base(o); (byBase[b] = byBase[b] || []).push(o); });
+    rows.concat(unsure).forEach(function (o) {
+      o.others = (byBase[base(o)] || []).filter(function (x) { return x !== o; }).slice(0, 8).map(function (x) { return [x.draft.page, x.draft.deliverable, x.draft.status, x.live || ''].filter(Boolean).join(' | '); });
+    });
+    var has = {}; rows.forEach(function (o) { has[o.key] = 1; });
+
+    // one item (draft row or skipped message) + the AI's answer → result; Claude's answer always wins
+    function settle(t, a, model) {
+      var o = t.o, k = checks[o.key], claude = k && k.by === 'Claude' ? k.answer : null;
+      if (t.row) {
+        var df = a ? show(o, o, a, model) : null;
+        if (claude) { apply(o, claude, 'Claude'); o.fbClaude = claude.feedback || claude.reason || ''; }
+        else if (a && !t.rejected) applyAI(o, a, df);
+        return;
+      }
+      var use = claude || (a && !t.rejected ? a : null);
+      if (!use || use.is_request !== true || has[o.key]) return;
+      var r = rowFrom(o, use, claude ? 'Claude' : 'Gemini');
+      if (a) show(r, o, a, model); else { r.trackerSaid = 'Not a request (' + o.why0 + ')'; }
+      if (claude) r.fbClaude = claude.feedback || claude.reason || '';
+      if (!claude && o.sureSkip) r.checked = 'Disagree – Claude decides';
+      has[o.key] = 1; rows.push(r);
+    }
+
+    var todo = [];
+    rows.slice().map(function (o) { return { o: o, row: true }; }).concat(unsure.map(function (c) { return { o: c, row: false }; })).forEach(function (t) {
+      var g = gem[t.o.key];
+      t.fp = print(t.o);
+      // older answers have no fingerprint: they stay valid
+      var fresh = g && g.answer && typeof g.answer.is_request === 'boolean' && (!g.answer.fp || g.answer.fp === t.fp);
+      t.rejected = !!(g && g.rejected);
+      if (fresh || (t.o.requestTs || 0) < since) { settle(t, fresh ? g.answer : null, fresh ? g.model : ''); if (t.row && !t.o.checked && t.o.sure === false) t.o.checked = 'Rules (unsure)'; return; }
+      t.old = g; todo.push(t);
+    });
+    todo.sort(function (a, b) { return b.o.requestTs - a.o.requestTs; });
+    var wait = function (t) { settle(t, null, ''); if (t.row && t.o.checked === 'Claude') { t.o.trackerSaid = said(t.o.draft); t.o.diff = 'AI has not checked this yet'; return; } if (t.row) { t.o.checked = 'Needs check'; t.o.trackerSaid = said(t.o.draft); t.o.diff = 'AI has not checked this yet'; } };
+    if (!haveKey()) { todo.forEach(wait); return; }
+
     var more = false, u = usage(), sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
     for (var i = 0; i < todo.length; i++) {
       var t = todo[i];
-      if (u.n >= (CONFIG.GEMINI_DAILY || 200)) { if (t.row) t.o.checked = 'Needs check'; continue; }      // daily limit: Claude's check covers the rest
-      if (i >= PER_RUN || !timeLeft()) { if (t.row) t.o.checked = 'Needs check'; more = true; continue; }   // more next run
+      if (u.n >= (CONFIG.GEMINI_DAILY || 500)) { wait(t); continue; }      // daily limit: Claude's check covers the rest
+      if (i >= PER_RUN || !timeLeft()) { wait(t); more = true; continue; }  // more next run
       var a;
       try { a = ask(prompt(itemOf(t.o, t.row), words)); } catch (e) {
         Logger.log('Gemini: ' + e);
-        for (var j = i; j < todo.length; j++) if (todo[j].row) todo[j].o.checked = 'Needs check';
+        for (var j = i; j < todo.length; j++) wait(todo[j]);
+        more = false;
         if (/busy/.test(String(e))) busyRetry();
         break;
       }
       u.n++;
-      if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 200; if (t.row) t.o.checked = 'Needs check'; continue; }
+      if (a && a.limit) { u.n = CONFIG.GEMINI_DAILY || 500; wait(t); continue; }
       a = pickOne(a, t.o.page);
-      if (!a || typeof a.is_request !== 'boolean') { if (t.row) t.o.checked = 'Needs check'; continue; }
-      add.push(['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '' }),
-        String(t.o.text || '').slice(0, 300), 'Gemini' + (a._model ? ' (' + a._model + ')' : ''), 'New', stamp]);
-      if (t.row) apply(t.o, a, 'Gemini');
-      else if (a.is_request) rows.push(rowFrom(t.o, a, 'Gemini'));
-      // the lesson for the rules: a short exact phrase from the message
+      if (!a || typeof a.is_request !== 'boolean') { wait(t); continue; }
+      if (noName(a.campaign)) a.campaign = '';
+      t.rejected = false;
+      var model = 'Gemini' + (a._model ? ' (' + a._model + ')' : '');
+      var df = compare(t.o, a);
+      var line = ['check', t.o.key, JSON.stringify({ is_request: a.is_request, page: a.page || '', campaign: a.campaign || '', deliverable: a.deliverable || '', status: a.status || '', reason: a.reason || '', missing: a.missing || '', feedback: a.feedback || '',
+        tracker: t.o.draft, difference: df.map(function (x) { return x.t; }).join('; ') || 'Same', fp: t.fp }),
+        String(t.o.text || '').slice(0, 300), model, 'New', stamp];
+      // checked again → the old answer's row is replaced, so the tab doesn't fill up
+      if (t.old && String(sh.getRange(t.old.row, 2).getValue()) === t.o.key) sh.getRange(t.old.row, 1, 1, WORDS_HEADERS.length).setValues([line]);
+      else add.push(line);
+      settle(t, a, model);
+      // the lesson for the rules: a short exact phrase from the message 
+      // rules were unsure → used straight away; rules were sure but Gemini disagrees → only a suggestion until Claude sets it to OK
       var r = a.rule || {}, ph = String(r.phrase || '').trim().toLowerCase();
       var smart = /^gemini-3(\.\d)?-flash$|deepseek/.test(a._model || '');      // Flash Lite / Gemma answers are used, but don't teach rules
-      if (smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
+      var unsureItem = t.row ? t.o.sure === false : !t.o.sureSkip;
+      var disagree = df.some(function (x) { return x.f === 'request'; });
+      if ((unsureItem || disagree) && smart && /^(request|not a request)$/.test(r.type || '') && ph.length >= 6 && ph.length <= 60 && ph.split(/\s+/).length >= 2 &&
           String(t.o.text || '').toLowerCase().indexOf(ph) >= 0 && !words.rules[ph] && !/@|wldd|https?:/.test(ph) &&
-          !words.team.concat(PAGE_USERS).some(function (n) { return ph.indexOf(String(n).toLowerCase().split(/[ ._]/)[0]) >= 0; })) {
+          !hasName(ph, words.team)) {
         words.rules[ph] = 1;
-        add.push([r.type, ph, '', 'Gemini, from: ' + String(t.o.text || '').slice(0, 200), 'Gemini', 'New (Gemini)', stamp]);
+        add.push([r.type, ph, '', 'Gemini, from: ' + String(t.o.text || '').slice(0, 200), 'Gemini', unsureItem ? 'New (Gemini)' : 'Suggested (Claude to approve)', stamp]);
       }
     }
     saveUsage(u);
@@ -1325,7 +1472,7 @@ var LEARN = (function () {
       ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create();
     } catch (e) {}
   }
-  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne };
+  return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, compare: compare };
 })();
 
 // ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
@@ -1337,7 +1484,7 @@ function testGemini_() {
   const d = draftRows(true);
   const from = Date.UTC(2026, 11, 1) / 1000 - 19800, to = Date.UTC(2026, 11, 21, 14, 0) / 1000 - 19800;
   const items = d.all.filter(o => o.sure === false && o.requestTs >= from && o.requestTs < to).map(o => ({ o: o, row: true }))
-    .concat(d.unsure.filter(c => c.requestTs >= from && c.requestTs < to).map(c => ({ o: c, row: false })));
+    .concat(d.unsure.filter(c => !c.sureSkip && c.requestTs >= from && c.requestTs < to).map(c => ({ o: c, row: false })));
   const sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
   // run it again to continue: messages already tested are skipped
   const done = {};
@@ -1423,9 +1570,11 @@ var SMART = (function () {
     storyAsk: /(\b(re-?share|share|post|put|add|upload)\b[^.\n]{0,40}\bstor(y|ies)\b|\bstor(y|ies)\b[^.\n]{0,25}\b(bhi|too|also|pe|par|on)\b)/i,
     extraPostAsk: /\b(one more|another|ek aur|1 more)\s+(post|reel|carousel|static|meme dump)\b/i,
     cancel: /(don'?t|dont|do not|mat)\s+(take|post|put)[^.\n]{0,20}(live)?|\bcancel(l?ed)?\b|\bnot going live\b|\bskip(ping)?\b|\bdrop (it|this)\b/i,
-    hold: /\b(please |pls )?hold\b/i,
+    hold: /\b(please |pls )?hold\b|\bpaused?\b/i,
     rejected: /\b(client )?reject(ed)?\b/i,
     ask: /\b(take (this|it|these)? ?live|go live|please post|pls post|kindly post|post (this|it)\b|re-?share|can (you|we) (please )?(post|take|do|share)|(live|post) (kar|kr) ?(do|dena|dijiye)|meme dump|new\s*bri?e?f)\b/i,
+    // "take this live ... and also as a story" = a post AND a story
+    alsoStory: /\b(and|also|plus)\s+(also\s+)?((as|on|in|to)\s+)?(a\s+|the\s+)?stor(y|ies)\b|\bas (a )?(post|reel|carousel) (and|&) (a )?story\b|\bstor(y|ies)\s+(bhi|too|also|as well)\b/i,
     wrongLink: /\b(wrong|galat|incorrect) link\b|\bnot (this|the right) link\b/i,
     ig: /https?:\/\/(?:www\.)?instagram\.com\/[^\s|>]+/g,
   };
@@ -1451,6 +1600,13 @@ var SMART = (function () {
     return '';
   }
   // which of our pages a link belongs to ('' if unknown)
+  // "please replace Indian Memes for this campaign with Newsline" → cancelled for Indian Memes
+  function movedAway(t, page) {
+    var m = /\breplace\b([^\n]{2,60}?)\bwith\b/i.exec(String(t || ''));
+    if (!m) return false;
+    var flat = function (x) { return String(x).toLowerCase().replace(/[^a-z0-9]/g, ''); };
+    return String(page || '').split(/\s*\/\s*/).some(function (p) { var n = flat(p).replace(/^the/, ''); return n.length >= 5 && flat(m[1]).indexOf(n) >= 0; });
+  }
   function ownerOf(c) {
     if (!c) return '';
     if (c.kind === 'story') return c.user || '';
@@ -1644,12 +1800,16 @@ var SMART = (function () {
       var draftFiles = req.files.slice();
       thr.forEach(function (m) { if (m[8]) String(m[8]).split(/,\s*/).forEach(function (f) { draftFiles.push(f); }); });
       var items = [{ kind: 'main', ask: req.first, texts: texts, links: [], why: req.why.slice() }];
+      if (RE.alsoStory.test(texts.join('\n')) && RE.ask.test(texts.join('\n').replace(RE.alsoStory, ' ')))
+        items.push({ kind: 'story', ask: req.first, texts: texts, links: [], implied: true, why: ['the same message also asks for a story'] });
       var status = '', statusWhy = '';
       thr.forEach(function (m) {
         var t = String(m[5] || '');
         var team = isTeam(m[4]);
         if (!team && RE.insight.test(t)) return;
         if (!team && (RE.storyAsk.test(t) || RE.extraPostAsk.test(t))) {
+          var again = RE.storyAsk.test(t) && items.filter(function (x) { return x.kind === 'story' && !x.links.length && x.ask[4] === m[4] && (x.implied || (/\?\s*$/.test(t.trim()) && words(t) <= 5)); })[0];
+          if (again) { again.why.push('asked again: "' + clean(t).slice(0, 40) + '"'); return; }
           items.push({ kind: RE.storyAsk.test(t) ? 'story' : 'extra', ask: m, texts: [t], links: [], why: ['extra ask in thread: "' + clean(t).slice(0, 60) + '"'] });
           return;
         }
@@ -1679,7 +1839,8 @@ var SMART = (function () {
             if (!target.links.some(function (x) { return x.code === c.code; })) { target.links.push(c); target.liveAt = ts(m); taken[c.code] = true; }
           });
         }
-        if (!team) {
+        if (movedAway(t, req.page)) { status = 'Cancelled'; statusWhy = clean(t).slice(0, 60); }
+        else if (!team) {
           if (RE.rejected.test(t)) { status = 'Rejected by client'; statusWhy = clean(t).slice(0, 60); }
           else if (RE.cancel.test(t)) { status = 'Cancelled'; statusWhy = clean(t).slice(0, 60); }
           else if (RE.hold.test(t)) { status = 'On hold'; statusWhy = clean(t).slice(0, 60); }
@@ -1710,9 +1871,31 @@ var SMART = (function () {
           key: chan(it.ask) + '|' + ts(it.ask) + (idx ? '|' + idx : ''),
           why: why.join('; '),
           sure: !!link || idx > 0 || !!req.sure,
-          text: texts.join('\n').slice(0, 1500),
-          thread: thr.slice(0, 25).map(function (x) { return x[4] + ': ' + String(x[5] || '').slice(0, 200); }).join('\n'),
+          text: (idx ? '[ask in thread] ' + it.texts.join('\n') + '\n[first message] ' : '') + texts.join('\n').slice(0, 1500),
+          files: draftFiles.join(', ').slice(0, 300), replies: thr.length,
+          thread: thr.slice(-25).map(function (x) { return x[4] + ': ' + String(x[5] || '').slice(0, 200); }).join('\n'),
         });
+      });
+    });
+
+    // 3a) threads started by the page team ("@Aditi taking this live, is it okay?"): a story / extra ask inside is a request,
+    //     and a live link inside answers the open request of that page (matched in 3b)
+    rows.forEach(function (top) {
+      if (isReply(top) || !isTeam(top[4])) return;
+      (replies[chan(top) + '|' + String(ts(top))] || []).forEach(function (m) {
+        var t = String(m[5] || '');
+        if (!isTeam(m[4])) {
+          if (RE.insight.test(t) || !(RE.storyAsk.test(t) || RE.extraPostAsk.test(t))) return;
+          var story = RE.storyAsk.test(t);
+          if (/\?\s*$/.test(t.trim()) || out.some(function (o) { return story && o.deliverable === 'Story' && !o.live && o.inThread === String(ts(top)); })) return;
+          out.push({ requestTs: ts(m), request: fmt(ts(m)), post: '', page: m[3], campaign: 'Not named', deliverable: story ? 'Story' : 'Post', live: '', status: 'Pending', from: m[4],
+            slack: slackLink(ws, m) + '?thread_ts=' + threadOf(m) + '&cid=' + chan(m), key: chan(m) + '|' + ts(m) + '|1', inThread: String(ts(top)),
+            why: 'ask in a thread the page team started: "' + clean(t).slice(0, 60) + '"; no live link yet', sure: false, text: t.slice(0, 800), replies: 0,
+            thread: [top].concat(replies[chan(top) + '|' + String(ts(top))]).slice(-25).map(function (x) { return x[4] + ': ' + String(x[5] || '').slice(0, 200); }).join('\n') });
+          return;
+        }
+        var ls = igLinks(m).filter(function (c) { return !taken[c.code] && (isOurs(ownerOf(c)) || (!ownerOf(c) && c.kind !== 'story')); });
+        if (ls.length) liveMsgs.push({ g: { msgs: [m], channel: chan(m), from: m[4], page: m[3] }, links: ls });
       });
     });
 
@@ -1811,14 +1994,14 @@ var SMART = (function () {
 
     out.sort(function (a, b) { return a.requestTs - b.requestTs; });
     // skipped messages the rules were not sure about (Gemini checks whether they were really requests)
-    var unsure = skipped.filter(function (x) { return !x[2]; }).map(function (x) {
+    var unsure = skipped.filter(function (x) { return !x[2] || !/^(page team message|tag \/ short message|slot ask, no asset)$/.test(x[1]); }).map(function (x) {
       var g = x[0], m0 = g.msgs[0];
       var thr = replies[g.channel + '|' + String(ts(m0))] || [];
       return {
         key: chan(m0) + '|' + ts(m0), requestTs: ts(m0), request: fmt(ts(m0)), page: g.page, from: g.from,
         slack: slackLink(ws, m0), text: g.msgs.map(function (m) { return String(m[5] || ''); }).join('\n').slice(0, 1500),
         thread: thr.slice(0, 25).map(function (y) { return y[4] + ': ' + String(y[5] || '').slice(0, 200); }).join('\n'),
-        files: g.msgs.map(function (m) { return m[8] || ''; }).filter(String).join(', '), why: x[1],
+        files: g.msgs.map(function (m) { return m[8] || ''; }).filter(String).join(', '), why: x[1], sureSkip: !!x[2], replies: thr.length,
       };
     });
     return { requests: out, skipped: skipped, unsure: unsure };
@@ -2073,6 +2256,7 @@ var WA = (function () {
     PAGE_ALIASES.push([user, new RegExp('\\b(' + names.join('|') + ')\\b', 'i')]);
     PAGE_USERS.push(user);
   }
-  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage };
+  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage, pagesIn: pagesIn,
+    isTeam: function (f, team) { return TEAM.test(f) || (team || []).map(lcw).indexOf(lcw(f).replace(/\s*wldd\s*$/, '')) >= 0; } };
 })();
 
