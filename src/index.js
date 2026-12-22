@@ -613,7 +613,7 @@ async function handleAi(body, env) {
       if (!r.ok) return Response.json({ ok: false, error: "nvidia " + r.status }, { status: 503 });
       let d = {}; try { d = JSON.parse(t); } catch (e) {}
       const text = (d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "";
-      return Response.json({ ok: true, model: j.model, text });
+      return Response.json({ ok: true, model: j.model, text, usage: d.usage || null });
     } catch (e) {
       return Response.json({ ok: false, error: "nvidia slow: " + String(e && e.message || e).slice(0, 100) }, { status: 503 });
     }
@@ -630,7 +630,7 @@ async function handleAi(body, env) {
       temperature: 0,
     });
     const text = (r && (r.response || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || "";
-    return Response.json({ ok: true, model, text: typeof text === "string" ? text : JSON.stringify(text) });
+    return Response.json({ ok: true, model, text: typeof text === "string" ? text : JSON.stringify(text), usage: (r && r.usage) || null });
   } catch (e) {
     const msg = String(e && e.message || e);
     // free daily allowance used up → 429 so the sheet moves to the next model

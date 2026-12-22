@@ -2389,7 +2389,9 @@ function threeWay_() {
   const factLines = facts.map(c => c + ' = post on @' + ig[c].user + (ig[c].epoch ? ', live ' + fmt(ig[c].epoch) : ''));
   const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, lines.length, 5).setValues(lines);
   // ---- Output 1: the rules alone ----
+  const t1 = Date.now();
   const d = draftRows(true);
+  const rulesSec = (Date.now() - t1) / 1000;
   const inT = t => t >= from && t < to;
   const rules = d.all.filter(o => o.page === SAMPLE.PAGE && inT(o.requestTs || 0));
   const OH = ['Request date & time', 'Requested by', 'Where (Slack / WhatsApp group)', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Message (short)'];
@@ -2415,12 +2417,13 @@ function threeWay_() {
   };
   const parse = t => { const s = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(json)?/g, ''); try { return JSON.parse(s.trim()); } catch (e) {} const m = s.match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : null; } catch (e) { return null; } };
   // Output 2: the best AI that answers, in the priority order (Kimi → Gemini Flash → DeepSeek → Flash Lite)
-  const tried = [];
+  const tried = [], stat = {};
   const viaBot = (model, extra) => {
     const r = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
       payload: JSON.stringify(Object.assign({ secret: CONFIG.SHARED_SECRET, model: model, prompt: prompt, max_tokens: 6000 }, extra || {})) });
     if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
-    return JSON.parse(r.getContentText()).text;
+    const jj = JSON.parse(r.getContentText()); stat.usage = jj.usage || null;
+    return jj.text;
   };
   const gem = m => {
     const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
@@ -2428,6 +2431,7 @@ function threeWay_() {
       payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8000 } }) });
     if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
     const j = JSON.parse(r.getContentText());
+    const um = j.usageMetadata || {}; stat.usage = { prompt_tokens: um.promptTokenCount, completion_tokens: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0), total_tokens: um.totalTokenCount };
     return j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
   };
   const chain = [
@@ -2436,11 +2440,22 @@ function threeWay_() {
     ['DeepSeek V4 Flash (Cloudflare)', () => viaBot('@cf/deepseek-ai/deepseek-v4-flash-0731')],
     ['Gemini 3.5 Flash Lite', () => gem('gemini-3.5-flash-lite')], ['Gemini 3.1 Flash Lite', () => gem('gemini-3.1-flash-lite')],
   ];
-  let n2 = 'failed', used = '';
+  let n2 = 'failed', used = '', aiSec = 0, aiWaste = 0;
   for (let k = 0; k < chain.length; k++) {
-    try { const a = parse(chain[k][1]()); if (a && a.requests) { used = chain[k][0]; n2 = outAI('Output 2 – AI', a.requests, 'Model: ' + used + (tried.length ? ' (not available: ' + tried.join(', ') + ')' : '')); break; } tried.push(chain[k][0] + ' (bad answer)'); }
+    const tk = Date.now();
+    try { stat.usage = null; const a = parse(chain[k][1]()); aiSec = (Date.now() - tk) / 1000; if (a && a.requests) { used = chain[k][0]; n2 = outAI('Output 2 – AI', a.requests, 'Model: ' + used + (tried.length ? ' (not available: ' + tried.join(', ') + ')' : '')); break; } tried.push(chain[k][0] + ' (bad answer)'); }
     catch (e) { tried.push(chain[k][0]); Logger.log(chain[k][0] + ': ' + e); }
+    if (!used) aiWaste += (Date.now() - tk) / 1000;
   }
+  // run stats: time and data for each output (Claude fills its own row)
+  const u = stat.usage || {};
+  const ss8 = fresh('Run stats', ['Output', 'Who', 'Time taken', 'Input', 'Output', 'Total', 'Notes']);
+  ss8.getRange(2, 1, 3, 7).setValues([
+    ['Output 1', 'Smart tracker (rules, Apps Script)', rulesSec.toFixed(1) + ' s', 'all Slack + WhatsApp log rows', '', 'no AI tokens (free code)', 'Time includes reading the whole log and the Instagram facts (cached)'],
+    ['Output 2', used || 'no AI answered', aiSec.toFixed(1) + ' s' + (aiWaste ? ' (+ ' + aiWaste.toFixed(0) + ' s waiting on AIs that failed: ' + tried.join(', ') + ')' : ''),
+      (u.prompt_tokens || '?') + ' tokens', (u.completion_tokens || '?') + ' tokens', (u.total_tokens || '?') + ' tokens', 'Prompt: ' + prompt.length + ' characters of chat + rules; free tier'],
+    ['Output 3', 'Claude', '(Claude fills in)', '', '', '', ''],
+  ]);
   ['Output 2a – AI (Gemini)', 'Output 2b – AI (DeepSeek)'].forEach(n => { const x = ss.getSheetByName(n); if (x) ss.deleteSheet(x); });
   const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2 (' + (used || 'no AI answered') + ') ' + n2 + '. Tell Claude "three-way done".';
   try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
