@@ -1,0 +1,278 @@
+# Campaign tracking rulebook
+
+Dec 23, 2026 · @WLDD DP Team
+
+## How to use this rulebook
+
+This is the one set of rules for campaign tracking. The Smart tracker (bot code), the AI (Kimi / Gemini) and Claude all follow it, and their outputs are compared against it.
+
+- **Smart tracker** follows these rules as code. A rule that is not in the code yet is listed as a code fix in the daily report.
+- **AI** gets this rulebook with every question, plus past examples of mistakes.
+- **Claude** applies it in every check and writes an RCA whenever someone breaks it.
+
+**When two rules seem to clash, this order wins:**
+
+1. A decision written in the Decisions tab for that exact message or link.
+2. The link: one live link = one campaign = one row.
+3. “A request is a request”: when in doubt, a real ask is kept as a row (Pending), never dropped.
+4. The rest of this rulebook.
+
+**How rules change:** only the user adds or changes a rule. Claude proposes changes in the daily report or in chat; once the user agrees, Claude updates this rulebook, the bot code and the AI instructions together, so all three stay the same.
+
+## How the tracker works end to end
+
+*Diagram: Every request reaches the dashboard by itself; Claude checks and teaches (campaign tracker · sources to dashboard, with the checks)*
+
+Slack channels · logged live by the bot\
+WhatsApp groups · exports you upload\
+Instagram · owner, time, counts\
+Portal · creator.wldd.in cards\
+Bot sheet: Slack log + WhatsApp log · every message and thread reply, written like a chat\
+Smart tracker (rules) · runs on every new message, free · requests, live links, status\
+AI (Kimi, then Gemini Flash) · reads the same chat on its own · second opinion, free\
+Claude teaches\
+Compare rules and AI · agree: Bot · disagree: To check\
+Dashboard · Requests tab (final data) · bot adds every request · one row per link · fills blanks only\
+Claude check (cloud, 4 times a day) · reviews every new row and message · fixes rows, writes RCAs, teaches\
+Portal check (laptop, daily) · campaign names, Approved status · portal-only posts, FOC back\
+Nightly code check, 11:45 PM Slack DM to you · missing rows, Claude missed, the report of every check
+
+Messages flow in from Slack (live) and WhatsApp (uploads) into the bot sheet. The Smart tracker and the AI each judge them on their own; where they agree the bot adds the row to the dashboard as “Bot”, where they disagree as “To check”. Claude reviews every new row four times a day, fixes mistakes and teaches both; the portal check adds campaign names once a day; a code check every night lists anything still missing and sends you the report at 11:45 PM.
+
+**Who does what:**
+
+| Step | Who | When | Cost |
+| --- | --- | --- | --- |
+| Log every Slack message and thread reply | Bot | Instantly | Free |
+| Log WhatsApp | Bot | When you upload a chat export | Free |
+| Draft requests, links, status | Smart tracker | On every new message | Free |
+| Second opinion | AI (Kimi, then Gemini 3.8 / 3.6 / 3 Flash) | In batches | Free |
+| Add rows to the dashboard | Bot | Minutes after a message | Free |
+| Review, fix, RCA, teach | Claude | 11:13 AM, 3:13 PM, 7:13 PM, 11:13 PM | Your Claude limit |
+| Portal cards and names | Claude, on your laptop | Once a day (2–11 PM) | Your Claude limit |
+| Missing-row check + report | Bot | 11:45 PM | Free |
+
+## Pages and sources
+
+The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is 17: theindianmemes, thedopeindian, freshindianmemes, sarcaxmind, tandoorimemes, totalchutzpa, indian.standup, indiansavagetexts, sarcaxmic, news.parody, theinternet.club, reelyflix, jhalla.wallah, unemployed.graduate\_, \_relatablegram\_, sarcastic.ind, the.startupjourney.
+
+| Source | How it reaches the tracker | Which page |
+| --- | --- | --- |
+| Slack campaign channels | The bot logs every message and thread reply in real time (Slack log tab) | The channel’s page; the Fresh Indian Memes channel = freshindianmemes, sarcaxmind, tandoorimemes, totalchutzpa |
+| Rahul DP Campaign (WhatsApp) | Chat export uploaded in the bot DM (WhatsApp log tab) | The page named, or the page of the person tagged / the link posted |
+| Page groups, e.g. The Indian Memes Internal (WhatsApp) | Chat export upload | That page |
+| WLDD X DP Handles, DP Pages x Meme’d, DP (all pages), Campaign Central (WhatsApp) | Chat export upload | The pages named in the message |
+| TSI group (WhatsApp) | Not uploaded yet | – |
+| creator.wldd.in portal | Read daily by the portal check | The card’s page (the link’s owner) |
+| Instagram | Facts for each link: owner, live time, type, and likes/comments/views at day 7 | The link’s owner |
+
+**New page:** adding the Campaign Tracker bot to a page’s Slack channel adds that page everywhere (Pages tab, dashboard, websites, checks), with a 40-day catch-up of Slack, WhatsApp and portal.
+
+**WhatsApp is only as current as the last upload.** Slack is always current.
+
+## What counts as a request
+
+**A request is a request.** Every ask to post, take live or reshare something on one of our pages is its own row, whatever happened to it afterwards: Live, Pending, On hold, Cancelled, moved to another page, or rejected by the client.
+
+**These are requests:**
+
+- A brief (in the message, a doc, a PDF or a Drive link) shared with the page team.
+- An asset or creative with “take it live”, “please post”, “kar dena live”, “ye kar dena”, “schedule kar dena”, “possible to post?”, “slot abhi?” + asset.
+- A story or extra post asked **inside a thread**, even an old thread or an insight-request thread (“reshare this in story”, “on story also”).
+- Every page named in one brief is its own request (“Pages: theindianmemes, sarcaxmic, indiansavagetexts” = 3 requests).
+- Post + story asked together = 2 requests.
+- Different briefs from the same person back to back = separate requests.
+- A request that never went live, was put on hold or was dropped still counts.
+- A live link of our page with no ask found is still a campaign: it gets a row, and the ask is looked for (own thread first).
+
+**These are not requests:**
+
+- Insight requests: “please share insights”, “upload insights on the portal”, portal insight links. A link inside an insight request is never a new campaign.
+- Approving a draft of an existing request (“this is approved”, “gtg”, “which one is approved”).
+- Edits on a post already live: move a slide, change the caption, add tags or mandates, use this music, remove something.
+- Chasers: “live link?”, “any update?”, “is this done?”, “when will it go live?”.
+- “Please check” pings, “brief here / X will be your POC” intros, status updates (“not live yet”).
+- The page team talking among themselves.
+- A WhatsApp message about a campaign that was asked on Slack (that is an insight or follow-up message).
+- A request redirected to another channel (“share this in the FIM channel”): the request is counted where it is re-sent, once.
+
+**When unsure:** if no existing row covers that page and campaign, it is a new request (Pending). A missing request is worse than an extra row, because an extra row is visible and gets fixed.
+
+## Deciding the page
+
+Use the first rule that gives an answer:
+
+1. **The live link’s owner.** Once a request has a live link, the page is whose post or story it is (from Instagram). This beats everything below.
+2. **A page named in the ask** (“take live on tim”, “Page: sarcaxmic”, “on indianmemes”). Short names count: TIM = theindianmemes, TSI = sarcastic.ind, FIM = freshindianmemes.
+3. **The Slack channel.** A page’s channel = that page. The Fresh Indian Memes channel = one of its 4 pages: use the page named, else the link’s owner; with neither, write “FIM channel – page not mentioned” and mark it To check.
+4. **A page-only WhatsApp group** (e.g. The Indian Memes Internal) = that page.
+5. **The person tagged.** In a shared group, the page of the page-team member who was tagged and who posts it (Shivalika = theindianmemes, Chanda = sarcastic.ind, and so on).
+6. **Nearby messages** in the same thread or the minutes around it.
+
+A request in one page’s channel that names another page belongs to the page named, and it is counted once (where it was finally asked).
+
+## Matching live links to requests
+
+**One live link = one campaign = one row.** There are never two campaigns in one post. If two rows share a link, they are merged into one.
+
+Tracking works in two separate steps:
+
+1. **Every request gets a row first**, the moment it is asked, with or without a link (Pending until a link comes).
+2. **Every link found is then connected to the request it belongs to.** The link fills that request’s row. It never makes a second row for a request that already has one.
+
+**How long a link can take:** on Slack most links come within 48–72 hours, on WhatsApp often after 4–5 days. Those are only the usual cases: a link can come up to about 25–30 days after its request (like portal cards). So every search for a request looks back through **this month and the whole previous month**, never further. (A January check also searches December.)
+
+**Step A — the usual cases (connect straight away):**
+
+1. The link is a **reply in the request’s own thread**. This always wins, however late.
+2. The link is in the **next message or the next few messages** after the request, for that page, by the requester or the page team.
+3. The link is inside a thread, and the **request is in that thread or 2–3 messages above it**.
+4. **WhatsApp:** a link posted by the person who was tagged in an ask (or by their page), after the ask.
+
+**Step B — the leftovers (connect only when very sure):**
+
+After step A, take every **request with no link** and every **link with no request** (from this month and the previous month) and try to pair them. A pair is made only when the evidence clearly agrees:
+
+- the same page, and
+- the **same brand or campaign**: the Instagram caption, tagged brand or collab account, or portal campaign name matches the brief, and
+- the same kind of post (a story link pairs with a story ask, a post with a post), and
+- the link went live **after** the request.
+
+If two requests could fit, or anything does not match, **do not pair**. Leave the request as Pending, give the link its own row, and mark both “To check” so Claude decides. A wrong pair is worse than an unpaired one.
+
+**Never:**
+
+- Join a link to a request that **already has its own link**.
+- Join a link to a request whose **content does not match**, even if it is the nearest one in time. (Example: Sid’s 7 Dec Amol Parashar link is not his 1 Dec Hotstar brief.)
+- Join a link to an ask **meant for another page** or another person. (Example: Shanu’s 4 Dec 11:31 AM ask was for Chanda / sarcastic.ind, not theindianmemes.)
+- Treat a link inside an insight request as a new campaign.
+- Drop a link because its request is in an earlier month or was never logged in this run.
+
+**Requests and links across months:**
+
+| Case | What happens |
+| --- | --- |
+| Ask in Nov, link in the same thread in Dec | The Nov row gets the link: Status Live, Post date in Dec |
+| Ask in Nov, link in Dec in a later message, not in the thread | Matched by content to the open Nov request; the Nov row gets the link |
+| Message in Nov, the ask made in a Dec reply | A Dec request: its date is the reply’s own time |
+| Ask in a Nov reply, link in Dec | Same as the first two: the Nov row gets the link |
+
+- **A row belongs to the month of the ask.** “Track December” means every ask made in December **plus** every link that went live in December, even when it fills a November row.
+- **Replies count by their own date.** A December check reads every December reply, including replies to older threads.
+- **Every check looks at open requests and unpaired links from this month and the previous month** when connecting. Nothing older than that.
+
+**Special links:**
+
+- **instagram.com/share/… links** are opened by the bot to get the real post or story link. If one cannot be opened, match it by post time.
+- **Story links** (instagram.com/stories/page/id): the page is in the link; the live time is read from the story id.
+- **Reference links** shared inside a brief before the post (examples to copy) are not live links.
+- **A post removed and reposted** stays one row: the new link in Live Link, the old one in Old link.
+- **A live link with no ask found** still gets a row (Source Slack or WhatsApp, campaign from the portal later).
+
+## Status
+
+| Status | When |
+| --- | --- |
+| Live | The request has its live link |
+| Pending | Asked, no live link yet, nothing says it stopped |
+| On hold | The requester said hold, pause, skip for now, later, “we can pause as of now”, “Thursday with new copy” |
+| Cancelled | The requester said drop it, cancel, not needed, “client gave some other direction”, or moved it to another page (“replace page X with Y”) |
+| Rejected by client | The requester says the client rejected it |
+
+- Only the **requester’s side** changes a status to On hold or Cancelled. A page-team question (“is it cancelled?”) with no answer changes nothing.
+- A later live link turns On hold or Pending into Live.
+- Only Claude can mark a row “Not a request” (and then removes it from the dashboard, with a reason in the Decisions tab).
+
+## Type and Source
+
+**Type has only three values: Internal, External, FOC.**
+
+| Where the request came from | Type |
+| --- | --- |
+| Slack | Internal, never FOC |
+| Rahul DP Campaign (WhatsApp) | Internal, never FOC |
+| Any card on the portal | Internal or External, never FOC |
+| Other WhatsApp groups, shared by Sid (Sudarshan) or Pradheeksha | External |
+| Other WhatsApp groups, anyone else | Internal |
+| Portal-only post (no request found) | Internal |
+
+**FOC rule (WhatsApp from other groups only):**
+
+1. Live for less than 15 days: stays Internal / External.
+2. At 15 days with no portal card: becomes **FOC**.
+3. Between day 15 and day 30: if a portal card appears, it goes back to Internal / External.
+4. After 30 days: leave it as it is.
+5. A Pending request is never FOC.
+
+**Source** is one of: Slack, WhatsApp, Portal, Portal + Slack, Portal + WhatsApp. A request never comes on both Slack and WhatsApp; a WhatsApp message about a Slack campaign does not make it “WhatsApp”.
+
+## Filling each field
+
+| Field | Rule |
+| --- | --- |
+| Request date & time | Time of the message that made the ask (not the brief’s later edits, not the live time) |
+| Post date & time | Always the **Instagram live time** of the link; else the portal’s posted time; else the time read from the link id. Never the portal add date or the time the link was shared |
+| Page | See “Deciding the page” |
+| Campaign / Brand | The **portal’s campaign name** once a card exists; before that, the name from the chat (brand, brief title, hashtags); else “Not named”. Names from Shanu’s sheet are never used |
+| Deliverable | Post, Reel, Carousel or Story, from Instagram once live (the real type wins over what the brief said) |
+| Live Link / Old link | The request’s live link; a removed-and-reposted post keeps the old link in Old link |
+| Requested by | The person who asked, never the page team. Phone numbers are replaced by the saved name (+91 78929 62479 = Shanu, +91 93110 67678 = Smayra) |
+| Slack link / WhatsApp group | The ask’s Slack link; the WhatsApp group name exactly as in the WhatsApp log (“Rahul DP Campaign”, not “Rahul grp”) |
+| Likes, Comments, Views | From the Instagram API **7 days after the post went live** (final numbers). Portal numbers only where the API has none |
+| Portal card status | Only the latest: Approved beats Rejected |
+
+**Dates** are written as dd-mm-yyyy with the time on the next line (h:mm AM/PM, IST).
+
+## Portal rules
+
+- The portal (creator.wldd.in) is **read only**: never log in, never type a password, never upload anything without asking.
+- Read it by **date filter only** (no page filter), covering posts from **45 days before** the period, because cards are often added days or weeks late. Keep cards by the date they were added.
+- A card is matched to a dashboard row **by its link** (link = primary key). It fills the campaign name, Portal card status, the “Portal +” source and missing likes/comments/views.
+- A card with no row becomes a row: Source Portal, Type Internal, status Live.
+- **Rejected cards:** ignored unless the card’s page matches and a Slack or WhatsApp request exists. Always ignore “\[AUTO REJECTED\] The link does not belong to the profile”.
+- A post with both an Approved and a Rejected card = one row, status “Approved”.
+- A portal card appearing within 30 days moves a FOC row back to Internal / External.
+
+## Dashboard rules
+
+The dashboard sheet’s **Requests** tab is the final data. The dashboard and the 3 websites read only that tab.
+
+- **One row per link.** Before adding a row, check column S (Key) for the link, the Slack link, or (WhatsApp, no link) page + requester + request time within 5 minutes, whatever the group is called.
+- **The bot adds every tracked request by itself** (column O: “Bot” when rules and AI agree or there is a live link, “To check” otherwise). It only fills empty cells and never overwrites.
+- **Claude reviews every new row:** right → O = “Claude checked”; wrong detail → fixed; not a request → a Claude answer goes in Tracker words first (so the bot does not add it again), then the row is removed.
+- **Existing rows:** fill blanks only. The only values ever overwritten are Type (FOC rule) and Portal card status (latest).
+- **Merge** two rows that share a link: keep the row with the portal data, fill in the request details from the other, remove the other. Merging is one of only two allowed deletions (the other: a bot row that is not a request).
+- **Never write to column S** (it is a formula). Write phone numbers as text.
+- Requests the user already said no to are never added: the 4 ACKO stories of 30 Nov, Shark Ninja sarcastic.ind DgfS3LETRzr, Bluestone sarcastic.ind DgiCFNczeZv.
+- Every judgment call is written in the **Decisions** tab with the reason; anything only the user can decide is marked “Open - ask user” and asked in chat.
+
+## Never do
+
+- **Never edit** the external tracker or Shanu’s sheet. Read only.
+- **Never touch** the dashboard’s Summary tab, sheet sharing or formatting.
+- **Instagram, Slack and the portal are read only:** no posting, no logging in, no passwords, no copying login tokens or cookies.
+- **Never create a new tab or sheet** without asking the user first.
+- **Never ask the user about clear cases:** a clear ask is a request; the channel decides the page.
+- **Never mark something FOC early**, and never mark Slack, Rahul-group or portal requests FOC.
+- **Never decide from link matching alone:** read the actual messages and their thread first.
+- **Never review a message without its thread:** replies belong to their parent message, even in old threads.
+- **Never re-check old data** in a daily run: only new messages, new uploads and new portal cards (except a new page’s 40-day catch-up). The one exception: a new link may fill an open request’s row from this month or the previous month.
+- **Never put keys or tokens** in GitHub, the sheets or memory.
+- **Never push website changes** unless the user says so (except adding a new page).
+
+## Worked examples (December)
+
+| Message | Right answer | Why |
+| --- | --- | --- |
+| Sid, The Indian Memes Internal, 1 Dec 10:46: “New brief for your page, go live is today”; 5:18 PM: “Pls HOLD for today… Thursday with new copy” | Request, **On hold**, no link | Hold said by the requester. The 7 Dec link belongs to Sid’s 7 Dec Amol Parashar ask |
+| Shanu, Rahul DP Campaign, 4 Dec 11:31 “ye kar dena na live” (after asking Chanda for a TSI slot) | Request for **sarcastic.ind** (DghH7q1TU\_A) | Chanda replied “Ji” and posted it |
+| Shanu, 4 Dec 11:36 “@Shivalika this is approved, please take it live” | Request for **theindianmemes**, Dghw4eUk-2s | Tagged Shivalika, who posted it 6:31 PM |
+| Shanu, 4 Dec 9:20 PM Angel One hashtags + “ye subha ke liye schedule kar dena” | Request, live DgkX\_7\_k0NA (5 Dec) | Its own ask; not the 11:31 AM message |
+| Shreejith, 1 Dec, reply in his 30 Nov insight-request thread: “reshare this in the story” | Request (Story), live 2 Dec | A story ask inside an old insight thread still counts |
+| Neeraj, 15 Dec “meme dump” + brief PDF, then “lets drop this, client gave some other direction” | Request, **Cancelled** | A dropped request is still a request |
+| Yaana, 16 Dec Bhuvan Bam brief; link posted in the thread on 22 Dec | Request, Live once the link came | Link in its own thread wins, however late |
+| Vaishnavi, insight request containing a story link | **Not** a request | A link inside an insight request is not a campaign |
+| Pradheeksha, 4 Dec “we can do 2 slide carousel” inside the Goldi Solar discussion | **Not** a new request | Part of the existing request |
+| Smayra, 1 Dec: Wild Stone story asked for 9 pages | One request **per page named** (8 of ours) | Every page named is its own request |
+| Palak, 3 Dec “take live on tim” in the theindianmemes channel | Request for theindianmemes | TIM = theindianmemes |
+| Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask with an asset is a request |

@@ -1265,6 +1265,7 @@ var LEARN = (function () {
       'A REQUEST is an ask to post / take live / reshare on one of our pages: a brief, an asset or creative to go live, "take it live", "kar dena live", a story or extra post asked inside a thread. Every page and every story ask is its own request. A clear ask is a request even if it never went live.',
       'NOT a request: approving a draft ("this one is gtg", "which one is approved"), "please check", "please brief here / X will be your POC" intros, edits to a post already live (move slide, change caption, tag someone, remove something, use this music), chasing a live link ("live link pls"), insight requests, status updates ("not live yet"), the page team talking, a WhatsApp message about a Slack campaign (that is an insight request), a request moved to another channel ("share this in the FIM channel").',
       'Never change facts you are not asked about: the live link, which page a link belongs to and the post time come from Instagram.',
+      (function () { var rb = rulebook(); return rb ? 'THE RULEBOOK (follow it; it wins over anything above):\n' + rb : ''; })(),
       ex ? 'Past mistakes and their right answers (learn from these):\n' + ex : '',
       'Message to check:\n' + JSON.stringify(item, null, 1),
       'Answer ONLY for this one row and its page (page_by_channel / draft.page), as ONE JSON object – never a list, even if the message names several pages.',
@@ -1885,9 +1886,18 @@ var SMART = (function () {
       });
     });
 
-    // 3b) live links posted as a NEW message in the channel (not as a reply in the request's thread):
-    //     give each link to the oldest open request of that page in the same channel from the last 48 h
-    //     (a story link prefers an open story ask). No open request → a live row of its own.
+    // 3b) live links posted as a NEW message in the channel (not as a reply in the request's thread). Rulebook:
+    //     Step A (usual cases): an open request among the last 5 messages of the channel before the link,
+    //       or the only open request of that page and kind in the last 72 h.
+    //     Step B (leftovers): an open request from this month or the previous month whose brand / campaign name
+    //       matches the link – only when exactly one request matches. Otherwise the link gets its own row
+    //       ("To check") with the possible requests named, so Claude decides. A wrong pair is worse than none.
+    function monthBack(sec) { var d = new Date(sec * 1000 + 5.5 * 3600 * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 5.5 * 3600; }
+    var STOP = /^(the|and|for|with|campaign|post|reel|story|carousel|live|link|brief|page|dvc|wldd|india|indian|memes?|collab|static|video|new|this|that|from|launch)$/i;
+    function brandTokens(n) { return String(n || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !STOP.test(w); }); }
+    var topsByCh = {};
+    rows.forEach(function (r) { if (!isReply(r)) (topsByCh[chan(r)] = topsByCh[chan(r)] || []).push(ts(r)); });
+    Object.keys(topsByCh).forEach(function (k) { topsByCh[k].sort(function (a, b) { return a - b; }); });
     liveMsgs.sort(function (a, b) { return ts(a.g.msgs[0]) - ts(b.g.msgs[0]); }).forEach(function (lm) {
       var m0 = lm.g.msgs[0], t = ts(m0);
       lm.links.forEach(function (c) {
@@ -1895,21 +1905,40 @@ var SMART = (function () {
         var fs = firstSeen[c.code];
         if (fs && fs.where.indexOf('top|') !== 0 && fs.ts < t) return;   // already given in a thread earlier
         var owner = ownerOf(c);
+        var from = monthBack(t);
         var open = out.filter(function (o) {
-          return !o.live && o.status === 'Pending' && o.key.split('|')[0] === lm.g.channel && o.requestTs <= t && t - o.requestTs <= 48 * 3600 && pageOk(o.page, owner);
+          return !o.live && (o.status === 'Pending' || o.status === 'On hold') && o.key.split('|')[0] === lm.g.channel &&
+            o.requestTs <= t && o.requestTs >= from && pageOk(o.page, owner);
         });
-        var pick = open.filter(function (o) { return (c.kind === 'story') === (o.deliverable === 'Story'); })[0] || (c.kind === 'story' ? null : open.filter(function (o) { return o.deliverable !== 'Story'; })[0]) || null;
+        var kindOk = function (o) { return (c.kind === 'story') === (o.deliverable === 'Story'); };
+        var same = open.filter(kindOk);
+        var pick = null, how = '';
+        // Step A
+        var tops = (topsByCh[lm.g.channel] || []).filter(function (x) { return x < t; }).slice(-5);
+        var near = same.filter(function (o) { return tops.indexOf(o.requestTs) >= 0; });
+        if (near.length) { pick = near[near.length - 1]; how = 'posted within the next few messages after the request'; }
+        else {
+          var recent = same.filter(function (o) { return t - o.requestTs <= 72 * 3600; });
+          if (recent.length === 1) { pick = recent[0]; how = 'the only open request of this page in the 72 h before'; }
+        }
+        // Step B
+        if (!pick) {
+          var tok = brandTokens(names[c.code]);
+          var byBrand = tok.length ? same.filter(function (o) { var tx = (o.text + ' ' + o.campaign).toLowerCase(); return tok.some(function (w) { return tx.indexOf(w) >= 0; }); }) : [];
+          if (byBrand.length === 1) { pick = byBrand[0]; how = 'brand "' + names[c.code] + '" matches the request (paired later)'; }
+        }
         taken[c.code] = true;
         if (pick) {
           pick.live = c.url; pick.status = 'Live'; pick.post = fmt(t); pick.sure = true;
           if (!pick.deliverable || pick.deliverable === 'Post') pick.deliverable = deliverable(c.kind === 'story' ? 'story' : '', [], c, []);
-          pick.why = pick.why.replace('; no live link yet', '') + '; live link posted as a new message by ' + lm.g.from + ' on ' + fmt(t);
+          pick.why = pick.why.replace('; no live link yet', '') + '; live link posted as a new message by ' + lm.g.from + ' on ' + fmt(t) + ' – ' + how;
         } else {
+          var maybe = same.slice(-3).map(function (o) { return o.request + ' ' + (o.campaign || ''); }).join(' / ');
           out.push({
             requestTs: t, request: '', post: fmt(t), page: owner && isOurs(owner) ? owner : lm.g.page, campaign: names[c.code] || 'Not named',
             deliverable: deliverable('', [], c, []), live: c.url, status: 'Live', from: '',
             slack: slackLink(ws, m0), key: chan(m0) + '|' + ts(m0) + '|live',
-            why: 'live link posted as a new message by ' + lm.g.from + '; no open request of this page in the last 48 h',
+            why: 'live link posted as a new message by ' + lm.g.from + '; no request it surely belongs to' + (maybe ? ' (possible: ' + maybe + ')' : ''),
             sure: false, text: String(m0[5] || '').slice(0, 500), thread: '',
           });
         }
@@ -2032,7 +2061,7 @@ var WA = (function () {
   function lcw(x) { return String(x || '').toLowerCase(); }
   function phrase(text, list) { var t = lcw(String(text || '').replace(/https?:\/\/\S+/g, ' ')); for (var i = 0; i < (list || []).length; i++) if (list[i] && t.indexOf(lcw(list[i])) >= 0) return list[i]; return ''; }
 
-  var MATCH_DAYS = 14;   // a live link is matched to an open request of the same page made in the last 14 days
+  var MATCH_DAYS = 7;    // Step A: a live link goes to the latest open request of the same page from the last 7 days (WhatsApp links often come 4–5 days later)
   var GROUP_MIN = 20;    // same person's messages within 20 min = one request message
 
   // ---------- parsing ----------
@@ -2187,6 +2216,13 @@ var WA = (function () {
         // the most recent open request made before the post; one made just after it (≤1 h) only if there is none before
         var before = open.filter(function (x) { return x.t <= postT; });
         var r = before.length ? before[before.length - 1] : open[open.length - 1];
+        // Step B: nothing in 7 days → an open request of that page from this month or the previous month,
+        // only when exactly one fits; marked for Claude to check
+        if (!r) {
+          var dd = new Date(postT * 1000 + 19800000), from = Date.UTC(dd.getUTCFullYear(), dd.getUTCMonth() - 1, 1) / 1000 - 19800;
+          var old = reqs.filter(function (x) { return x.page === owner && !x.link && x.t <= postT && x.t >= from && (!!x.story === wantStory); });
+          if (old.length === 1) { r = old[0]; r.sure = false; r.why.push('paired with an older open request (only one of this page since last month) – Claude to check'); }
+        }
         if (!r) {
           var cands = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner); });
           var first = lcw(m.from).replace(/\s*wldd\s*$/, '').split(/\s+/)[0];
@@ -2416,6 +2452,7 @@ function threeWay_() {
     'Rules: a request = an ask to post / take live / reshare something on @' + SAMPLE.PAGE + ' (a brief, an asset to go live, "take it live", "kar dena live", a story asked in a thread). Every page and every story ask is its own request. A request counts even if it was cancelled or never went live. In the Slack channel the page is @' + SAMPLE.PAGE + ' unless another page is named. In WhatsApp, count only requests for @' + SAMPLE.PAGE + ' (named, or a group that is only for this page). NOT requests: approvals of a draft, edits on a live post, "please check", chasers for a live link, insight/screenshot requests, the page team talking.',
     'Live link: the Instagram link of @' + SAMPLE.PAGE + ' that was posted for that request (usually a reply in its thread, or the next link in that WhatsApp group). One link = one request. Use the link facts below to know whose post a link is.',
     'Link facts: ' + (factLines.join('; ') || 'none'),
+    rulebook() ? 'THE RULEBOOK (follow it):\n' + rulebook() : '',
     'CHAT:\n' + chat.join('\n'),
     'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled", "why": "<short>"}]}',
   ].join('\n\n');
@@ -2478,6 +2515,22 @@ function threeWay_() {
 // over this one (Apps Script API), points the web app at the new version (same /exec URL) and DMs the user.
 // Code with a syntax error is refused by Google, so a bad push can never replace working code.
 const UPDATE = { REPO: 'wldd-dp/campaign-bot', BRANCH: 'main', PATH: 'apps-script/Code.gs' };
+
+// The campaign tracking rulebook (same text as the Claude Doc), kept in GitHub as apps-script/RULEBOOK.md.
+// The AI gets it with every question. Cached for 6 hours; Claude updates the file when the doc changes.
+function rulebook() {
+  const c = CacheService.getScriptCache();
+  const hit = c.get('RULEBOOK');
+  if (hit) return hit;
+  try {
+    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + UPDATE.REPO + '/contents/apps-script/RULEBOOK.md?ref=' + UPDATE.BRANCH, { muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + CONFIG.GITHUB_TOKEN, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
+    if (r.getResponseCode() !== 200) return '';
+    const t = r.getContentText().replace(/\n{3,}/g, '\n\n').slice(0, 60000);
+    try { c.put('RULEBOOK', t, 21600); } catch (e) {}
+    return t;
+  } catch (e) { return ''; }
+}
 
 // Run once from the editor: select "setup" → Run, and allow the permissions.
 function setup() {
