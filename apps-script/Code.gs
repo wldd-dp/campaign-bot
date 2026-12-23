@@ -900,28 +900,39 @@ function clearWhatsAppGroup_(group) {
   const delRows = (sh, col, val) => {
     const n = sh.getLastRow(); if (n < 2) return 0;
     const v = sh.getRange(2, col, n - 1, 1).getValues(); let k = 0;
+    // Google refuses to delete every row under a frozen header – add one empty row at the bottom first
+    if (v.every(x => String(x[0]) === val)) sh.insertRowsAfter(n, 1);
     for (let i = v.length - 1; i >= 0; i--) { if (String(v[i][0]) !== val) continue; let j = i; while (j - 1 >= 0 && String(v[j - 1][0]) === val) j--; sh.deleteRows(j + 2, i - j + 1); k += i - j + 1; i = j; }
     return k;
   };
-  const a = withLock_(() => delRows(waSheet(), 3, group)), b = withLock_(() => delRows(MEDIA.tab(), 1, 'WhatsApp: ' + group));
+  // each part on its own: one failing part no longer skips the rest
+  let a = 0, b = 0;
+  try { a = withLock_(() => delRows(waSheet(), 3, group)); } catch (e) { Logger.log('clear chat rows: ' + e); a = 'error: ' + e.message; }
+  try { b = withLock_(() => delRows(MEDIA.tab(), 1, 'WhatsApp: ' + group)); } catch (e) { Logger.log('clear media rows: ' + e); b = 'error: ' + e.message; }
   // Drive: the uploaded exports and the saved photos of this group
   const tok = ScriptApp.getOAuthToken(), H = { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
   const list = q => JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=1000', H).getContentText()).files || [];
   const del = id => UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id, Object.assign({ method: 'delete' }, H));
   let c = 0;
+  try {
   const gf = list("'" + WA_DRIVE_ROOT + "' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '" + group.replace(/'/g, "\\'") + "' and trashed = false")[0];
   if (gf) list("'" + gf.id + "' in parents and trashed = false").forEach(f => {
     if (f.mimeType === 'application/vnd.google-apps.folder') { if (f.name === 'Done') list("'" + f.id + "' in parents and trashed = false").forEach(x => { del(x.id); c++; }); }
     else { del(f.id); c++; }
   });
+  } catch (e) { Logger.log('clear exports: ' + e); c = 'error: ' + e.message; }
   // Drive "Campaign bot media/WhatsApp/<group>" (photos, previews, videos of this group)
   let m = 0, parent = 'root';
+  try {
   ['Campaign bot media', 'WhatsApp', group.replace(/[\/\\]/g, '-')].every(name => {
     const f = list("'" + parent + "' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '" + name.replace(/'/g, "\\'") + "' and trashed = false")[0];
     if (!f) { parent = ''; return false; } parent = f.id; return true;
   });
   if (parent && parent !== 'root') list("'" + parent + "' in parents and trashed = false").forEach(x => { del(x.id); m++; });
-  Logger.log('Cleared ' + group + ': ' + a + ' chat rows, ' + b + ' media rows, ' + c + ' export files, ' + m + ' saved photos/videos');
+  } catch (e) { Logger.log('clear photos: ' + e); m = 'error: ' + e.message; }
+  const note = 'Cleared ' + group + ': ' + a + ' chat rows, ' + b + ' media rows, ' + c + ' export files, ' + m + ' saved photos/videos';
+  Logger.log(note);
+  try { addHistory({ kind: 'WhatsApp', what: 'cleared ' + group, from: '', to: '', state: 'done', finished: new Date().toISOString(), result: note }); } catch (e) {}
   return { chat: a, media: b, exports: c, photos: m };
 }
 function runWaMedia() { return guard('runWaMedia', runWaMedia_); }
@@ -3426,6 +3437,10 @@ function testHook_() {
   if (p.getProperty('STOP_0341') !== '1') {
     try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 22, 15)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
     p.setProperty('STOP_0341', '1');
+  }
+  if (p.getProperty('WA_TIM_RESET4') !== '1') {
+    if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
+    p.setProperty('WA_TIM_RESET4', '1');
   }
   if (p.getProperty('WA_TIM_RESET3') !== '1') {
     if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
