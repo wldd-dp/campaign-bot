@@ -3058,6 +3058,8 @@ function testHook_() {
   const p = PropertiesService.getScriptProperties();
   try { dailyHousekeeping_(); } catch (e) {}
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
+  // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
+  if (PRODUCTION_PAUSED) try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
   // one-time reset (user, 23 Dec): the test starts from zero – nothing runs until startTest() is run
   if (p.getProperty('TEST_RESET') !== '3') {
     ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'TEST3_GEM_K', 'TEST3_RERUN', 'TEST3_GEM_FAIL', 'MEDIA_DECISIONS', 'TEST_START'].forEach(k => p.deleteProperty(k));
