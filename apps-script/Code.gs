@@ -939,15 +939,17 @@ var WADRIVE = (function () {
       list("'" + d.id + "' in parents and modifiedTime < '" + cut + "' and trashed = false", 'id').forEach(x => { try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {} }); });
     return n;
   }
-  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup };
+  function unchanged(id, was) { try { return !was || api('https://www.googleapis.com/drive/v3/files/' + id + '?fields=modifiedTime').modifiedTime === was; } catch (e) { return true; } }
+  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged };
 })();
 
 function readWhatsAppFile(f, from, to) {
   let text = '', name = f.name || '';
   if (f.driveId) {
     // export in a Drive group folder: a big zip is read in pieces (only the chat text + the images needed), never whole
-    const meta = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?fields=name,size,mimeType', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText());
+    const meta = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?fields=name,size,mimeType,modifiedTime', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText());
     name = meta.name || name;
+    f.modifiedAt = meta.modifiedTime || '';
     const size = Number(meta.size || 0);
     if (/\.zip$/i.test(name) || /zip/.test(meta.mimeType || '')) {
       const z = ZIPR.open(ZIPR.driveRange(f.driveId), size);
@@ -1024,7 +1026,8 @@ function readWhatsAppFile(f, from, to) {
     WA_ZIP_MEDIA = null;
   }
   addCoverage('WA_' + group, winStart, winEnd);
-  if (f.driveId && f.folderId && !f.fromDone) try { WADRIVE.toDone(f.driveId, f.folderId); } catch (e) { Logger.log('move to Done: ' + e); }
+  // replaced while being read (new version of the same file)? → leave it in the folder; the next hourly check reads it again
+  if (f.driveId && f.folderId && !f.fromDone) try { if (WADRIVE.unchanged(f.driveId, f.modifiedAt)) WADRIVE.toDone(f.driveId, f.folderId); } catch (e) { Logger.log('move to Done: ' + e); }
   return { group, read: msgs.length, added: rows.length, media: mediaNote };
 }
 
