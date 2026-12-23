@@ -646,7 +646,9 @@ function draftRows(keepClock) {
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
   });
+  try { reconcileTables(all, PORTAL); } catch (e) { Logger.log('two-table match: ' + e); }
   try { resolveWithMedia(all); } catch (e) { Logger.log('media check: ' + e); }
+  markMatchedBy(all);
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
 
@@ -945,10 +947,10 @@ function igCache() {
   sh.getRange(1, 1, 1, 13).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views', 'Caption', 'Slides', 'Slide captions', 'Slide text']]);
   const last = sh.getLastRow();
   const map = {};
-  if (last > 1) sh.getRange(2, 1, last - 1, 10).getValues().forEach((r, i) => {
+  if (last > 1) sh.getRange(2, 1, last - 1, 12).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), row: i + 2,
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   return { sh, map };
@@ -968,7 +970,10 @@ function cacheRow(code, info) {
 }
 
 // a new IG cache row with the post caption too (col J) – used to check a request's brand against the post
-function cacheRow10(code, info) { return cacheRow(code, info).concat([String((info && info.media && info.media.caption) || '').slice(0, 2000)]); }
+// LINK TABLE (IG cache): every live link with page, type, post time + caption (J), slide count (K), slide captions (L).
+// Comes free with the one lookup the bot already makes per link.
+function slideCapsOf(info) { const sl = (info && info.media && info.media.slides) || []; return sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ').slice(0, 4000); }
+function cacheRow10(code, info) { const m = info && info.media; return cacheRow(code, info).concat([String((m && m.caption) || '').slice(0, 2000), m && m.slides ? m.slides.length : '', slideCapsOf(info)]); }
 
 // The caption of a post, for brand checks when two asks could fit one link. Read from the IG cache;
 // fetched once from Instagram (1 call) only when missing – so only in confusing cases.
@@ -980,10 +985,12 @@ function captionFor(sh, map, code) {
   info.captionTried = true;
   const f = igLookup('https://www.instagram.com/p/' + code + '/');
   const cap = String((f && f.media && f.media.caption) || '').slice(0, 2000);
-  info.caption = cap;
-  if (cap && info.row) sh.getRange(info.row, 10).setValue(cap);
+  info.caption = cap; info.slideCaps = slideCapsOf(f);
+  if ((cap || info.slideCaps) && info.row) sh.getRange(info.row, 10, 1, 3).setValues([[cap, (f && f.media && f.media.slides || []).length || '', info.slideCaps]]);
   return cap;
 }
+// caption + every slide's own caption of a link (no OCR)
+function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const i = map[code] || {}; return (cap + ' ' + (i.slideCaps || '')).trim(); }
 
 function igLookup(url) {
   const res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), {
@@ -2852,7 +2859,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '6') { p.setProperty('TEST_O1_VER', '6'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '7') { p.setProperty('TEST_O1_VER', '7'); testOutput1_(); }
   // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
   if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
     p.setProperty('TEST3_RERUN', 'pending');
@@ -2966,9 +2973,11 @@ function testOutput1_() {
   const inW = t => t >= E.from && t < E.to;
   const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' && (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
   const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
-    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300)]);
-  const s1 = ss.getSheetByName('Output 1 – Smart tracker'); s1.clearContents(); s1.getRange(1, 1, 1, T_HEAD.length).setValues([T_HEAD]);
-  if (v.length) s1.getRange(2, 1, v.length, T_HEAD.length).setValues(v);
+    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300),
+    o.matchedBy || '', o.forClaude || '']);
+  const H1 = T_HEAD.concat(['Matched by', 'For Claude']);
+  const s1 = ss.getSheetByName('Output 1 – Smart tracker'); s1.clearContents(); s1.getRange(1, 1, 1, H1.length).setValues([H1]);
+  if (v.length) s1.getRange(2, 1, v.length, H1.length).setValues(v);
   const st = ss.getSheetByName('Run stats'); st.getRange(2, 3, 1, 3).setValues([[sec.toFixed(1) + ' s', '0', v.length]]);
 }
 
@@ -3211,6 +3220,70 @@ function mediaScore(a, b) {
   const A = mediaTokens(a), B = mediaTokens(b);
   const tags = A.tags.filter(x => B.tags.indexOf(x) >= 0), words = A.words.filter(x => B.words.indexOf(x) >= 0);
   return { score: tags.length * 3 + words.length, tags: tags, words: words };
+}
+
+// ===================== TWO TABLES: requests ↔ links =====================
+// Rulebook "Matching": after Step A (same thread / conversation flow, done while building the rows), the leftovers are
+// connected from BOTH sides: every live link with no request and every request with no link (same page, this month or the
+// previous one, link after the request, same kind) are scored on what they share – hashtags (3 points each) and brand words
+// (1 each) from the request's text vs the post's caption, slide captions, portal name and insight name. No OCR here.
+// A pair is made only when it clearly wins for BOTH the link and the request; anything else goes on to the OCR step / Claude.
+function reconcileTables(all, PORTAL) {
+  const { sh, map } = igCache();
+  const notOpen = /^(Not a request|Cancelled|Rejected by client)$/;
+  const links = all.filter(o => o.live && !o.request && o.status === 'Live');
+  const reqs = all.filter(r => !r.live && r.request && !notOpen.test(String(r.status || '')));
+  if (!links.length || !reqs.length) return;
+  const postTOf = o => istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
+  const pairs = [];
+  links.forEach(o => {
+    const c = SMART.igCode(o.live || ''); if (!c) return;
+    const postT = postTOf(o);
+    const d = new Date(postT * 1000 + 19800000), back = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800;
+    const cands = reqs.filter(r => String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back &&
+      (!r.deliverable || (r.deliverable === 'Story') === (c.kind === 'story')));
+    if (!cands.length) return;
+    const portal = (PORTAL[c.code] && PORTAL[c.code].name) || '', insight = LINK_NAMES[c.code] || '';
+    const txt = (c.kind === 'story' ? '' : linkText(sh, map, c.code)) + ' ' + portal + ' ' + insight;
+    if (!txt.trim()) return;
+    cands.forEach(r => {
+      const s = mediaScore(String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, ''), txt);
+      if (s.score > 0) pairs.push({ o: o, r: r, s: s, portal: portal && mediaScore(String(r.text || ''), portal).score > 0 });
+    });
+  });
+  pairs.sort((a, b) => b.s.score - a.s.score);
+  const usedO = new Set(), usedR = new Set();
+  pairs.forEach(p => {
+    if (usedO.has(p.o) || usedR.has(p.r) || p.s.score < 3) return;
+    const rivals = pairs.filter(q => q !== p && !usedO.has(q.o) && !usedR.has(q.r) && (q.o === p.o || q.r === p.r));
+    if (rivals.some(q => q.s.score * 2 > p.s.score)) return;      // not a clear winner → leave for OCR / Claude
+    usedO.add(p.o); usedR.add(p.r);
+    const by = p.s.tags.length ? 'Hashtag ' + p.s.tags.slice(0, 2).join(' ') : p.portal ? 'Portal name' : 'Brand words: ' + p.s.words.slice(0, 4).join(', ');
+    const r = p.r, o = p.o;
+    r.live = o.live; r.post = o.post; r.status = 'Live'; r.sure = true; r.matchedBy = by;
+    if (o.deliverable) r.deliverable = o.deliverable;
+    ['likes', 'comments', 'views'].forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
+    if ((!r.campaign || r.campaign === 'Not named') && o.campaign) r.campaign = o.campaign;
+    r.why = String(r.why || '').replace('; no live link yet', '').replace('; no live link in the chat yet', '') + '; link and request connected: ' + by + ' (request text vs post caption / slide captions / portal name)';
+    const i = all.indexOf(o); if (i >= 0) all.splice(i, 1);
+  });
+}
+
+// "Matched by" for every row + whether Claude must look at it
+function markMatchedBy(all) {
+  all.forEach(o => {
+    const w = String(o.why || '');
+    if (!o.matchedBy) {
+      if (!o.live) o.matchedBy = o.request ? 'No link yet' : '';
+      else if (!o.request) o.matchedBy = 'No request found';
+      else if (/media check/i.test(w)) o.matchedBy = 'OCR (text on the images)';
+      else if (/by brand|brand ".*" matches/i.test(w)) o.matchedBy = 'Brand / portal name';
+      else if (/thread|reply/i.test(w)) o.matchedBy = 'Same thread';
+      else if (/older open request|Step B|paired later/i.test(w)) o.matchedBy = 'Only open request of the page';
+      else o.matchedBy = 'Conversation flow';
+    }
+    o.forClaude = (o.sure === false || /Claude to check|To check/i.test(w) || (o.live && !o.request)) ? 'To check' : '';
+  });
 }
 
 // Live links with no request (and only those): try the media check, at most MEDIA_PER_RUN new links per run.
