@@ -828,8 +828,12 @@ function jobsInfo() {
       o.kind = 'WhatsApp';
     }
     if (e.state === 'running' && e.kind === 'WhatsApp upload') {
-      // no word from the uploading browser for 10 minutes = the tab was closed; it continues when the same file is picked again
-      if (Date.now() - new Date(e.seen || e.started).getTime() > 10 * 60 * 1000) { o.state = 'failed'; o.result = 'upload stopped at ' + (e.pct || 0) + '% (tab closed?) – pick the same file again to continue'; }
+      // the uploading browser reports every 20 s; 90 s of silence = the upload stopped (tab closed, connection lost) –
+      // saved as failed, so it shows the same after a refresh and for everyone
+      if (Date.now() - new Date(e.seen || e.started).getTime() > 90 * 1000) {
+        o.state = 'failed'; o.result = 'upload stopped at ' + (e.pct || 0) + '% – choose the same file and press Upload again; it continues from there';
+        try { updateHistory(e.id, { state: 'failed', result: o.result, finished: new Date().toISOString() }); } catch (x) {}
+      }
       else { o.pct = e.pct || 0; o.detail = 'uploading from a browser'; }
     }
     if (e.state === 'queued') { const i = (e.kind === 'Pages' ? bq : wq).indexOf(e.id); o.place = i >= 0 ? i + 1 : 1; }
@@ -1245,8 +1249,9 @@ var WADRIVE = (function () {
   function progress(hid, pct, failed) {
     if (!hid) return { ok: false };
     if (isCancelled_(hid)) return { ok: true, cancelled: true };
-    if (failed) updateHistory(String(hid), { state: 'failed', result: 'upload stopped at ' + (Number(pct) || 0) + '% – pick the same file again to continue' });
-    else updateHistory(String(hid), { state: 'running', result: '', pct: Math.max(0, Math.min(100, Number(pct) || 0)), seen: new Date().toISOString() });
+    if (failed) updateHistory(String(hid), { state: 'failed', finished: new Date().toISOString(), result: 'upload stopped at ' + (Number(pct) || 0) + '% – choose the same file and press Upload again; it continues from there' });
+    else withLock_(() => { const h = history(), e = h.find(x => x.id === String(hid)); if (!e || e.state === 'cancelled') return;
+      Object.assign(e, { state: 'running', result: '', finished: '', pct: Math.max(0, Math.min(100, Number(pct) || 0)), seen: new Date().toISOString() }); saveHistory(h); });
     return { ok: true };
   }
   function uploaded(group, upHid) {
