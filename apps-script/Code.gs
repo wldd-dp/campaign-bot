@@ -3719,3 +3719,8 @@ function creditBalance() {
   const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
   Logger.log('ScrapeCreators credits: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
 }
+
+// Run from the editor: lists the WhatsApp group folders in Drive (checks that the script can read Drive).
+function testDrive() {
+  try { Logger.log(JSON.stringify(WADRIVE.groups())); } catch (e) { Logger.log('Drive error: ' + e); }
+}
