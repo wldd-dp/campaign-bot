@@ -650,6 +650,7 @@ function draftRows(keepClock) {
   markMatchedBy(all);
   // OCR for every link we are not 100% sure about (rulebook Step C) – not only leftovers
   try { resolveWithMedia(all, PORTAL); } catch (e) { Logger.log('media check: ' + e); }
+  try { verifyWithOCR(all); } catch (e) { Logger.log('OCR verify: ' + e); }
   markMatchedBy(all);
   try { addChecks(all, PORTAL); } catch (e) { Logger.log('checks: ' + e); }
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
@@ -938,7 +939,8 @@ function portalCards() {
     if (!/portal/i.test(src) && !st) return;
     const c = SMART.igCode(String(r[5] || ''));
     if (!c) return;
-    out[c.code] = { name: String(r[3] || '').trim().replace(/^Not named$/i, ''), page: String(r[2] || '').trim(), status: st };
+    out[c.code] = { name: String(r[3] || '').trim().replace(/^Not named$/i, ''), page: String(r[2] || '').trim(), status: st,
+      counts: [r[10], r[11], r[12]].some(x => x !== '' && x !== '-' && x !== 0 && x !== 'Hidden') };   // portal numbers already on the dashboard
   });
   return (PORTAL_CACHE = out);
 }
@@ -953,13 +955,25 @@ function igCache() {
   if (last > 1) sh.getRange(2, 1, last - 1, 12).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), row: i + 2,
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   return { sh, map };
 }
 
 // 'dd-MM-yyyy h:mm a' (IST) → unix seconds; 0 if unreadable
+// A post's live time is hidden in its link code (like a story id): code → media id → ((id >> 23) + 1314220021721) ms.
+// Free backup when the Instagram lookup fails or the post was deleted.
+function shortcodeTime(code) {
+  try {
+    const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    let id = BigInt(0);
+    for (const ch of String(code).slice(0, 11)) { const v = A.indexOf(ch); if (v < 0) return 0; id = id * BigInt(64) + BigInt(v); }
+    const t = Math.floor((Number(id >> BigInt(23)) + 1314220021721) / 1000);
+    return t > 1.5e9 && t < 2.2e9 ? t : 0;
+  } catch (e) { return 0; }
+}
+
 function istEpoch(s) {
   const m = String(s || '').match(/^(\d\d)-(\d\d)-(\d{4}) (\d{1,2}):(\d\d) ?([AP]M)$/i);
   if (!m) return 0;
@@ -976,7 +990,10 @@ function cacheRow(code, info) {
 // LINK TABLE (IG cache): every live link with page, type, post time + caption (J), slide count (K), slide captions (L).
 // Comes free with the one lookup the bot already makes per link.
 function slideCapsOf(info) { const sl = (info && info.media && info.media.slides) || []; return sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ').slice(0, 4000); }
-function cacheRow10(code, info) { const m = info && info.media; return cacheRow(code, info).concat([String((m && m.caption) || '').slice(0, 2000), m && m.slides ? m.slides.length : '', slideCapsOf(info)]); }
+function saveLinkImages(code, info) {
+  try { if (info && info.user && PAGE_USERS.indexOf(info.user) >= 0 && timeLeft()) MEDIA.saveImages(code, info); } catch (e) { Logger.log('save images ' + code + ': ' + e); }
+}
+function cacheRow10(code, info) { saveLinkImages(code, info); const m = info && info.media; return cacheRow(code, info).concat([String((m && m.caption) || '').slice(0, 2000), m && m.slides ? m.slides.length : '', slideCapsOf(info)]); }
 
 // The caption of a post, for brand checks when two asks could fit one link. Read from the IG cache;
 // fetched once from Instagram (1 call) only when missing – so only in confusing cases.
@@ -1012,7 +1029,10 @@ function igLookup(url) {
   const type = (kids && kids.length) || m.media_type === 8 ? 'Carousel' : (isVideo ? 'Reel' : 'Post');
   const ts = m.taken_at_timestamp || m.taken_at || 0;
   const at = ts ? Utilities.formatDate(new Date(ts * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '';
-  const user = (m.owner && m.owner.username) || (m.user && m.user.username) || '';
+  let user = (m.owner && m.owner.username) || (m.user && m.user.username) || '';
+  // collab post: the brand can be the owner with our page as a collaborator → it is our page's post
+  const collabs = [].concat(m.coauthor_producers || [], m.invited_coauthor_producers || []).map(x => x && (x.username || (x.user && x.user.username))).filter(Boolean);
+  if (PAGE_USERS.indexOf(user) < 0) { const ours = collabs.filter(u => PAGE_USERS.indexOf(u) >= 0)[0]; if (ours) user = ours; }
   // counts at the time of the check; '-' = Instagram hides it / not available (so it is not asked for again)
   const num = (...v) => { for (let i = 0; i < v.length; i++) if (typeof v[i] === 'number' && v[i] >= 0) return v[i]; return '-'; };
   const cnt = x => (x && typeof x === 'object') ? x.count : x;
@@ -1043,7 +1063,8 @@ function enrichFromInstagram(requests) {
     // counts are taken once the post is 7 days old: re-check once when the last check was before day 7
     // (only posts from December 2026 on; older months are left as they are)
     const nowS = Date.now() / 1000;
-    const stale = info && info.user && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400 &&
+    const portalHas = (() => { try { const pc = portalCards()[c.code]; return !!(pc && pc.counts); } catch (e) { return false; } })();   // portal card already has the numbers → no day-7 recheck
+    const stale = !portalHas && info && info.user && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400 &&
       nowS - info.epoch >= 7 * 86400 && (info.likes === '' || (info.checked || 0) < info.epoch + 7 * 86400);
     if ((!info || stale) && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
     if ((!info || stale) && timeLeft()) {
@@ -2862,8 +2883,9 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '9' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
-    p.setProperty('TEST_O1_VER', '9'); testOutput1Step_();
+  try { dailyHousekeeping_(); } catch (e) {}
+  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '10' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
+    p.setProperty('TEST_O1_VER', '10'); testOutput1Step_();
   }
   // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
   if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
@@ -3100,7 +3122,7 @@ var MEDIA = (function () {
     return id;
   }
   function upload(blob, name, dir) {
-    const meta = { name: name, parents: [dir] }, bd = 'mediab' + Date.now();
+    const meta = { name: name, parents: [dir], appProperties: { campaignbot: '1' } }, bd = 'mediab' + Date.now();
     const body = Utilities.newBlob('--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: ' + (blob.getContentType() || 'application/octet-stream') + '\r\n\r\n').getBytes()
       .concat(blob.getBytes()).concat(Utilities.newBlob('\r\n--' + bd + '--').getBytes());
     return JSON.parse(api('post', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', body, 'multipart/related; boundary=' + bd).getContentText());
@@ -3120,12 +3142,38 @@ var MEDIA = (function () {
       const t = upload(thumb.getBlob().setName('thumb.jpg'), 'thumb-' + id + '.jpg', folder('Campaign bot media/tmp'));
       id = t.id;
     }
-    const doc = JSON.parse(api('post', 'https://www.googleapis.com/drive/v3/files/' + id + '/copy?ocrLanguage=en&fields=id', JSON.stringify({ mimeType: 'application/vnd.google-apps.document', parents: [folder('Campaign bot media/tmp')] }), 'application/json').getContentText());
+    const doc = JSON.parse(api('post', 'https://www.googleapis.com/drive/v3/files/' + id + '/copy?ocrLanguage=hi&fields=id', JSON.stringify({ mimeType: 'application/vnd.google-apps.document', parents: [folder('Campaign bot media/tmp')] }), 'application/json').getContentText());
     const text = api('get', 'https://www.googleapis.com/drive/v3/files/' + doc.id + '/export?mimeType=text/plain').getContentText();
     try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + doc.id); } catch (e) {}
     return String(text || '').replace(/\uFEFF/g, '').replace(/\s+/g, ' ').trim().slice(0, 3000);
   }
   function ocrBlob(blob, name, dir) { const f = upload(blob, name, dir); return { text: ocrFile(f.id, blob.getContentType()), link: f.webViewLink || '' }; }
+  // every slide image (a video's cover) saved at the first lookup, so OCR never needs a second Instagram call
+  function saveImages(code, info) {
+    const sl = (info && info.media && info.media.slides) || [];
+    if (!sl.length) return 0;
+    const dir = folder('Campaign bot media/Posts');
+    let n = 0;
+    sl.slice(0, 20).forEach((x, i) => {
+      if (!x.img || !timeLeft()) return;
+      try { const r = UrlFetchApp.fetch(x.img, { muteHttpExceptions: true }); if (r.getResponseCode() === 200) { upload(r.getBlob(), code + '-' + (i + 1) + '.jpg', dir); n++; } } catch (e) {}
+    });
+    return n;
+  }
+  function savedImages(code) {
+    const dir = folder('Campaign bot media/Posts');
+    const q = "name contains '" + code + "-' and '" + dir + "' in parents and trashed = false";
+    const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=50').getContentText()).files || [];
+    return f.filter(x => x.name.indexOf(code + '-') === 0).sort((a, b) => parseInt(a.name.slice(code.length + 1)) - parseInt(b.name.slice(code.length + 1)));
+  }
+  // delete our saved images older than 45 days (only files this bot made – tagged campaignbot=1)
+  function cleanup() {
+    const cut = new Date(Date.now() - 45 * 86400000).toISOString();
+    const q = "appProperties has { key='campaignbot' and value='1' } and createdTime < '" + cut + "' and trashed = false";
+    const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)&pageSize=200').getContentText()).files || [];
+    f.forEach(x => { try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + x.id); } catch (e) {} });
+    return f.length;
+  }
 
   function tab() {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -3203,6 +3251,17 @@ var MEDIA = (function () {
   }
   // text of the live post: caption + each slide's caption + the text on every slide (fresh lookup: image links expire)
   function postText(code, url) {
+    // saved at the first lookup → read those (no Instagram call); caption + slide captions from IG cache
+    try {
+      const saved = savedImages(code);
+      if (saved.length) {
+        const c0 = igCache(), ci = c0.map[code] || {};
+        const slideText = [];
+        saved.forEach((f, i) => { if (!timeLeft()) return; try { const t = ocrFile(f.id, f.mimeType); if (t) slideText.push('slide ' + (i + 1) + ': ' + t); } catch (e) {} });
+        if (ci.row) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000)); } catch (e) {}
+        return { text: [ci.caption || '', ci.slideCaps || '', slideText.join(' ')].join(' '), caption: ci.caption || '' };
+      }
+    } catch (e) {}
     const info = igLookup(url);
     if (!info || !info.media) return { text: '', caption: '' };
     const sl = info.media.slides || [], dir = folder('Campaign bot media/Posts');
@@ -3223,7 +3282,7 @@ var MEDIA = (function () {
     } catch (e) {}
     return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '' };
   }
-  return { saveWhatsAppMedia: saveWhatsAppMedia, requestText: requestText, postText: postText, known: known, tab: tab };
+  return { saveWhatsAppMedia: saveWhatsAppMedia, requestText: requestText, postText: postText, known: known, tab: tab, saveImages: saveImages, cleanup: cleanup };
 })();
 
 let SLACK_ROWS_BY_TS = {};
@@ -3305,6 +3364,49 @@ function markMatchedBy(all) {
     else if (o.live) o.forClaude = 'To check';
     else o.forClaude = o.sure === false ? 'To check' : '';
   });
+}
+
+// Extra check for links we ARE sure about (same thread, hashtag…): OCR their saved images too and note whether the
+// request and the meme share words. Never moves a sure link – it only adds evidence (or a note for Claude). Doubtful
+// links always go first (resolveWithMedia); this uses what time is left, a few links per run.
+const OCR_VERIFY_PER_RUN = 2;
+function verifyWithOCR(all) {
+  const p = PropertiesService.getScriptProperties();
+  let done = {}; try { done = JSON.parse(p.getProperty('MEDIA_DECISIONS') || '{}'); } catch (e) {}
+  let budget = OCR_VERIFY_PER_RUN, have = null, sh = null, changed = false;
+  all.forEach(o => {
+    if (!o.live || !o.request || o.status !== 'Live') return;
+    const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story') return;
+    if (/OCR check/.test(String(o.why || ''))) return;                 // already read by the doubt check
+    const k = 'v:' + c.code;
+    if (done[k]) { o.why = String(o.why || '') + '; ' + done[k]; return; }
+    if (budget <= 0 || !timeLeft()) { MEDIA_LEFT++; return; }
+    budget--;
+    if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
+    let post; try { post = MEDIA.postText(c.code, o.live); } catch (e) { return; }
+    let t = String(o.text || '') + ' ' + String(o.campaign || '').replace(/^Not named$/, '');
+    try { t += ' ' + MEDIA.requestText(o, have, sh); } catch (e) {}
+    const sc = mediaScore(t, post.text);
+    const why = sc.score >= 2 ? 'OCR check: ' + (sc.tags.length ? 'hashtags ' + sc.tags.slice(0, 3).join(' ') + (sc.words.length ? ' + ' : '') : '') + (sc.words.length ? 'words "' + sc.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the meme'
+      : 'OCR extra check: request and meme share no words (kept – it is ' + (o.matchedBy || 'matched') + ')';
+    done[k] = why; changed = true;
+    o.why = String(o.why || '') + '; ' + why;
+  });
+  if (changed) { const ks = Object.keys(done); while (ks.length > 600) delete done[ks.shift()]; p.setProperty('MEDIA_DECISIONS', JSON.stringify(done)); }
+}
+
+// Once a day (from the hourly hook): delete saved images older than 45 days, and warn when ScrapeCreators credits are low.
+const LOW_CREDITS = 2000;
+function dailyHousekeeping_() {
+  const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+  if (p.getProperty('HOUSEKEEPING_DAY') === today) return;
+  p.setProperty('HOUSEKEEPING_DAY', today);
+  try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
+  try {
+    const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
+    const m = r.getContentText().match(/"(?:credits?|creditCount|credit_count|balance|remaining)"\s*:\s*(\d+)/i);
+    if (m) { p.setProperty('SCRAPE_CREDITS', m[1]); if (Number(m[1]) < LOW_CREDITS) slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators credits are low: ' + m[1] + ' left. Without credits the bot cannot tell which page a link belongs to. Top up at app.scrapecreators.com.' }); }
+  } catch (e) { Logger.log('credits: ' + e); }
 }
 
 // Every check a connected link passes, listed together (more checks = more certain):
