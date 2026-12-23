@@ -286,6 +286,8 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 ## Portal rules
 
+- **Late cards go to the month the post went live, and are flagged.** A card added in December whose link went live in November belongs to **November** (the live date decides the month, never the card’s add date). Its row is filled or added with the November post date, and the daily summary lists it as a late card: “Late portal card: November +1 – <page> <link> (added 10 Dec)”, so you know an older month changed after it was counted. Cards can come up to ~25 days late, so a month is final only around the 25th of the next month.
+
 - The portal (creator.wldd.in) is **read only**: never log in, never type a password, never upload anything without asking.
 - Read it by **date filter only** (no page filter), covering posts from **45 days before** the period, because cards are often added days or weeks late. Keep cards by the date they were added.
 - A card is matched to a dashboard row **by its link** (link = primary key). It fills the campaign name, Portal card status, the “Portal +” source and missing likes/comments/views.
