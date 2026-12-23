@@ -649,8 +649,9 @@ function draftRows(keepClock) {
   try { reconcileTables(all, PORTAL); } catch (e) { Logger.log('two-table match: ' + e); }
   markMatchedBy(all);
   // OCR for every link we are not 100% sure about (rulebook Step C) – not only leftovers
-  try { resolveWithMedia(all); } catch (e) { Logger.log('media check: ' + e); }
+  try { resolveWithMedia(all, PORTAL); } catch (e) { Logger.log('media check: ' + e); }
   markMatchedBy(all);
+  try { addChecks(all, PORTAL); } catch (e) { Logger.log('checks: ' + e); }
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
 
@@ -2861,8 +2862,8 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '8' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
-    p.setProperty('TEST_O1_VER', '8'); testOutput1Step_();
+  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '9' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
+    p.setProperty('TEST_O1_VER', '9'); testOutput1Step_();
   }
   // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
   if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
@@ -2991,8 +2992,8 @@ function testOutput1_() {
   const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' && (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
   const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
     o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300),
-    o.matchedBy || '', o.forClaude || '']);
-  const H1 = T_HEAD.concat(['Matched by', 'For Claude']);
+    o.matchedBy || '', o.checks || '', o.forClaude || '']);
+  const H1 = T_HEAD.concat(['Matched by', 'Checks passed', 'For Claude']);
   const s1 = ss.getSheetByName('Output 1 – Smart tracker'); s1.clearContents(); s1.getRange(1, 1, 1, H1.length).setValues([H1]);
   if (v.length) s1.getRange(2, 1, v.length, H1.length).setValues(v);
   const st = ss.getSheetByName('Run stats'); st.getRange(2, 3, 1, 3).setValues([[sec.toFixed(1) + ' s', '0', v.length]]);
@@ -3300,9 +3301,31 @@ function markMatchedBy(all) {
       else if (/older open request|Step B|paired later/i.test(w)) o.matchedBy = 'Only open request of the page';
       else o.matchedBy = 'Conversation flow';
     }
-    if (o.live && o.request) o.forClaude = sure100(o) || /OCR confirmed/.test(o.matchedBy) ? '' : 'To check';
+    if (o.live && o.request) o.forClaude = sure100(o) || /confirmed$|^Caption|^OCR/.test(o.matchedBy) ? '' : 'To check';
     else if (o.live) o.forClaude = 'To check';
     else o.forClaude = o.sure === false ? 'To check' : '';
+  });
+}
+
+// Every check a connected link passes, listed together (more checks = more certain):
+// Same thread / Conversation flow, Hashtag, Caption words, Portal name, OCR.
+function addChecks(all, PORTAL) {
+  const { sh, map } = igCache.cached || (igCache.cached = igCache());
+  all.forEach(o => {
+    if (!o.live || !o.request) { o.checks = ''; return; }
+    const ch = [], m = String(o.matchedBy || ''), w = String(o.why || '');
+    if (/^Same thread/.test(m)) ch.push('Same thread'); else if (/^Conversation flow/.test(m)) ch.push('Conversation flow');
+    const c = SMART.igCode(o.live || '');
+    if (c && c.kind !== 'story') {
+      const rt = String(o.text || '');
+      const sc = mediaScore(rt, linkText(sh, map, c.code));
+      if (sc.tags.length) ch.push('Hashtag ' + sc.tags.slice(0, 2).join(' '));
+      if (sc.words.length >= 2) ch.push('Caption words (' + sc.words.slice(0, 3).join(', ') + ')');
+      const pn = (PORTAL[c.code] && PORTAL[c.code].name) || '';
+      if (pn && mediaScore(rt + ' ' + String(o.campaign || ''), pn).score > 0) ch.push('Portal name');
+    }
+    if (/OCR check: (hashtags|words)/.test(w)) ch.push('OCR');
+    o.checks = ch.join(' + ');
   });
 }
 
@@ -3322,7 +3345,8 @@ function sure100(o) {
 
 // Live links with no request (and only those): try the media check, at most MEDIA_PER_RUN new links per run.
 // Decisions are remembered (Script Properties), so later runs apply them without reading anything again.
-function resolveWithMedia(all) {
+function resolveWithMedia(all, PORTAL) {
+  PORTAL = PORTAL || {};
   if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
   const p = PropertiesService.getScriptProperties();
   let done = {}; try { done = JSON.parse(p.getProperty('MEDIA_DECISIONS') || '{}'); } catch (e) {}
@@ -3353,13 +3377,28 @@ function resolveWithMedia(all) {
         o.why = String(o.why || '') + '; its link was moved to the ' + (r.request || '') + ' request by the OCR check';
       } else { const i = all.indexOf(o); if (i >= 0) all.splice(i, 1); }
     };
+    if (!cands.length) return;
+    // Check 1 – caption, slide captions, hashtags, portal / insight name (already in hand from the one lookup; no OCR, fast)
+    const { sh: csh, map: cmap } = igCache.cached || (igCache.cached = igCache());
+    const ltxt = linkText(csh, cmap, c.code) + ' ' + ((PORTAL[c.code] && PORTAL[c.code].name) || '') + ' ' + (LINK_NAMES[c.code] || '');
+    if (ltxt.trim()) {
+      const s1 = cands.map(r => ({ r: r, s: mediaScore(String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, ''), ltxt) })).sort((a, b) => b.s.score - a.s.score);
+      const b1 = s1[0], n1 = s1[1];
+      if (b1 && (b1.s.tags.length || b1.s.score >= 3) && (!n1 || b1.s.score >= 2 * n1.s.score)) {
+        const why = 'caption check: ' + (b1.s.tags.length ? 'hashtags ' + b1.s.tags.slice(0, 3).join(' ') + (b1.s.words.length ? ' + ' : '') : '') + (b1.s.words.length ? 'words "' + b1.s.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the post caption';
+        if (b1.r === o) { o.sure = true; o.matchedBy = (o.matchedBy || 'Conversation flow') + ' + caption confirmed'; o.why = String(o.why || '') + '; ' + why; }
+        else { moveTo(b1.r, why); b1.r.matchedBy = 'Caption / hashtag'; }
+        return;
+      }
+    }
+    // Check 2 – OCR (text on the slides / video thumbnail), only when the caption did not settle it
     const prev = done[c.code];
     if (prev) {
       if (prev.key) { const r = cands.filter(x => x.key === prev.key)[0]; if (r) moveTo(r, prev.why); }
       else o.why = String(o.why || '') + '; ' + prev.why;
       return;
     }
-    if (!cands.length || budget <= 0 || !timeLeft()) { if (cands.length) MEDIA_LEFT++; return; }
+    if (budget <= 0 || !timeLeft()) { MEDIA_LEFT++; return; }
     budget--;
     if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
     let post;
