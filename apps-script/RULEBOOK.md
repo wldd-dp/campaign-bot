@@ -4,7 +4,7 @@ Dec 23, 2026 · @WLDD DP Team
 
 ## How to use this rulebook
 
-**Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the whole previous month by itself (fetch from 1 Dec → reads from 1 Nov), because links and follow-ups can belong to last month’s requests. Nobody has to fetch the older part by hand.
+**Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the 20 days before it by itself (fetch from 1 Dec → reads from 11 Nov), because links and follow-ups can belong to earlier requests. Nobody has to fetch the older part by hand.
 
 **Mandatory (user’s rule, no matter what):** the Smart tracker and Claude both follow this rulebook before every check. Claude reads it at the start of every run. The Smart tracker’s code is kept in line with it: every rule added here is also put in the code, and the “Code status” table at the end lists any rule not in the code yet. If the code and this rulebook ever disagree, the rulebook wins and the code is fixed.
 
@@ -159,7 +159,7 @@ Tracking works in two separate steps:
 1. **Every request gets a row first**, the moment it is asked, with or without a link (Pending until a link comes).
 2. **Every link found is then connected to the request it belongs to.** The link fills that request’s row. It never makes a second row for a request that already has one.
 
-**How long a link can take:** on Slack most links come within 48–72 hours, on WhatsApp often after 4–5 days. Those are only the usual cases: a link can come up to about 25–30 days after its request (like portal cards). So every search for a request looks back through **this month and the whole previous month**, never further. (A January check also searches December.)
+**How long a link can take:** on Slack most links come within 48–72 hours, on WhatsApp often after 4–5 days. Those are only the usual cases: the longest gap seen on the dashboard (Sep–Dec 2026, 377 rows) was 14.2 days. So every search for a request looks back **20 days**, never further. A follow-up (“please take it live”) that comes more than 20 days after the brief is treated as a **new request**, with its own time.
 
 **Step A — the usual cases (connect straight away):**
 
@@ -176,7 +176,7 @@ Tracking works in two separate steps:
 
 **Step B — the leftovers (connect only when very sure):**
 
-After step A, take every **request with no link** and every **link with no request** (from this month and the previous month) and try to pair them. A pair is made only when the evidence clearly agrees:
+After step A, take every **request with no link** and every **link with no request** (from the last 20 days) and try to pair them. A pair is made only when the evidence clearly agrees:
 
 - the same page, and
 - the **same brand or campaign**: the Instagram caption, tagged brand or collab account, or portal campaign name matches the brief, and
@@ -185,7 +185,7 @@ After step A, take every **request with no link** and every **link with no reque
 
 If two requests could fit, or anything does not match, **do not pair**. Leave the request as Pending, give the link its own row, and mark both “To check” so Claude decides. A wrong pair is worse than an unpaired one.
 
-**Step C — the OCR check (every time you are not 100% sure).** 100% sure means only: the link is in the request’s own thread; or the post’s hashtag or portal name matches the request; or (Slack) the link came in the same conversation flow within a day. Everything else gets the OCR check – the tracker and Claude alike – for example a slot asked two days before and the draft sent later, an ask without a page name, the only open request of the page, brand words only, or WhatsApp with several talks going on. First the **caption check** – caption, each slide’s caption, hashtags, portal / insight name (all in hand from the one lookup, so fast and free); only if that does not settle it, **OCR** on the slides or the video’s thumbnail. The check can confirm the link, move it to the right request, or leave it “To check”. **OCR runs on every link** (the account has 6 hours of script time a day): doubtful links first; sure links (same thread, hashtag…) get it as an extra check that never moves them – it only adds “OCR” to their checks, or a note when the meme and the request share no words. If the meme clearly matches a **different** request better, the link still stays, but the row is marked “To check (OCR mismatch)” and Claude rechecks it (catches a link posted in the wrong thread). OCR reads Hindi and English text; words are compared letter by letter, so Hinglish works too. **Images are saved at the first lookup** (Drive “Campaign bot media/Posts”), so OCR never needs a second Instagram call, and saved images are deleted after 45 days. **Collab posts:** a post owned by a brand with our page as a collaborator counts as our page’s post. **Stories** cannot be saved (the Instagram data service has no live-story lookup) – their text is never read. **Likes / views:** when the portal card already has them, the day-7 Instagram re-check is skipped. **Post time** can also be read from the link code itself, as a backup when a lookup fails. **The page comes first, then the hashtag:** a link’s page is always its Instagram account, and only that page’s requests are compared. On Slack the channel already fixes the page (except the FIM channel, where the link’s account picks one of its 4 pages). On WhatsApp one brief often names several pages with the same hashtag – each page is its own request, so the hashtag only decides between requests of the same page. If the same page has two open requests with the same hashtag (the campaign asked twice), the hashtag cannot decide: use the thread / conversation flow, else OCR, else “To check”. Every row lists all the checks it passed (same thread, conversation flow, hashtag, caption words, portal name, OCR) – the more checks, the surer. Compare what the request showed with what went live:
+**Step C — the OCR check (every time you are not 100% sure).** 100% sure means only: the link is in the request’s own thread; or the post’s hashtag or portal name matches the request; or (Slack) the link came in the same conversation flow within a day. Everything else gets the OCR check – the tracker and Claude alike – for example a slot asked two days before and the draft sent later, an ask without a page name, the only open request of the page, brand words only, or WhatsApp with several talks going on. First the **caption check** – caption, each slide’s caption, hashtags, portal / insight name (all in hand from the one lookup, so fast and free); only if that does not settle it, **OCR** on the slides or the video’s thumbnail. The check can confirm the link, move it to the right request, or leave it “To check”. **OCR runs on every link** (the account has 6 hours of script time a day): doubtful links first; sure links (same thread, hashtag…) get it as an extra check that never moves them – it only adds “OCR” to their checks, or a note when the meme and the request share no words. If the meme clearly matches a **different** request better, the link still stays, but the row is marked “To check (OCR mismatch)” and Claude rechecks it (catches a link posted in the wrong thread). OCR reads Hindi and English text; words are compared letter by letter, so Hinglish works too. **Images are saved at the first lookup** (Drive “Campaign bot media/Posts”), so OCR never needs a second Instagram call, and saved images are deleted after 30 days. **Collab posts:** a post owned by a brand with our page as a collaborator counts as our page’s post. **Stories** cannot be saved (the Instagram data service has no live-story lookup) – their text is never read. **Likes / views:** when the portal card already has them, the day-7 Instagram re-check is skipped. **Post time** can also be read from the link code itself, as a backup when a lookup fails. **The page comes first, then the hashtag:** a link’s page is always its Instagram account, and only that page’s requests are compared. On Slack the channel already fixes the page (except the FIM channel, where the link’s account picks one of its 4 pages). On WhatsApp one brief often names several pages with the same hashtag – each page is its own request, so the hashtag only decides between requests of the same page. If the same page has two open requests with the same hashtag (the campaign asked twice), the hashtag cannot decide: use the thread / conversation flow, else OCR, else “To check”. Every row lists all the checks it passed (same thread, conversation flow, hashtag, caption words, portal name, OCR) – the more checks, the surer. Compare what the request showed with what went live:
 
 - **The request’s side:** the text in the request’s images. The **final creative** is the image the campaign team approved (“approved”, “gtg”, “good to go”, “take this live”, “go ahead”); the request message’s own image counts too. A video counts by its thumbnail.
 - **The live post’s side:** the post caption, **each slide’s own caption** (Instagram allows one per slide), and the **text on every slide** (the campaign slide is often slide 5, 6 or 10).
@@ -213,7 +213,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 - **A row belongs to the month of the ask.** “Track December” means every ask made in December **plus** every link that went live in December, even when it fills a November row.
 - **Replies count by their own date.** A December check reads every December reply, including replies to older threads.
-- **Every check looks at open requests and unpaired links from this month and the previous month** when connecting. Nothing older than that.
+- **Every check looks at open requests and unpaired links from the last 20 days** when connecting. Nothing older than that.
 
 **Special links:**
 
@@ -319,7 +319,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 - **Never mark something FOC early**, and never mark Slack, Rahul-group or portal requests FOC.
 - **Never decide from link matching alone:** read the actual messages and their thread first.
 - **Never review a message without its thread:** replies belong to their parent message, even in old threads.
-- **Never re-check old data** in a daily run: only new messages, new uploads and new portal cards (except a new page’s 40-day catch-up). The one exception: a new link may fill an open request’s row from this month or the previous month.
+- **Never re-check old data** in a daily run: only new messages, new uploads and new portal cards (except a new page’s 40-day catch-up). The one exception: a new link may fill an open request’s row from the last 20 days.
 - **Never put keys or tokens** in GitHub, the sheets or memory.
 - **Never push website changes** unless the user says so (except adding a new page).
 
@@ -349,7 +349,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 
 - The Smart tracker (Output 1), Claude (Output 2) and Gemini (Output 3) each work **alone** on the **same chat**; none sees another’s answer. The portal is used only to check the results afterwards.
 - The test chat must hold **everything** the tracker can read: every Slack message and thread reply (replies in the window to older threads included, under their parent), every message of the page’s own WhatsApp groups, and **every message of shared groups such as Rahul DP Campaign** in the window, not only the ones that name the page. (In the 1–14 Dec test, Shanu’s plain briefs were left out, so Claude and Gemini saw two links without their requests.)
-- The window: every request made in the period, plus every link that went live in the period even if its request was earlier (this month or the previous month).
+- The window: every request made in the period, plus every link that went live in the period even if its request was earlier (up to 20 days earlier).
 - For each output record the time taken and the tokens used. The standard is every request and link found by any output, checked against the actual messages.
 
 ## Code status (as of 23 Dec, night)

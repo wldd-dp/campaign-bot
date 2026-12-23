@@ -693,10 +693,11 @@ function coverage(key) {
   }
   return c;
 }
-// The 1st of the month before the given time (IST): every fetch also reads the whole previous month.
+// Look-back (user, 23 Dec 2026): 20 days. The longest request → live gap seen on the dashboard (Sep–Dec) was 14.2 days.
+// A follow-up that comes after 20 days counts as a new request. Every fetch reads 20 days before the chosen date too.
+const LOOKBACK_DAYS = 20;
 function lookBackStart(t) {
-  const d = new Date(t * 1000 + 19800000);
-  return Math.min(t - 10 * 86400, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800);
+  return t - LOOKBACK_DAYS * 86400;
 }
 function addCoverage(key, a, b) {
   const c = coverage(key).concat([[a, b]]).sort((x, y) => x[0] - y[0]);
@@ -2035,7 +2036,7 @@ var SMART = (function () {
     //     Step B (leftovers): an open request from this month or the previous month whose brand / campaign name
     //       matches the link – only when exactly one request matches. Otherwise the link gets its own row
     //       ("To check") with the possible requests named, so Claude decides. A wrong pair is worse than none.
-    function monthBack(sec) { var d = new Date(sec * 1000 + 5.5 * 3600 * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 5.5 * 3600; }
+    function monthBack(sec) { return sec - LOOKBACK_DAYS * 86400; }   // 20-day look-back
     var STOP = /^(the|and|for|with|campaign|post|reel|story|carousel|live|link|brief|page|dvc|wldd|india|indian|memes?|collab|static|video|new|this|that|from|launch)$/i;
     function brandTokens(n) { return String(n || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !STOP.test(w); }); }
     var topsByCh = {};
@@ -2435,7 +2436,7 @@ var WA = (function () {
         // Step B: nothing in 7 days → an open request of that page from this month or the previous month,
         // only when exactly one fits; marked for Claude to check
         if (!r) {
-          var dd = new Date(postT * 1000 + 19800000), from = Date.UTC(dd.getUTCFullYear(), dd.getUTCMonth() - 1, 1) / 1000 - 19800;
+          var from = postT - LOOKBACK_DAYS * 86400;   // 20-day look-back
           var old = reqs.filter(function (x) { return x.page === owner && !x.link && x.t <= postT && x.t >= from && (!!x.story === wantStory); });
           // an ask without a page name whose brand matches the post beats an old request whose brand is not confirmed
           var brandAsk = unnamed.some(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner) && (!x.pages || !x.pages.length || x.pages.indexOf(owner) >= 0) && brandScore(x.texts, c) > 0; });
@@ -2881,7 +2882,7 @@ const TEST = {
     // { page: 'sarcaxmic', channel: 'sarcaxmic-campaigns-dp-archived', group: /sarcaxmic/i, words: /\bsarcaxmic\b/i },   // later (user: theindianmemes first)
   ],
   FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
-  CONTEXT_FROM: '2026-11-01', CONTEXT_TO: '2026-12-21',   // chat shown: the previous month before, a week after (late links, statuses)
+  CONTEXT_FROM: '2026-11-11', CONTEXT_TO: '2026-12-21',   // chat shown: 20 days before (look-back), a week after (late links, statuses)
   GEMINI_AT: '2026-12-23T03:50:00+05:30',        // run right after the chat + Output 1
   MODELS: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'],
 };
@@ -3166,9 +3167,9 @@ var MEDIA = (function () {
     const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=50').getContentText()).files || [];
     return f.filter(x => x.name.indexOf(code + '-') === 0).sort((a, b) => parseInt(a.name.slice(code.length + 1)) - parseInt(b.name.slice(code.length + 1)));
   }
-  // delete our saved images older than 45 days (only files this bot made – tagged campaignbot=1)
+  // delete our saved images older than 30 days (only files this bot made – tagged campaignbot=1)
   function cleanup() {
-    const cut = new Date(Date.now() - 45 * 86400000).toISOString();
+    const cut = new Date(Date.now() - 30 * 86400000).toISOString();   // 20-day look-back + 10 days spare
     const q = "appProperties has { key='campaignbot' and value='1' } and createdTime < '" + cut + "' and trashed = false";
     const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)&pageSize=200').getContentText()).files || [];
     f.forEach(x => { try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + x.id); } catch (e) {} });
@@ -3318,7 +3319,7 @@ function reconcileTables(all, PORTAL) {
   links.forEach(o => {
     const c = SMART.igCode(o.live || ''); if (!c) return;
     const postT = postTOf(o);
-    const d = new Date(postT * 1000 + 19800000), back = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800;
+    const back = postT - LOOKBACK_DAYS * 86400;
     const cands = reqs.filter(r => String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back &&
       (!r.deliverable || (r.deliverable === 'Story') === (c.kind === 'story')));
     if (!cands.length) return;
@@ -3390,7 +3391,7 @@ function verifyWithOCR(all) {
     const sc = mediaScore(t, post.text);
     // does the meme match ANOTHER request of this page clearly better? → keep the link, but Claude rechecks
     const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || 0;
-    const d0 = new Date(postT * 1000 + 19800000), back = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - 1, 1) / 1000 - 19800;
+    const back = postT - LOOKBACK_DAYS * 86400;
     const others = all.filter(r => r !== o && r.request && String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back)
       .map(r => ({ r: r, s: mediaScore(String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, ''), post.text) })).sort((a, b) => b.s.score - a.s.score);
     const rival = others[0];
@@ -3473,7 +3474,7 @@ function resolveWithMedia(all, PORTAL) {
     if (all.indexOf(o) < 0) return;
     const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story') return;
     const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
-    const back = (() => { const d = new Date(postT * 1000 + 19800000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800; })();
+    const back = postT - LOOKBACK_DAYS * 86400;
     // candidates: open requests with no link of that page (+ the request it is connected to now, if any)
     const cands = all.filter(r => r !== o && !r.live && r.request && !notOpen.test(String(r.status || '')) &&
       String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back);
