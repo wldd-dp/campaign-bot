@@ -329,7 +329,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Smayra, 1 Dec: Wild Stone story asked for 9 pages | One request **per page named** (8 of ours) | Every page named is its own request |
 | Palak, 3 Dec “take live on tim” in the theindianmemes channel | Request for theindianmemes | TIM = theindianmemes |
 | Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask with an asset is a request |
-| Pradheeksha, 22 Dec, Masters’ Union thread: first live link 8:20 PM, then “revised live link” 9:38 PM after a logo fix | **One** row: new link in Live Link, first link in Old link | A post removed and reposted is the same campaign |
+| Pradheeksha, 22 Dec, Masters’ Union thread: first live link 8:20 PM, then “revised live link” 9:38 PM after a logo fix. Also Ridhima’s OfBusiness thread (sarcaxmic): post DhHrNnYkq\_x on 19 Dec, “pls take this down, client ne bola”, then reposted as a reel DhNa6-ZSpEi on 21 Dec | **One** row: new link in Live Link, first link in Old link | A post removed (or taken down) and reposted is the same campaign |
 | Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, stays **Pending** | Only the requester’s side sets On hold |
 | Aditi, 22 Dec, in her old sarcaxmic thread: “we will have to do another post” (1:04 PM) + “can we do another meme dump… before 7 pm” (1:07 PM) | **One new** request (Pending), time 1:04 PM | A replacement post the client asks for is a new request; the second message only adds details |
 | Vishwas, 22 Dec Slack: “This is going to be a FOC Story” (FIM, TIC) | Request, Type **Internal** | Slack is never FOC, whatever the message says |
