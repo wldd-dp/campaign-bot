@@ -888,8 +888,12 @@ function runWhatsApp_() {
 function runWhatsAppJobs_(p) {
   const all = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
   if (!all.length) return;
-  const q = [all.shift()];
+  // the job stays first in line until it has finished, so a run that is cut off is tried again (3 tries at most)
+  all[0].tries = (all[0].tries || 0) + 1;
   p.setProperty('WA_QUEUE', JSON.stringify(all));
+  const q = [all[0]];
+  const finished = () => { const now = JSON.parse(p.getProperty('WA_QUEUE') || '[]'); if (now.length && now[0].hid === q[0].hid) now.shift(); p.setProperty('WA_QUEUE', JSON.stringify(now)); };
+  if (q[0].tries > 3) { finished(); if (q[0].hid) updateHistory(String(q[0].hid), { state: 'failed', result: 'stopped 3 times before finishing – the export is still in its folder; start the backfill again' }); return; }
   q.forEach(job => {
     const nm = job.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ');
     setWaStatus('reading ' + nm);
@@ -936,6 +940,7 @@ function runWhatsAppJobs_(p) {
     if (mediaLeft) updateHistory(hid, { state: 'running', result: res0, pct: 50, detail: 'chat read – copying photos & videos to Drive' });
     else updateHistory(hid, { state: 'done', finished: new Date().toISOString(), pct: 100, result: res0 });
     WA_JOB_HID = '';
+    finished();
     groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } });
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary + '\nSee the *Smart requests* tab.' }); } catch (e) {}
@@ -1055,7 +1060,14 @@ var WADRIVE = (function () {
     const g = folders().filter(x => x.name === groupName)[0]; if (!g) return 0;
     const d = list("'" + g.id + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false")[0]; if (!d) return 0;
     let n = 0;
-    exportsIn(d.id).slice(1).forEach(x => { try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {} });   // newest first → keep [0]
+    const st = JSON.parse(p.getProperty('WA_EXPORT_START') || '{}'), all = exportsIn(d.id);   // newest first → keep [0]
+    const newestStart = all.length ? st[all[0].id] : undefined;
+    if (newestStart === undefined) return 0;   // not sure what the newest one covers → delete nothing
+    all.slice(1).forEach(x => {
+      // keep an older export whose chat starts earlier (e.g. the newer one is from a phone that joined later) or that was never read
+      if (st[x.id] === undefined || st[x.id] < newestStart - 86400) return;
+      try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {}
+    });
     return n;
   }
   // processed exports are deleted 45 days after they were read (user, 23 Dec)
@@ -1141,6 +1153,10 @@ function readWhatsAppFile(f, from, to) {
   const winStart = from ? lookBackStart(new Date(from + 'T00:00:00+05:30').getTime() / 1000) : 0;
   const winEnd = to ? new Date(to + 'T23:59:59+05:30').getTime() / 1000 : Math.floor(Date.now() / 1000);
   let allMsgs = WA.parse(text, group);
+  // remember where this export's chat starts (an older export that starts earlier is never deleted for a newer one)
+  if (f.driveId && allMsgs.length) try { const p0 = PropertiesService.getScriptProperties(), st0 = JSON.parse(p0.getProperty('WA_EXPORT_START') || '{}');
+    st0[f.driveId] = allMsgs[0].t; const ks = Object.keys(st0); if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(k => delete st0[k]);
+    p0.setProperty('WA_EXPORT_START', JSON.stringify(st0)); } catch (e) {}
   // what is already saved for this group (key → sender, and the time span)
   const sh0 = waSheet(), n0 = sh0.getLastRow();
   const saved = {}; let minT = Infinity, maxT = 0;
@@ -1186,7 +1202,7 @@ function readWhatsAppFile(f, from, to) {
   let mediaNote = '';
   if (WA_ZIP_MEDIA && WA_ZIP_MEDIA.length) {
     try {
-      const want = {}; msgs.forEach(m => (String(m.text).match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || []).forEach(n => { want[n] = m; }));
+      const want = {}; msgs.forEach(m => waMediaNames(m.text).forEach(n => { want[n] = m; }));
       const r = MEDIA.saveWhatsAppMedia(group, WA_ZIP_MEDIA.filter(b => want[b.getName()]), want, WA_ZIP_SRC);
       mediaNote = r.total ? r.total + ' media files' + (r.left ? ' – being copied to Drive, continues by itself' : ' saved') : '';
     } catch (e) { mediaNote = 'media not saved (' + String(e.message || e).slice(0, 80) + ')'; }
@@ -1256,6 +1272,14 @@ const IG_CACHE_TAB = 'IG cache';
 let RUN_START = Date.now();
 let LINK_NAMES = {};
 const WA_MEDIA_EXT = 'jpe?g|png|webp|gif|heic|mp4|mov|3gp|m4v|webm|pdf';   // photos, videos, GIFs and PDFs from a WhatsApp export
+// file names of the photos/videos in a WhatsApp message – Android "IMG-….jpg (file attached)", iPhone "<attached: ….jpg>"
+function waMediaNames(text) {
+  const t = String(text || ''), out = [];
+  (t.match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || []).forEach(n => out.push(n));
+  let m; const re = new RegExp('<attached:\\s*([^>]+?\\.(' + WA_MEDIA_EXT + '))\\s*>', 'ig');
+  while ((m = re.exec(t))) out.push(m[1].trim());
+  return out;
+}
 let WA_ZIP_MEDIA = null, WA_ZIP_SRC = null, WA_JOB_HID = '';   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
@@ -2554,14 +2578,21 @@ var WA = (function () {
   // ---------- parsing ----------
   var LINE = /^\[?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?[\s\u202f]*([ap]\.?\s?m\.?)?\]?\s+[-–]?\s*([^:]{1,60}?):\s([\s\S]*)$/i;
 
+  // a line that starts with the date/time but has no "Name: " = a WhatsApp system line ("X added Y", "You changed…")
+  var STAMP = /^\[?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?[\s\u202f]*([ap]\.?\s?m\.?)?\]?\s+[-–]?/i;
   function parse(text, group) {
     var out = [];
     var cur = null;
-    String(text || '').replace(/\r/g, '').split('\n').forEach(function (line) {
-      var l = line.replace(/[\u200e\u200f\u2068\u2069]/g, '');
+    var lines = String(text || '').replace(/\r/g, '').split('\n').map(function (line) { return line.replace(/[\u200e\u200f\u2068\u2069]/g, ''); });
+    // day first (India) unless the file shows a "month" above 12 in the second place only → month first (US phone)
+    var dayFirst = true, a12 = false, b12 = false;
+    lines.forEach(function (l) { var s0 = STAMP.exec(l); if (s0) { if (Number(s0[1]) > 12) a12 = true; if (Number(s0[2]) > 12) b12 = true; } });
+    if (b12 && !a12) dayFirst = false;
+    lines.forEach(function (l) {
       var m = LINE.exec(l);
+      if (!m && STAMP.test(l)) { cur = null; return; }   // system line: skipped, never added to the message before it
       if (m) {
-        var d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]); if (y < 100) y += 2000;
+        var d = Number(dayFirst ? m[1] : m[2]), mo = Number(dayFirst ? m[2] : m[1]), y = Number(m[3]); if (y < 100) y += 2000;
         var h = Number(m[4]) % 12, mi = Number(m[5]);
         if (m[6] && /p/i.test(m[6])) h += 12;
         if (!m[6]) h = Number(m[4]);
@@ -2585,7 +2616,8 @@ var WA = (function () {
   // The same message exported from two phones must get the same key: the sender's name differs per phone (contacts),
   // and media lines differ by export type, so the key is group + minute + text only (media lines made the same).
   function normText(t) {
-    return String(t || '').replace(/\S+\.(jpe?g|png|webp|mp4|mov|opus|pdf|gif|vcf)\s*\(file attached\)/ig, '<media>')
+    return String(t || '').replace(/\S+\.(jpe?g|png|webp|mp4|mov|opus|pdf|gif|vcf|heic|3gp|m4v|webm)\s*\(file attached\)/ig, '<media>')
+      .replace(/<attached:\s*[^>]+>/ig, '<media>')
       .replace(/<media omitted>|\b(image|video|audio|sticker|gif|document) omitted\b/ig, '<media>').replace(/<this message was edited>/ig, '')
       .replace(/[\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim();
   }
@@ -3620,7 +3652,7 @@ var MEDIA = (function () {
     return out.slice(0, 6);
   }
   function waImages(o) {
-    const names = String(o.text || '').match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || [];
+    const names = waMediaNames(o.text);
     if (!names.length || !o.group) return [];
     const dir = folder('Campaign bot media/WhatsApp/' + String(o.group).replace(/[\/\\]/g, '-'));
     return names.slice(0, 6).map(n => { const f = find(n, dir); return f ? { drive: f, name: n, mime: f.mimeType, final: true, key: o.key } : null; }).filter(Boolean);

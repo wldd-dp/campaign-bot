@@ -118,7 +118,14 @@ async function handleEvent(body, request, env, ctx) {
   }
   if (data.type === "event_callback" && ev.type === "message") {
     const row = toRow(ev);
-    if (row) ctx.waitUntil(sendToSheet(env, { action: "append", rows: [row] }));
+    // live log: try up to 3 times (within the 30 s a worker may keep working) (the sheet can be briefly busy); the sheet skips a message it already has
+    if (row) ctx.waitUntil((async () => {
+      for (let i = 0; i < 3; i++) {
+        const r = await sendToSheet(env, { action: "append", rows: [row] });
+        if (r && r.ok) return;
+        await new Promise((ok) => setTimeout(ok, [2000, 6000][i] || 0));
+      }
+    })());
   }
   return new Response("ok");
 }
