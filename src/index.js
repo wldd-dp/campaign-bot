@@ -238,8 +238,7 @@ async function handleInteraction(body, env, ctx) {
     const act = (payload.actions || [])[0] || {};
     if (act.action_id === "start") {
       const vals = (payload.state && payload.state.values) || {};
-      const pv = vals.pages || {};
-      const chosen = [pv.pages1, pv.pages2, pv.pages3].flatMap((x) => (x && x.selected_options) || []).map((o) => o.value);
+      const chosen = Object.values(vals).flatMap((blk) => Object.entries(blk || {}).filter(([k]) => /^pages/.test(k)).flatMap(([, x]) => (x && x.selected_options) || [])).map((o) => o.value);
       const pick = pickedRanges(vals);
       const url = payload.response_url;
       ctx.waitUntil((async () => {
@@ -261,10 +260,30 @@ async function handleInteraction(body, env, ctx) {
       const url = payload.response_url;
       const kind = act.selected_option && act.selected_option.value;
       ctx.waitUntil((async () => {
-        if (kind === "whatsapp") return later(url, "*WhatsApp chat*\nUpload the chat here 👇", true);
+        if (kind === "whatsapp") {
+          const blocks = await waGroupBlocks(env);
+          return fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ replace_original: true, text: "WhatsApp groups", blocks }) });
+        }
         const blocks = await slackFormBlocks(env);
         await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ replace_original: true, text: "Pages", blocks }) });
+      })());
+      return new Response("");
+    }
+    if (act.action_id === "wa_drive_start") {
+      const vals = (payload.state && payload.state.values) || {};
+      const groups = Object.values(vals).flatMap((blk) => Object.entries(blk || {}).filter(([k]) => /^groups/.test(k)).flatMap(([, x]) => (x && x.selected_options) || [])).map((o) => o.value);
+      const pick = pickedRanges(vals);
+      const url = payload.response_url;
+      const user = payload.user && payload.user.id;
+      const ch = (payload.container && payload.container.channel_id) || (payload.channel && payload.channel.id);
+      ctx.waitUntil((async () => {
+        if (!groups.length || !pick.ranges.length) return later(url, "Tick at least one group and one month, then press Start again.", false);
+        const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
+        const res = await sendToSheet(env, { action: "waDrive", groups, from, to, user, channel: ch });
+        if (!res || !res.ok) return later(url, "Could not start: " + ((res && res.error) || "the sheet did not answer"), true);
+        const missing = (res.missing || []).length ? `\nNo export found in Drive for: ${res.missing.join(", ")} – put the export in its folder first.` : "";
+        await later(url, `Started reading *${(res.started || groups).join(", ")}* · ${pick.names.join(", ")} (+ the 20 days before).${missing}\nI'll message you when it's done.`, true);
       })());
       return new Response("");
     }
@@ -401,7 +420,7 @@ function chooserBlocks() {
     { type: "actions", block_id: "kind", elements: [
       { type: "radio_buttons", action_id: "kind", options: [
         { text: { type: "plain_text", text: "Pages" }, value: "slack" },
-        { text: { type: "plain_text", text: "WhatsApp chat" }, value: "whatsapp" },
+        { text: { type: "plain_text", text: "WhatsApp groups" }, value: "whatsapp" },
       ] },
     ] },
   ];
@@ -423,10 +442,18 @@ async function slackFormBlocks(env) {
     return { text: { type: "plain_text", text: pageLabel(name).slice(0, 75) },
       description: { type: "plain_text", text: p && p.backfilledTill ? `Backfilled till ${p.backfilledTill}` : "Not backfilled yet" }, value: id };
   }));
-  const ranges = rangeOptions();
+  // categories (user, 23 Dec 2026): Memes, OTT / Movies, News, Marketing – every page is Memes except the ones listed here
+  const catOf = (id, name) => (CATEGORY[id] || (/startup/i.test(name) ? "Marketing" : "Memes"));
+  const cats = ["Memes", "OTT / Movies", "News", "Marketing"];
+  const blocks = [{ type: "section", text: { type: "mrkdwn", text: "*Pages* – tick the pages" } },
+    { type: "actions", block_id: "pages_all", elements: [{ type: "checkboxes", action_id: "pages_all", options: [options[0]] }] }];
+  cats.forEach((cat, ci) => {
+    const opts = options.slice(1).filter((o) => { const row = list.find(([, id]) => id === o.value); return row && catOf(row[1], row[2]) === cat; });
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${cat}*` + (opts.length ? "" : "  _(no pages yet)_") } });
+    if (opts.length) blocks.push({ type: "actions", block_id: "cat" + ci, elements: [0, 1, 2].map((k) => ({ type: "checkboxes", action_id: "pages_" + ci + "_" + k, options: opts.slice(k * 10, k * 10 + 10) })).filter((e) => e.options.length) });
+  });
   return [
-    { type: "section", text: { type: "mrkdwn", text: "*Pages* – tick the pages" } },
-    { type: "actions", block_id: "pages", elements: [0, 1, 2].map((k) => ({ type: "checkboxes", action_id: "pages" + (k + 1), options: options.slice(k * 7, k * 7 + 7) })).filter((e) => e.options.length) },
+    ...blocks,
     ...monthsBlocks(),
     { type: "actions", block_id: "go", elements: [
       { type: "button", action_id: "start", style: "primary", text: { type: "plain_text", text: "Start backfill" } },
@@ -434,7 +461,26 @@ async function slackFormBlocks(env) {
   ];
 }
 
-// Step 2b: WhatsApp chat – how far back, then upload.
+// Page categories: channel id → category. Pages not listed are Memes (a channel with "startup" in its name is Marketing).
+const CATEGORY = {};
+
+// Step 2b: WhatsApp groups – the group folders in Drive (Campaign bot – WhatsApp exports), each with its last backfill.
+async function waGroupBlocks(env) {
+  const res = await sendToSheet(env, { action: "waGroups" });
+  const groups = (res && res.ok && res.groups) || [];
+  if (!groups.length) return [{ type: "section", text: { type: "mrkdwn", text: "*WhatsApp groups*\nNo group folders found in Drive (Campaign bot – WhatsApp exports)." } }];
+  const opts = groups.map((g) => ({ text: { type: "plain_text", text: g.name.slice(0, 75) },
+    description: { type: "plain_text", text: (g.last ? "Last backfill: " + g.last : "Not backfilled yet") + (g.waiting ? " · new export waiting" : "") }, value: g.name.slice(0, 75) }));
+  return [
+    { type: "section", text: { type: "mrkdwn", text: "*WhatsApp groups* – tick the groups (the export must be in the group's Drive folder)" } },
+    { type: "actions", block_id: "groups", elements: [0, 1].map((k) => ({ type: "checkboxes", action_id: "groups" + k, options: opts.slice(k * 10, k * 10 + 10) })).filter((e) => e.options.length) },
+    ...monthsBlocks(),
+    { type: "actions", block_id: "go", elements: [{ type: "button", action_id: "wa_drive_start", style: "primary", text: { type: "plain_text", text: "Start backfill" } }] },
+    { type: "context", elements: [{ type: "mrkdwn", text: "You can still upload a chat file here in the DM instead." }] },
+  ];
+}
+
+// Step 2b (old): WhatsApp chat – how far back, then upload.
 function waFormBlocks() {
   const ranges = rangeOptions();
   return [

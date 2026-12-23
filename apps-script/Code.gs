@@ -115,6 +115,8 @@ function doPost_(e) {
     PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, (body.from || '') + '|' + (body.to || ''));
     return out({ ok: true });
   }
+  if (body.action === 'waGroups') return out({ ok: true, groups: WADRIVE.groups() });
+  if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || ''));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -588,15 +590,17 @@ const WA_GROUP_TYPE = { 'Rahul DP Campaign': 'Internal', 'WLDD X DP Handles': 'I
   'DP (all pages)': 'FOC', 'Campaign Central': 'FOC' };
 const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
-const WA_NAMES = { '+91 78929 62479': 'Shanu', '+91 93110 67678': 'Smayra' };
+const WA_NAMES_BASE = { '+91 78929 62479': 'Shanu', '+91 93110 67678': 'Smayra' };
+// + names learned automatically when the same message shows a phone number in one export and a name in another
+var WA_NAMES = (function () { try { return Object.assign({}, WA_NAMES_BASE, JSON.parse(PropertiesService.getScriptProperties().getProperty('WA_ALIASES') || '{}')); } catch (e) { return WA_NAMES_BASE; } })();
 
 function buildSmartTab(keepClock) {
   const d = draftRows(keepClock);
   const all = d.all, words = d.words, res = { unsure: d.unsure }, slackReqs = d.slack, waReqs = d.wa;
   // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
-  try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
+  if (!PRODUCTION_PAUSED) try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
   const out = writeSmartTab(all, slackReqs, waReqs);
-  try { out.dash = DASH.sync(all); } catch (e) { Logger.log('dashboard sync: ' + e); alertUser('dashboard sync', e); }
+  if (!PRODUCTION_PAUSED) try { out.dash = DASH.sync(all); } catch (e) { Logger.log('dashboard sync: ' + e); alertUser('dashboard sync', e); }
   return out;
 }
 
@@ -827,24 +831,175 @@ function runWhatsApp_() {
   });
 }
 
-function readWhatsAppFile(f, from, to) {
-  const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
-  if (res.getResponseCode() !== 200) throw new Error('download failed (' + res.getResponseCode() + ') – does the app have files:read?');
-  let blob = res.getBlob();
-  let name = f.name || '';
-  if (/\.zip$/i.test(name) || blob.getContentType() === 'application/zip') {
-    const parts = Utilities.unzip(blob.setContentType('application/zip'));
-    const txt = parts.filter(b => /\.txt$/i.test(b.getName()))[0];
-    if (!txt) throw new Error('no .txt chat inside the zip');
-    blob = txt; name = txt.getName();
-    WA_ZIP_MEDIA = parts.filter(b => /\.(jpe?g|png|webp|mp4|mov)$/i.test(b.getName()));   // exported "with media": saved below
+// ===================== ZIP IN PIECES =====================
+// A zip has a table of contents at its end. Reading only that + the parts we need lets the bot handle any size
+// (Google scripts can download ~50 MB at a time). Each part is rebuilt as a one-file zip and opened with Utilities.unzip.
+var ZIPR = (function () {
+  function u16(b, i) { return (b[i] & 255) | ((b[i + 1] & 255) << 8); }
+  function u32(b, i) { return ((b[i] & 255) | ((b[i + 1] & 255) << 8) | ((b[i + 2] & 255) << 16)) + (b[i + 3] & 255) * 16777216; }
+  function w16(b, i, v) { b[i] = v & 255; b[i + 1] = (v >>> 8) & 255; }
+  function w32(b, i, v) { b[i] = v & 255; b[i + 1] = (v >>> 8) & 255; b[i + 2] = (v >>> 16) & 255; b[i + 3] = (v >>> 24) & 255; }
+  function sb(arr) { return arr.map(x => (x > 127 ? x - 256 : x)); }
+  function driveRange(id) {
+    return function (a, b) {
+      const r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), Range: 'bytes=' + a + '-' + b }, muteHttpExceptions: true });
+      if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw new Error('Drive read failed (' + r.getResponseCode() + ')');
+      return r.getContent();
+    };
   }
-  const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
-  // Window = the chosen dates + the 10 days before them, read in full every time (no duplicates are saved).
-  const winStart = from ? lookBackStart(new Date(from + 'T00:00:00+05:30').getTime() / 1000) : 0;   // + the whole previous month
+  function open(get, size) {
+    const tl = Math.min(size, 70000), tail = get(size - tl, size - 1);
+    let e = -1;
+    for (let i = tail.length - 22; i >= 0; i--) if ((tail[i] & 255) === 0x50 && (tail[i + 1] & 255) === 0x4b && (tail[i + 2] & 255) === 5 && (tail[i + 3] & 255) === 6) { e = i; break; }
+    if (e < 0) throw new Error('not a zip file');
+    const n = u16(tail, e + 10), cdSize = u32(tail, e + 12), cdOff = u32(tail, e + 16);
+    const cd = cdOff >= size - tl ? tail.slice(cdOff - (size - tl), cdOff - (size - tl) + cdSize) : get(cdOff, cdOff + cdSize - 1);
+    const entries = [];
+    for (let i = 0, k = 0; k < n && i + 46 <= cd.length; k++) {
+      const nl = u16(cd, i + 28), xl = u16(cd, i + 30), cl = u16(cd, i + 32);
+      entries.push({ name: Utilities.newBlob(cd.slice(i + 46, i + 46 + nl)).getDataAsString('UTF-8'), method: u16(cd, i + 10), crc: u32(cd, i + 16),
+        comp: u32(cd, i + 20), size: u32(cd, i + 24), off: u32(cd, i + 42), cen: cd.slice(i, i + 46 + nl) });
+      i += 46 + nl + xl + cl;
+    }
+    function extract(en) {
+      const h = get(en.off, en.off + 29), ln = u16(h, 26), lx = u16(h, 28);
+      const loc = get(en.off, en.off + 30 + ln + lx + en.comp - 1).map(x => x & 255);
+      w16(loc, 6, u16(loc, 6) & ~8); w32(loc, 14, en.crc); w32(loc, 18, en.comp); w32(loc, 22, en.size);   // sizes into the local header
+      const cen = en.cen.map(x => x & 255); w16(cen, 8, u16(cen, 8) & ~8); w16(cen, 30, 0); w16(cen, 32, 0); w32(cen, 42, 0);
+      const end = new Array(22).fill(0); end[0] = 0x50; end[1] = 0x4b; end[2] = 5; end[3] = 6;
+      w16(end, 8, 1); w16(end, 10, 1); w32(end, 12, cen.length); w32(end, 16, loc.length);
+      const zip = Utilities.newBlob(sb(loc.concat(cen, end)), 'application/zip', 'one.zip');
+      return Utilities.unzip(zip)[0];
+    }
+    return { entries: entries, extract: extract };
+  }
+  return { open: open, driveRange: driveRange };
+})();
+
+// ===================== WHATSAPP EXPORTS FROM DRIVE =====================
+// Drive "Campaign bot – WhatsApp exports": one folder per group. Put the export (zip with media, or txt) in the group's
+// folder; the bot reads it (Slack backfill form → WhatsApp groups, or by itself every hour) and moves it to the
+// folder's "Done" subfolder. The group name is the folder's name.
+const WA_DRIVE_ROOT = '1Zne32-otKgqhHcK4j4VL8o9csgNCgfex';
+var WADRIVE = (function () {
+  function api(url, method, payload) {
+    const o = { method: method || 'get', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+    if (payload) { o.payload = JSON.stringify(payload); o.contentType = 'application/json'; }
+    const r = UrlFetchApp.fetch(url, o);
+    if (r.getResponseCode() >= 300) throw new Error('Drive ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 120));
+    return r.getContentText() ? JSON.parse(r.getContentText()) : {};
+  }
+  function list(q, fields) { return api('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(' + (fields || 'id,name,createdTime') + ')&orderBy=createdTime desc&pageSize=100').files || []; }
+  const FOLDER = "mimeType = 'application/vnd.google-apps.folder'";
+  function folders() { return list("'" + WA_DRIVE_ROOT + "' in parents and " + FOLDER + " and trashed = false"); }
+  function done(folderId) {
+    const f = list("'" + folderId + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false");
+    return f.length ? f[0].id : api('https://www.googleapis.com/drive/v3/files?fields=id', 'post', { name: 'Done', mimeType: 'application/vnd.google-apps.folder', parents: [folderId] }).id;
+  }
+  function exportsIn(folderId) { return list("'" + folderId + "' in parents and not " + FOLDER + " and trashed = false"); }
+  function lastRead(name) { const c = coverage('WA_' + name); const end = c.length ? Math.max.apply(null, c.map(x => x[1])) : 0; return end; }
+  function groups() {
+    return folders().map(g => { const t = lastRead(g.name); return { name: g.name, last: t ? Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy') : '', waiting: exportsIn(g.id).length > 0 }; });
+  }
+  function queue(names, from, to, channel, user) {
+    const fs = folders(), files = [], started = [], missing = [];
+    names.forEach(n => {
+      const g = fs.filter(x => x.name.slice(0, 75) === n)[0];
+      if (!g) { missing.push(n); return; }
+      let f = exportsIn(g.id)[0], fromDone = false;
+      if (!f) { f = exportsIn(done(g.id))[0]; fromDone = true; }     // nothing new: read the last export again for those dates
+      if (!f) { missing.push(n); return; }
+      files.push({ driveId: f.id, name: f.name, group: g.name, folderId: g.id, fromDone: fromDone }); started.push(g.name);
+    });
+    if (files.length) {
+      const p = PropertiesService.getScriptProperties(), q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
+      q.push({ files: files, user: user, channel: channel || ALERT_USER, from: from, to: to });
+      p.setProperty('WA_QUEUE', JSON.stringify(q));
+      if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
+    }
+    return { ok: true, started: started, missing: missing };
+  }
+  // every hour: a new export in a group folder is read by itself – from where that group was last read (minus the 20-day overlap)
+  function autoPickup() {
+    const p = PropertiesService.getScriptProperties();
+    if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length) return;
+    folders().forEach(g => {
+      if (!exportsIn(g.id).length) return;
+      const t = lastRead(g.name);
+      const d = new Date(Date.now() + 19800000);
+      const from = t ? Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'yyyy-MM-dd') : Utilities.formatDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), 'UTC', 'yyyy-MM-dd');
+      queue([g.name.slice(0, 75)], from, '', ALERT_USER, '');
+    });
+  }
+  function toDone(fileId, folderId) { api('https://www.googleapis.com/drive/v3/files/' + fileId + '?addParents=' + done(folderId) + '&removeParents=' + folderId + '&fields=id', 'patch', {}); }
+  // processed exports are deleted 30 days after they were read
+  function cleanup() {
+    const cut = new Date(Date.now() - 30 * 86400000).toISOString(); let n = 0;
+    folders().forEach(g => { const d = list("'" + g.id + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false")[0]; if (!d) return;
+      list("'" + d.id + "' in parents and modifiedTime < '" + cut + "' and trashed = false", 'id').forEach(x => { try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {} }); });
+    return n;
+  }
+  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup };
+})();
+
+function readWhatsAppFile(f, from, to) {
+  let text = '', name = f.name || '';
+  if (f.driveId) {
+    // export in a Drive group folder: a big zip is read in pieces (only the chat text + the images needed), never whole
+    const meta = JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?fields=name,size,mimeType', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText());
+    name = meta.name || name;
+    const size = Number(meta.size || 0);
+    if (/\.zip$/i.test(name) || /zip/.test(meta.mimeType || '')) {
+      const z = ZIPR.open(ZIPR.driveRange(f.driveId), size);
+      const txt = z.entries.filter(en => /\.txt$/i.test(en.name))[0];
+      if (!txt) throw new Error('no .txt chat inside the zip');
+      text = z.extract(txt).getDataAsString('UTF-8');
+      WA_ZIP_MEDIA = z.entries.filter(en => /\.(jpe?g|png|webp|mp4|mov)$/i.test(en.name)).map(en => ({ getName: () => en.name.split('/').pop(), lazy: () => { try { return en.comp < 45e6 && timeLeft() ? z.extract(en).setName(en.name.split('/').pop()) : null; } catch (e) { return null; } } }));
+    } else text = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?alt=media', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText('UTF-8');
+  } else {
+    const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('download failed (' + res.getResponseCode() + ') – too big? Put the export in the group\'s Drive folder instead (big files are fine there).');
+    let blob = res.getBlob();
+    if (/\.zip$/i.test(name) || blob.getContentType() === 'application/zip') {
+      const parts = Utilities.unzip(blob.setContentType('application/zip'));
+      const txt = parts.filter(b => /\.txt$/i.test(b.getName()))[0];
+      if (!txt) throw new Error('no .txt chat inside the zip');
+      blob = txt; name = txt.getName();
+      WA_ZIP_MEDIA = parts.filter(b => /\.(jpe?g|png|webp|mp4|mov)$/i.test(b.getName()));   // exported "with media": saved below
+    }
+    text = blob.getDataAsString('UTF-8');
+  }
+  const group = f.group || name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
+  // Window = the chosen dates + the 20 days before them (rulebook look-back); no duplicates are saved
+  const winStart = from ? lookBackStart(new Date(from + 'T00:00:00+05:30').getTime() / 1000) : 0;
   const winEnd = to ? new Date(to + 'T23:59:59+05:30').getTime() / 1000 : Math.floor(Date.now() / 1000);
+  let allMsgs = WA.parse(text, group);
+  // what is already saved for this group (key → sender, and the time span)
+  const sh0 = waSheet(), n0 = sh0.getLastRow();
+  const saved = {}; let minT = Infinity, maxT = 0;
+  if (n0 > 1) sh0.getRange(2, 1, n0 - 1, 7).getValues().forEach(r => { if (String(r[2]) !== group) return; saved[String(r[0])] = String(r[3]); const t = Number(r[6]) || 0; if (t) { minT = Math.min(minT, t); maxT = Math.max(maxT, t); } });
+  // fingerprint: the overlap with what is saved must match (same chat), else nothing is added
+  const nSaved = Object.keys(saved).length;
+  if (nSaved >= 20) {
+    const rate = shift => { const ov = allMsgs.filter(m => m.t + shift >= minT && m.t + shift <= maxT); if (ov.length < 20) return 1; return ov.filter(m => saved.hasOwnProperty(WA.keyOf(Object.assign({}, m, { t: m.t + shift })))).length / ov.length; };
+    let best = rate(0), shift = 0;
+    if (best < 0.6) for (let h = -24; h <= 24; h++) { if (!h) continue; const r = rate(h * 1800); if (r > best) { best = r; shift = h * 1800; } }   // phone set to another time zone?
+    if (best < 0.6) {
+      try { slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: WhatsApp export for *' + group + '* does not match the saved chat of that group (only ' + Math.round(best * 100) + '% of the overlapping messages match). Nothing was added. Is it the same group? (A renamed group or a wrong folder can cause this.)' }); } catch (e) {}
+      throw new Error('does not match the saved chat of this group (' + Math.round(best * 100) + '% overlap) – nothing added, you got a DM');
+    }
+    if (shift) allMsgs.forEach(m => { m.t += shift; });
+    // learn senders: the same message with a phone number in one export and a name in another = the same person
+    const aliases = JSON.parse(PropertiesService.getScriptProperties().getProperty('WA_ALIASES') || '{}'); let learned = 0;
+    const isNum = x => /^\+?\d[\d\s-]{7,}$/.test(String(x).trim());
+    allMsgs.forEach(m => { const k = WA.keyOf(m); if (!saved.hasOwnProperty(k)) return; const old = saved[k]; if (!old || old === m.from) return;
+      if (isNum(old) && !isNum(m.from) && !aliases[old]) { aliases[old] = m.from; learned++; }
+      else if (!isNum(old) && !aliases[m.from]) { aliases[m.from] = old; learned++; } });
+    if (learned) { PropertiesService.getScriptProperties().setProperty('WA_ALIASES', JSON.stringify(aliases)); Object.assign(WA_NAMES, aliases); }
+    allMsgs.forEach(m => { if (aliases[m.from] && !isNum(aliases[m.from])) m.from = aliases[m.from]; });
+  }
   const todo = [[winStart, winEnd]];
-  const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
+  const msgs = allMsgs.filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
   const sh = waSheet();
   const last = sh.getLastRow();
   const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
@@ -869,6 +1024,7 @@ function readWhatsAppFile(f, from, to) {
     WA_ZIP_MEDIA = null;
   }
   addCoverage('WA_' + group, winStart, winEnd);
+  if (f.driveId && f.folderId && !f.fromDone) try { WADRIVE.toDone(f.driveId, f.folderId); } catch (e) { Logger.log('move to Done: ' + e); }
   return { group, read: msgs.length, added: rows.length, media: mediaNote };
 }
 
@@ -2244,13 +2400,20 @@ var WA = (function () {
     var seen = {}, same = {};
     out.forEach(function (m) {
       var k = m.t; seen[k] = (seen[k] || 0) + 1; m.n = seen[k];
-      var s = m.t + '|' + m.from + '|' + m.text; same[s] = (same[s] || 0) + 1; m.dup = same[s];   // e.g. several "<Media omitted>" in one minute
+      var s = m.t + '|' + normText(m.text); same[s] = (same[s] || 0) + 1; m.dup = same[s];   // e.g. several "<Media omitted>" in one minute
     });
     return out.filter(function (m) { return !/^this message was deleted$/i.test(m.text.trim()); });
   }
 
   function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; } return (h >>> 0).toString(36); }
-  function keyOf(m) { return 'WA|' + m.group + '|' + m.t + '|' + hash(m.from + '|' + m.text) + (m.dup > 1 ? '|' + m.dup : ''); }
+  // The same message exported from two phones must get the same key: the sender's name differs per phone (contacts),
+  // and media lines differ by export type, so the key is group + minute + text only (media lines made the same).
+  function normText(t) {
+    return String(t || '').replace(/\S+\.(jpe?g|png|webp|mp4|mov|opus|pdf|gif|vcf)\s*\(file attached\)/ig, '<media>')
+      .replace(/<media omitted>|\b(image|video|audio|sticker|gif|document) omitted\b/ig, '<media>').replace(/<this message was edited>/ig, '')
+      .replace(/[\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim();
+  }
+  function keyOf(m) { return 'WA|' + m.group + '|' + m.t + '|' + hash(normText(m.text)) + (m.dup > 1 ? '|' + m.dup : ''); }
 
   // ---------- helpers ----------
   function igCode(u) {
@@ -2517,7 +2680,7 @@ var WA = (function () {
     PAGE_ALIASES.push([user, new RegExp('\\b(' + names.join('|') + ')\\b', 'i')]);
     PAGE_USERS.push(user);
   }
-  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage };
+  return { parse: parse, build: build, keyOf: keyOf, links: links, igCode: igCode, PAGE_USERS: PAGE_USERS, fmt: fmt, addPage: addPage, normText: normText };
 })();
 
 
@@ -2891,6 +3054,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
   try { dailyHousekeeping_(); } catch (e) {}
+  try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
   // one-time reset (user, 23 Dec): the test starts from zero – nothing runs until startTest() is run
   if (p.getProperty('TEST_RESET') !== '3') {
     ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'TEST3_GEM_K', 'TEST3_RERUN', 'TEST3_GEM_FAIL', 'MEDIA_DECISIONS', 'TEST_START'].forEach(k => p.deleteProperty(k));
@@ -3198,7 +3362,8 @@ var MEDIA = (function () {
       if (!timeLeft()) return;
       const m = byName[b.getName()], key = WA.keyOf(m);
       if (have[key + '|' + b.getName()] || find(b.getName(), dir)) return;
-      const f = upload(b, b.getName(), dir); n++;
+      const blob = b.lazy ? b.lazy() : b; if (!blob) return;
+      const f = upload(blob, b.getName(), dir); n++;
       add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', f.webViewLink || '', '']);
     });
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
@@ -3414,6 +3579,7 @@ function dailyHousekeeping_() {
   if (p.getProperty('HOUSEKEEPING_DAY') === today) return;
   p.setProperty('HOUSEKEEPING_DAY', today);
   try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
+  try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { Logger.log('WA cleanup: ' + e); }
   try {
     const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
     const m = r.getContentText().match(/"(?:credits?|creditCount|credit_count|balance|remaining)"\s*:\s*(\d+)/i);
