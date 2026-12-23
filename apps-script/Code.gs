@@ -767,7 +767,7 @@ function startNextQueued() {
 
 // ---------- backfill history (what "status" shows: the last 5) ----------
 function history() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('HISTORY') || '[]'); }
-function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-10))); }
+function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-12))); }
 function addHistory(e) {
   const h = history(); e.id = String(Date.now()); e.started = new Date().toISOString(); h.push(e); saveHistory(h); return e.id;
 }
@@ -780,11 +780,14 @@ function jobsInfo() {
   const bf = JSON.parse(p.getProperty('BACKFILL') || '{}'), wa = JSON.parse(p.getProperty('WA_PROGRESS') || '{}');
   const bq = JSON.parse(p.getProperty('BF_QUEUE') || '[]').map(x => x.hid), wq = JSON.parse(p.getProperty('WA_QUEUE') || '[]').map(x => x.hid);
   const fmt = iso => iso ? Utilities.formatDate(new Date(iso), CONFIG.TZ, 'd MMM, h:mm a') : '';
-  return history().slice(-8).reverse().map(e => {
+  return history().slice(-10).reverse().map(e => {
     const o = { id: e.id, kind: e.kind, what: e.what, from: e.from || '', to: e.to || '', state: e.state, result: e.result || '', finished: fmt(e.finished), started: fmt(e.started) };
     if (e.state === 'running' && e.kind === 'Pages' && bf.hid === e.id && !bf.done) { o.pct = bf.pct || 0; o.detail = 'part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ' · ' + (bf.added || 0) + ' messages so far'; }
-    if (e.state === 'running' && e.kind === 'WhatsApp' && wa.hid === e.id) { o.pct = wa.pct || 0; o.detail = wa.detail || ''; }
-    if (e.state === 'running' && e.kind === 'WhatsApp media') { o.pct = e.pct || 0; o.detail = e.detail || 'copying photos and videos to Drive'; }
+    if (e.state === 'running' && /^WhatsApp( media)?$/.test(e.kind)) {
+      if (wa.hid === e.id) { o.pct = wa.pct || 0; o.detail = wa.detail || ''; }
+      else { o.pct = e.pct || 50; o.detail = e.detail || 'copying photos & videos to Drive'; }
+      o.kind = 'WhatsApp';
+    }
     if (e.state === 'running' && e.kind === 'WhatsApp upload') {
       // no word from the uploading browser for 10 minutes = the tab was closed; it continues when the same file is picked again
       if (Date.now() - new Date(e.seen || e.started).getTime() > 10 * 60 * 1000) { o.state = 'failed'; o.result = 'upload stopped at ' + (e.pct || 0) + '% (tab closed?) – pick the same file again to continue'; }
@@ -798,7 +801,7 @@ function historyStatus() {
   const fmt = iso => Utilities.formatDate(new Date(iso), CONFIG.TZ, 'd MMM, h:mm a');
   const dmy = d => d ? d.split('-').reverse().join('-') : '';
   const bf = JSON.parse(PropertiesService.getScriptProperties().getProperty('BACKFILL') || '{}');
-  const lines = history().slice(-5).reverse().map((e, i) => {
+  const lines = history().slice(-10).reverse().map((e, i) => {
     let st;
     if (e.state === 'done') st = '✅ done ' + fmt(e.finished) + (e.result ? ' – ' + e.result : '');
     else if (e.state === 'failed') st = '❌ failed – ' + (e.result || '');
@@ -851,10 +854,11 @@ function runWaMedia_() {
     const t = todo[g];
     try {
       const r = MEDIA.continueWhatsApp(g, t.driveId, t.size);
-      const pct = r.total ? Math.round(100 * (r.total - r.left) / r.total) : 100;
-      if (r.left) updateHistory(String(t.hid), { pct: pct, detail: (r.total - r.left) + ' of ' + r.total + ' copied' });
-      else { delete todo[g]; updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: r.total + ' media files in Drive' }); }
-    } catch (e) { delete todo[g]; updateHistory(String(t.hid), { state: 'failed', result: String(e.message || e).slice(0, 120) }); }
+      const pct = 50 + (r.total ? Math.round(50 * (r.total - r.left) / r.total) : 50);
+      const was = (history().find(x => x.id === String(t.hid)) || {}).result || '';
+      if (r.left) updateHistory(String(t.hid), { state: 'running', pct: Math.min(pct, 99), detail: 'photos & videos: ' + (r.total - r.left) + ' of ' + r.total + ' copied to Drive' });
+      else { delete todo[g]; updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + r.total + ' photos/videos in Drive' }); }
+    } catch (e) { delete todo[g]; updateHistory(String(t.hid), { state: 'failed', result: 'photos/videos not copied: ' + String(e.message || e).slice(0, 120) }); }
     p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
   } finally {
     p.deleteProperty('WA_RUNNING');
@@ -893,9 +897,10 @@ function runWhatsAppJobs_(p) {
     const groups = [];
     job.files.forEach(f => {
       try {
-        prog(15, 'reading ' + (f.group || f.name));
+        prog(10, 'reading ' + (f.group || f.name));
+        WA_JOB_HID = hid;
         const r = readWhatsAppFile(f, job.from, job.to);
-        prog(70, 'matching requests and links');
+        prog(35, 'matching requests and links');
         newMsgs += r.added;
         groups.push(r.group);
         lines.push((r.read ? `*${r.group}*: ${r.read} messages read, ${r.added} new` : `*${r.group}*: already read for these dates – nothing new`) + (r.media ? ` (${r.media})` : ''));
@@ -920,8 +925,12 @@ function runWhatsAppJobs_(p) {
     }
     setWaStatus(nm + ' finished');
     p.deleteProperty('WA_PROGRESS');
-    updateHistory(hid, { state: 'done', finished: new Date().toISOString(),
-      result: newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '') });
+    const res0 = newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '');
+    const mediaLeft = Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).some(g => JSON.parse(p.getProperty('WA_MEDIA_TODO'))[g].hid === hid);
+    // photos/videos still to copy → the same job stays running (50–100%) until they are in Drive
+    if (mediaLeft) updateHistory(hid, { state: 'running', result: res0, pct: 50, detail: 'chat read – copying photos & videos to Drive' });
+    else updateHistory(hid, { state: 'done', finished: new Date().toISOString(), pct: 100, result: res0 });
+    WA_JOB_HID = '';
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary + '\nSee the *Smart requests* tab.' }); } catch (e) {}
     }
@@ -1095,7 +1104,7 @@ function readWhatsAppFile(f, from, to) {
       if (!txt) throw new Error('no .txt chat inside the zip');
       text = z.extract(txt).getDataAsString('UTF-8');
       WA_ZIP_MEDIA = z.entries.filter(en => new RegExp('\\.(' + WA_MEDIA_EXT + ')$', 'i').test(en.name)).map(en => ({ getName: () => en.name.split('/').pop() }));
-      WA_ZIP_SRC = { driveId: f.driveId, size: size };
+      WA_ZIP_SRC = { driveId: f.driveId, size: size, hid: WA_JOB_HID };
     } else text = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?alt=media', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText('UTF-8');
   } else {
     const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
@@ -1229,7 +1238,7 @@ const IG_CACHE_TAB = 'IG cache';
 let RUN_START = Date.now();
 let LINK_NAMES = {};
 const WA_MEDIA_EXT = 'jpe?g|png|webp|gif|heic|mp4|mov|3gp|m4v|webm|pdf';   // photos, videos, GIFs and PDFs from a WhatsApp export
-let WA_ZIP_MEDIA = null, WA_ZIP_SRC = null;   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
+let WA_ZIP_MEDIA = null, WA_ZIP_SRC = null, WA_JOB_HID = '';   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
@@ -3529,7 +3538,7 @@ var MEDIA = (function () {
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
     if (src && src.driveId) {     // big export in Drive: copy in the next runs (the chat reading is not slowed down)
       const p = PropertiesService.getScriptProperties(), todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
-      const hid = (todo[group] && todo[group].hid) || addHistory({ kind: 'WhatsApp media', what: group, from: '', to: '', state: 'running', pct: 0 });
+      const hid = src.hid || (todo[group] && todo[group].hid) || addHistory({ kind: 'WhatsApp', what: group, from: '', to: '', state: 'running', pct: 50 });
       todo[group] = { driveId: src.driveId, size: src.size, hid: hid };
       p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
       if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWaMedia')) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
