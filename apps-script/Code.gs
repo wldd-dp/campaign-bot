@@ -868,7 +868,7 @@ function buildWhatsAppRequests(words, shares, data) {
       if (!timeLeft()) { more = true; LINKS_LEFT++; return; }
       calls++;
       const info = igLookup(c.url);
-      if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); }
+      if (info) { info.caption = String((info.media && info.media.caption) || ''); map[c.code] = info; add.push(cacheRow10(c.code, info)); }
       Utilities.sleep(300);
     });
   }));
@@ -877,7 +877,8 @@ function buildWhatsAppRequests(words, shares, data) {
 
   const out = [];
   Object.keys(byGroup).forEach(g => {
-    const rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, linkNames: LINK_NAMES, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null });
+    const rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, linkNames: LINK_NAMES, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null,
+      captionOf: code => captionFor(csh, map, code) });
     rows.forEach(o => {
       if ((o.requestTs || 0) < startT) return;
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
@@ -910,10 +911,10 @@ function igCache() {
   sh.getRange(1, 1, 1, 13).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views', 'Caption', 'Slides', 'Slide captions', 'Slide text']]);
   const last = sh.getLastRow();
   const map = {};
-  if (last > 1) sh.getRange(2, 1, last - 1, 9).getValues().forEach((r, i) => {
+  if (last > 1) sh.getRange(2, 1, last - 1, 10).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], row: i + 2,
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || 0, likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   return { sh, map };
@@ -930,6 +931,24 @@ function istEpoch(s) {
 function cacheRow(code, info) {
   return [code, info.type, "'" + info.at, info.user, "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'), info.epoch || '',
     info.likes === undefined ? '' : info.likes, info.comments === undefined ? '' : info.comments, info.views === undefined ? '' : info.views];
+}
+
+// a new IG cache row with the post caption too (col J) – used to check a request's brand against the post
+function cacheRow10(code, info) { return cacheRow(code, info).concat([String((info && info.media && info.media.caption) || '').slice(0, 2000)]); }
+
+// The caption of a post, for brand checks when two asks could fit one link. Read from the IG cache;
+// fetched once from Instagram (1 call) only when missing – so only in confusing cases.
+function captionFor(sh, map, code) {
+  const info = map[code];
+  if (!info) return '';
+  if (info.caption) return info.caption;
+  if (info.captionTried || !timeLeft() || !CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return '';
+  info.captionTried = true;
+  const f = igLookup('https://www.instagram.com/p/' + code + '/');
+  const cap = String((f && f.media && f.media.caption) || '').slice(0, 2000);
+  info.caption = cap;
+  if (cap && info.row) sh.getRange(info.row, 10).setValue(cap);
+  return cap;
 }
 
 function igLookup(url) {
@@ -986,7 +1005,7 @@ function enrichFromInstagram(requests) {
     if ((!info || stale) && timeLeft()) {
       calls++;
       const fresh = igLookup(c.url);
-      if (!info) { info = fresh; if (info) { map[c.code] = info; add.push(cacheRow(c.code, info)); } }
+      if (!info) { info = fresh; if (info) { map[c.code] = info; add.push(cacheRow10(c.code, info)); } }
       else if (fresh && fresh.user) { fresh.row = info.row; map[c.code] = info = fresh; sh.getRange(info.row, 1, 1, 9).setValues([cacheRow(c.code, fresh)]); }
       Utilities.sleep(300);
     }
@@ -1007,7 +1026,7 @@ function enrichFromInstagram(requests) {
       }
     }
   });
-  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 9).setValues(add);
+  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
   if (moreSlack) markSmartDirty();
 }
 
@@ -1152,10 +1171,10 @@ function prefetchOwners(rows) {
   Object.keys(codes).forEach(code => {
     if (!timeLeft() || add.length >= 40) { LINKS_LEFT++; return; }
     const info = igLookup(codes[code]);
-    if (info) add.push(cacheRow(code, info));
+    if (info) add.push(cacheRow10(code, info));
     Utilities.sleep(300);
   });
-  if (add.length) { const { sh } = igCache(); sh.getRange(sh.getLastRow() + 1, 1, add.length, 9).setValues(add); }
+  if (add.length) { const { sh } = igCache(); sh.getRange(sh.getLastRow() + 1, 1, add.length, 10).setValues(add); }
   if (LINKS_LEFT) markSmartDirty();
 }
 
@@ -2243,7 +2262,9 @@ var WA = (function () {
         if (!forPages.length) for (var q = i + 1; q < msgs.length && msgs[q].t - m.t <= 3600; q++) if (isTeam(msgs[q].from) && msgs[q].from !== m.from) { forPages = adminPages(msgs[q].from); if (forPages.length) break; }
         var schedAsk = /\bschedule (kar|kr) ?(do|dena|dijiye)\b/i.test(m.text) && /mandates?\b|#\w+/i.test(nearText) && tagged.length > 0 && /<media omitted>|drive\.google|https?:\/\//i.test(nearText);
         if (LIVE_ASK.test(m.text) || rp || schedAsk || (/\b(?:[Ff]or|[Oo]n|pe|par)\s+[A-Z]{2,5}\b/.test(m.text) && prevAsset))
-          unnamed.push({ from: m.from, t: m.t, texts: schedAsk ? [nearText] : (prevAsset ? [msgs[i - 1].text] : []).concat([m.text]), text: schedAsk ? nearText : m.text, page: groupPages.length === 1 ? groupPages[0] : '', pages: forPages });
+          unnamed.push({ from: m.from, t: m.t, texts: schedAsk ? [nearText] : (prevAsset ? [msgs[i - 1].text] : []).concat([m.text]), text: schedAsk ? nearText : m.text, page: groupPages.length === 1 ? groupPages[0] : '', pages: forPages,
+            // a short "approved / take it live" with no brief, hashtag or mandates of its own – can be a follow-up of an earlier brief
+            short: !schedAsk && !/#\w|mandates?\b|\bbrief\b/i.test(m.text) && clean(m.text).split(' ').length <= 15 });
         return;
       }
       var c = clean(m.text);
@@ -2289,9 +2310,23 @@ var WA = (function () {
       });
     });
     var linkNames = opts.linkNames || {};
+    var BRAND_STOP = /^(campaign|amplification|post|reel|story|wldd|india|indian|memes|launch|brand|please|pls|take|live|today|tomorrow|morning|schedule|mandates?|caption|this|that|with|from|page|pages|carousel|approved|kar|dena|karna|hai)$/;
+    var capCache = {};
+    var captionOf = function (c) { if (!(c.code in capCache)) capCache[c.code] = opts.captionOf ? String(opts.captionOf(c.code) || '').toLowerCase() : ''; return capCache[c.code]; };
+    // Brand check of an ask against a post: a hashtag or brand word of the ask appears in the post's caption or campaign name
+    // → score > 0. Returns -1 when the post's caption and name are both unknown.
+    var brandScore = function (texts, c) {
+      var post = (captionOf(c) + ' ' + String(linkNames[c.code] || '').toLowerCase());
+      if (!post.trim()) return -1;
+      var tx = texts.join(' '), score = 0;
+      (tx.match(/#[A-Za-z0-9_]{3,}/g) || []).forEach(function (h) { if (post.indexOf(h.toLowerCase()) >= 0) score += 3; });
+      (tx.replace(/https?:\/\/\S+/g, ' ').replace(/@\S+/g, ' ').match(/[A-Za-z][A-Za-z0-9]{3,}/g) || []).forEach(function (w) {
+        var lw = w.toLowerCase(); if (!BRAND_STOP.test(lw) && /[A-Z]/.test(w[0]) && new RegExp('\\b' + lw + '\\b').test(post)) score += 1; });
+      return score;
+    };
     var brandOk = function (r, c) {
       var nm = String(linkNames[c.code] || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(campaign|amplification|post|reel|story|wldd|india|indian|memes|launch|brand)$/.test(w); });
-      if (!nm.length) return null;                       // brand unknown
+      if (!nm.length) { var sc = brandScore(r.texts, c); return sc < 0 ? null : sc >= 2 ? true : sc === 0 && captionOf(c) && (r.texts.join(' ').match(/#\w{3,}/g) || []).length ? false : null; }   // name unknown → caption check
       var tx = r.texts.join(' ').toLowerCase();
       return nm.some(function (w) { return tx.indexOf(w) >= 0; });
     };
@@ -2330,17 +2365,37 @@ var WA = (function () {
         if (!r) {
           var dd = new Date(postT * 1000 + 19800000), from = Date.UTC(dd.getUTCFullYear(), dd.getUTCMonth() - 1, 1) / 1000 - 19800;
           var old = reqs.filter(function (x) { return x.page === owner && !x.link && x.t <= postT && x.t >= from && (!!x.story === wantStory); });
-          if (old.length === 1) { r = old[0]; r.sure = false; r.why.push('paired with an older open request (only one of this page since last month) – Claude to check'); }
+          // an ask without a page name whose brand matches the post beats an old request whose brand is not confirmed
+          var brandAsk = unnamed.some(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner) && (!x.pages || !x.pages.length || x.pages.indexOf(owner) >= 0) && brandScore(x.texts, c) > 0; });
+          if (old.length === 1 && brandOk(old[0], c) !== false && !(brandAsk && brandOk(old[0], c) !== true)) { r = old[0]; r.sure = false; r.why.push('paired with an older open request (only one of this page since last month) – Claude to check'); }
         }
         if (!r) {
           var cands = unnamed.filter(function (x) { return !x.used && x.t <= m.t && m.t - x.t <= 2 * 86400 && (!x.page || x.page === owner) && (!x.pages || !x.pages.length || x.pages.indexOf(owner) >= 0); });
           var postedFor = adminPages(m.from);   // the admin who posted the link narrows it too
           if (postedFor.length) { var narrowed = cands.filter(function (x) { return !x.pages || !x.pages.length || x.pages.some(function (p) { return postedFor.indexOf(p) >= 0; }); }); if (narrowed.length) cands = narrowed; }
           var first = lcw(m.from).replace(/\s*wldd\s*$/, '').split(/\s+/)[0];
-          var u = cands.filter(function (x) { return first && lcw(x.text).indexOf('@' + first) >= 0; })[0] || cands[0];
-          if (u) { u.used = true; r = { page: owner, from: u.from, t: u.t, lastT: u.t, texts: u.texts, links: [], why: ['ask without a page name ("' + clean(u.text).slice(0, 50) + '"), matched to this live link by time'], sure: false }; reqs.push(r); }
+          var how = 'by time';
+          if (cands.length > 1) {
+            // Step C – brand check: the ask whose hashtag / brand words are in the post's caption or campaign name
+            var scored = cands.map(function (x) { return { x: x, s: brandScore(x.texts, c) }; });
+            var best = Math.max.apply(null, scored.map(function (y) { return y.s; }));
+            if (best > 0) { cands = scored.filter(function (y) { return y.s === best; }).map(function (y) { return y.x; }); how = 'by brand (caption / name)'; }
+          }
+          var tagd = cands.filter(function (x) { return first && lcw(x.text).indexOf('@' + first) >= 0; });
+          var u = tagd.length ? tagd[tagd.length - 1] : cands[cands.length - 1];   // still a tie → the ask closest before the link
+          if (u) { u.used = true; r = { page: owner, from: u.from, t: u.t, lastT: u.t, texts: u.texts, links: [], why: ['ask without a page name ("' + clean(u.text).slice(0, 50) + '"), matched to this live link ' + how], sure: false, fromUnnamed: true }; reqs.push(r); }
         }
-        if (r) { r.link = c; r.liveAt = postT; r.why.push('live link posted by ' + who(m.from) + (shared_late ? ' (shared later)' : '')); }
+        if (r) {
+          r.link = c; r.liveAt = postT; r.why.push('live link posted by ' + who(m.from) + (shared_late ? ' (shared later)' : ''));
+          // Fix A – a follow-up is not a new request: the same person's short "approved / take it live" asks between the brief
+          // and this link (no brief or hashtag of their own) belonged to this request; close them so no other link takes them
+          if (r.t && !r.fromUnnamed) unnamed.forEach(function (x) {
+            if (x.used || !x.short || x.from !== r.from || x.t <= r.t || x.t > m.t || postT - x.t > 3 * 86400) return;
+            if (x.page && x.page !== owner) return;
+            if (x.pages && x.pages.length && x.pages.indexOf(owner) < 0) return;
+            x.used = true; r.why.push('"' + clean(x.text).slice(0, 40) + '" on ' + fmt(x.t) + ' = follow-up of this request');
+          });
+        }
         else if (!shared_late) out.push({ page: owner, from: '', t: 0, liveAt: postT, link: c, texts: [], why: ['live link of our page in the group; no request message found before it'], orphan: true, poster: m.from });
       });
     });
@@ -2762,7 +2817,7 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '4') { p.setProperty('TEST_O1_VER', '4'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '5') { p.setProperty('TEST_O1_VER', '5'); testOutput1_(); }
   if (!p.getProperty('TEST3_PREP')) {
     p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
