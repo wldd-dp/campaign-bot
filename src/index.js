@@ -57,7 +57,7 @@ async function handleControl(request, env, ctx) {
     if (request.method !== "POST") return send({ ok: false, error: "not allowed" }, 405);
     const b = JSON.parse((await request.text()).slice(0, 5000) || "{}");
     const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
-    const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value })) } } });
+    const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value, text: { text: value } })) } } });
     if (!pick.ranges.length) return send({ ok: false, error: "Tick at least one month." });
     if (b.kind === "pages") {
       const list = await botPages(env), known = list.map(([, id]) => id);
