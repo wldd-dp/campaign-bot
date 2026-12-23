@@ -275,9 +275,19 @@ function channelName(id) {
 // Reads every channel the bot is in, from the start date to now, including all thread replies,
 // plus any new replies (on/after the start date) in threads started up to 10 days before it.
 // Works in ~4-minute chunks and continues by itself until done, then removes its own timer.
+// a job with the same pages/group and the same dates that is waiting or running → its id (so it is not started twice)
+function sameJob_(kind, what, from, to) {
+  const e = history().filter(x => x.kind === kind && x.what === what && (x.from || '') === (from || '') && (x.to || '') === (to || '') && (x.state === 'queued' || x.state === 'running')).pop();
+  return e ? e.id : '';
+}
 function startBackfill(from, only, notify, queuedHid, to) {
   // One at a time: if a Pages backfill is still running, this one waits in line.
   const props0 = PropertiesService.getScriptProperties();
+  if (!queuedHid) {
+    const what0 = only && only.length ? only.map(id => '#' + channelName(id)).join(', ') : 'All pages';
+    const dup = sameJob_('Pages', what0, from, to || '');
+    if (dup) return { ok: true, already: true, hid: dup };
+  }
   const cur = JSON.parse(props0.getProperty('BACKFILL') || '{}');
   const alive = cur.chans && !cur.done && Date.now() - new Date(cur.updated || cur.started).getTime() < 30 * 60 * 1000;
   if (alive && !queuedHid) {
@@ -1127,6 +1137,8 @@ var WADRIVE = (function () {
       fs2.forEach(f => files.push({ driveId: f.id, name: f.name, group: g.name, folderId: g.id, fromDone: fromDone })); started.push(g.name);
     });
     if (files.length) {
+      const dup = sameJob_('WhatsApp', started.join(', '), from || '', to || '');
+      if (dup) return { ok: true, already: true, started: started, missing: missing, hid: dup };
       const p = PropertiesService.getScriptProperties(), q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
       const hid = addHistory({ kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued' });
       q.push({ files: files, user: user, channel: channel || ALERT_USER, from: from, to: to, hid: hid });

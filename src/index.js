@@ -90,7 +90,7 @@ async function handleControl(request, env, ctx) {
       const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
       const r = await sendToSheet(env, { action: "waDrive", groups, from, to, user: "", channel: "" });
       if (!r || !r.ok) return send({ ok: false, error: (r && r.error) || "the sheet did not answer" });
-      return send({ ok: true, hids: r.hid ? [r.hid] : [], message: `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).` + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
+      return send({ ok: true, hids: r.hid ? [r.hid] : [], message: (r.already ? `This backfill is already started – see Status.` : `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).`) + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
     }
     return send({ ok: false, error: "unknown" }, 400);
   } catch (e) { return send({ ok: false, error: String(e && e.message || e).slice(0, 200) }, 500); }
@@ -649,6 +649,7 @@ async function startBackfill(env, dmy, say, pages, notify) {
 
 function backfillMsg(res, dmy, tail) {
   if (!res.ok) return `Could not start backfill: ${res.error || "sheet did not answer"}`;
+  if (res.already) return `This backfill is already started – see Status.`;
   if (res.nothing) return `Nothing new to read – these dates were already backfilled.`;
   if (res.queued) return `Another backfill is running right now, so this one is in line (#${res.queued}). It starts by itself when that one finishes – I'll message you.`;
   let t = `Backfill from ${dmy} started for ${res.channels} channel(s). ${tail}`;
