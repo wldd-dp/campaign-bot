@@ -1033,6 +1033,7 @@ var WADRIVE = (function () {
   }
   // every hour: a new export in a group folder is read by itself – from where that group was last read (minus the 20-day overlap)
   function autoPickup() {
+    return;   // off (user, 24 Dec): an export is read only when a backfill is started on the website
     const p = PropertiesService.getScriptProperties();
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length) return;
     folders().forEach(g => {
@@ -1086,9 +1087,8 @@ var WADRIVE = (function () {
     if (upHid) updateHistory(String(upHid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: 'uploaded to Drive' });
     const g = folders().filter(x => x.name.trim().toLowerCase() === String(group || '').trim().toLowerCase())[0];
     if (!g) return { ok: false, error: 'folder not found' };
-    const t = lastRead(g.name), d = new Date(Date.now() + 19800000);
-    const from = t ? Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'yyyy-MM-dd') : Utilities.formatDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), 'UTC', 'yyyy-MM-dd');
-    return queue([g.name.slice(0, 75)], from, '', ALERT_USER, '');
+    // upload is only an upload (user, 24 Dec): reading starts when someone picks months and presses Start backfill
+    return { ok: true, group: g.name };
   }
   function unchanged(id, was) { try { return !was || api('https://www.googleapis.com/drive/v3/files/' + id + '?fields=modifiedTime').modifiedTime === was; } catch (e) { return true; } }
   return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded, progress: progress };

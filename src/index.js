@@ -67,7 +67,7 @@ async function handleControl(request, env, ctx) {
     }
     if (b.kind === "waUploaded") {
       const r = await sendToSheet(env, { action: "waUploaded", group: String(b.group || "").slice(0, 80), hid: String(b.hid || "").slice(0, 40) });
-      return send(r && r.ok ? { ok: true, hids: r.hid ? [r.hid] : [], message: "Uploaded. Reading " + ((r.started || []).join(", ") || b.group) + " now – progress shows below." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+      return send(r && r.ok ? { ok: true, group: r.group || b.group, message: "Uploaded to Drive." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     if (b.kind === "waUploadProgress") {
       const r = await sendToSheet(env, { action: "waUploadProgress", hid: String(b.hid || "").slice(0, 40), pct: Number(b.pct) || 0, failed: !!b.failed });
