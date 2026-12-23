@@ -2849,7 +2849,7 @@ function testHook_() {
   const p = PropertiesService.getScriptProperties();
   if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '6') { p.setProperty('TEST_O1_VER', '6'); testOutput1_(); }
   // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
-  if (p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {
+  if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
     p.setProperty('TEST3_RERUN', 'pending');
     ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
     ScriptApp.newTrigger('testGemini').timeBased().after(2 * 60 * 1000).create();
