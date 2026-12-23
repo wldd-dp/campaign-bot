@@ -1178,7 +1178,12 @@ function captionFor(sh, map, code) {
 // caption + every slide's own caption of a link (no OCR)
 function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const i = map[code] || {}; return (cap + ' ' + (i.slideCaps || '')).trim(); }
 
+function countIgCall_() {
+  try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+    const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) {}
+}
 function igLookup(url) {
+  countIgCall_();
   const res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), {
     headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true,
   });
@@ -3591,9 +3596,8 @@ function dailyHousekeeping_() {
   try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
   try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { Logger.log('WA cleanup: ' + e); }
   try {
-    const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
-    const m = r.getContentText().match(/"(?:credits?|creditCount|credit_count|balance|remaining)"\s*:\s*(\d+)/i);
-    if (m) { p.setProperty('SCRAPE_CREDITS', m[1]); if (Number(m[1]) < LOW_CREDITS) slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators credits are low: ' + m[1] + ' left. Without credits the bot cannot tell which page a link belongs to. Top up at app.scrapecreators.com.' }); }
+    const left = readCredits_(new Date().getHours() < 3); const m = left == null ? null : [0, String(left)];
+    if (m) { if (Number(m[1]) < LOW_CREDITS) slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators credits are low: ' + m[1] + ' left. Without credits the bot cannot tell which page a link belongs to. Top up at app.scrapecreators.com.' }); }
   } catch (e) { Logger.log('credits: ' + e); }
 }
 
@@ -3714,10 +3718,33 @@ function resolveWithMedia(all, PORTAL) {
 }
 
 
-// Run from the editor: shows how many ScrapeCreators credits are left.
+// Run from the editor: credits left now + credits used per day (from the daily readings) + the bot's own lookups per day.
 function creditBalance() {
+  const left = readCredits_();
+  if (left == null) return;
+  const h = JSON.parse(PropertiesService.getScriptProperties().getProperty('CREDIT_HISTORY') || '{}');
+  const calls = JSON.parse(PropertiesService.getScriptProperties().getProperty('IG_CALLS') || '{}');
+  const days = Object.keys(h).sort();
+  const lines = ['ScrapeCreators credits left now: ' + left.toLocaleString('en-IN'), '', 'Date | credits used | bot lookups (Instagram)'];
+  days.forEach((d, i) => {
+    if (!i) { lines.push(d.split('-').reverse().join('-') + ' | first reading (' + h[d].toLocaleString('en-IN') + ' left) | ' + (calls[d] || 0)); return; }
+    lines.push(d.split('-').reverse().join('-') + ' | ' + (h[days[i - 1]] - h[d]).toLocaleString('en-IN') + ' | ' + (calls[d] || 0));
+  });
+  if (days.length > 1) lines.push('', 'Total used since ' + days[0].split('-').reverse().join('-') + ': ' + (h[days[0]] - h[days[days.length - 1]]).toLocaleString('en-IN'));
+  else lines.push('', 'Used per day shows from tomorrow (it needs two readings).');
+  Logger.log(lines.join('\n'));
+}
+// reads the balance and keeps the day's last reading (60 days)
+function readCredits_(endOfYesterday) {
   const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
-  Logger.log('ScrapeCreators credits: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+  const m = r.getContentText().match(/"(?:creditCount|credits?|credit_count|balance|remaining)"\s*:\s*(\d+)/i);
+  if (!m) { Logger.log('Could not read the balance: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200)); return null; }
+  // the nightly reading (just after midnight) is the balance at the END of yesterday
+  const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(Date.now() - (endOfYesterday ? 3 * 3600000 : 0)), CONFIG.TZ, 'yyyy-MM-dd');
+  const h = JSON.parse(p.getProperty('CREDIT_HISTORY') || '{}'); if (!(endOfYesterday && h[today] != null && h[today] < Number(m[1]))) h[today] = Number(m[1]);
+  Object.keys(h).sort().slice(0, -60).forEach(k => delete h[k]);
+  p.setProperty('CREDIT_HISTORY', JSON.stringify(h)); p.setProperty('SCRAPE_CREDITS', m[1]);
+  return Number(m[1]);
 }
 
 // Run from the editor: lists the WhatsApp group folders in Drive (checks that the script can read Drive).
