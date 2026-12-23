@@ -2872,7 +2872,7 @@ const TEST = {
   SHEET_ID: '1p2cSP2KoWN39rivhQbOhj_RaBkRpzKhp_-E-JVX1xy8',
   PAGES: [
     { page: 'theindianmemes', channel: 'theindianmemes-campaign-dp-team', group: /indian\s*memes/i, words: /\b(the\s*)?indians?\s*me[mn]es\b|\btheindianme[mn]es\b|\bTIM\b/i },
-    { page: 'sarcaxmic', channel: 'sarcaxmic-campaigns-dp-archived', group: /sarcaxmic/i, words: /\bsarcaxmic\b/i },
+    // { page: 'sarcaxmic', channel: 'sarcaxmic-campaigns-dp-archived', group: /sarcaxmic/i, words: /\bsarcaxmic\b/i },   // later (user: theindianmemes first)
   ],
   FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
   CONTEXT_FROM: '2026-11-01', CONTEXT_TO: '2026-12-21',   // chat shown: the previous month before, a week after (late links, statuses)
@@ -2884,23 +2884,29 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
   try { dailyHousekeeping_(); } catch (e) {}
-  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '10' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
-    p.setProperty('TEST_O1_VER', '10'); testOutput1Step_();
+  // one-time reset (user, 23 Dec): the test starts from zero – nothing runs until startTest() is run
+  if (p.getProperty('TEST_RESET') !== '3') {
+    ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'TEST3_GEM_K', 'TEST3_RERUN', 'TEST3_GEM_FAIL', 'MEDIA_DECISIONS', 'TEST_START'].forEach(k => p.deleteProperty(k));
+    ScriptApp.getProjectTriggers().forEach(t => { if (/^(testGemini|testOutput1Next)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+    p.setProperty('TEST_RESET', '3');
+    return;
   }
-  // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
-  if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
-    p.setProperty('TEST3_RERUN', 'pending');
-    ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
-    ScriptApp.newTrigger('testGemini').timeBased().after(2 * 60 * 1000).create();
-  }
-  if (!p.getProperty('TEST3_PREP')) {
-    p.setProperty('TEST3_PREP', String(Date.now()));
-    testPrep_();
-    ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
-    const at = new Date(TEST.GEMINI_AT);
-    if (at.getTime() > Date.now() + 60000) ScriptApp.newTrigger('testGemini').timeBased().at(at).create();
-    else ScriptApp.newTrigger('testGemini').timeBased().after(60 * 1000).create();
-  }
+  if (p.getProperty('TEST_START') !== 'go') return;
+  if (Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0 && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'testOutput1Next'))
+    ScriptApp.newTrigger('testOutput1Next').timeBased().after(60 * 1000).create();   // OCR left over → continue
+}
+
+// RUN THIS FROM THE EDITOR to start the test from zero (after the page's Slack data and the WhatsApp export with media are in).
+// 1) writes the readable chat, 2) a minute later builds Output 1 (two-table match + caption check + OCR), continuing every 2 minutes
+// until every link is read, then DMs you. Gemini is not used.
+function startTest() {
+  const p = PropertiesService.getScriptProperties();
+  ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'MEDIA_DECISIONS'].forEach(k => p.deleteProperty(k));
+  ScriptApp.getProjectTriggers().forEach(t => { if (/^(testGemini|testOutput1Next)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+  p.setProperty('TEST_START', 'go'); p.setProperty('TEST3_PREP', String(Date.now()));
+  guard('testPrep', testPrep_);
+  ScriptApp.newTrigger('testOutput1Next').timeBased().after(60 * 1000).create();
+  Logger.log('Test started: chat written; Output 1 starts in a minute.');
 }
 
 function testEpochs_() {
@@ -2969,24 +2975,12 @@ function testPrep_() {
   let all = [['Page', 'Where', 'Time (IST)', 'From', 'Message', 'Instagram links', 'Slack link']], n = {};
   TEST.PAGES.forEach(pg => { const c = testChat_(pg); all = all.concat(c.lines); n[pg.page] = c.lines.length; });
   const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, all.length, 7).setValues(all);
-  // Output 1: the Smart tracker
-  const t1 = Date.now();
-  const d = draftRows(true);
-  const sec = (Date.now() - t1) / 1000;
-  const pages = TEST.PAGES.map(x => x.page);
-  const postT = o => { const c = String(o.live || '').match(/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/); const ig = igCache().map; if (c && ig[c[1]] && ig[c[1]].epoch) return ig[c[1]].epoch; return o.post ? istEpoch(String(o.post).replace(/^'/, '').replace(/\n/, ' ')) : 0; };
-  const inW = t => t >= E.from && t < E.to;
-  const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' &&
-    (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
-  const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
-    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300)]);
-  const s1 = fresh('Output 1 – Smart tracker', T_HEAD);
-  if (v.length) s1.getRange(2, 1, v.length, T_HEAD.length).setValues(v);
+  fresh('Output 1 – Smart tracker', T_HEAD);
   const st = fresh('Run stats', ['Output', 'Who', 'Time', 'Tokens', 'Rows', 'Note']);
-  st.getRange(2, 1, 1, 6).setValues([['Output 1', 'Smart tracker (rules)', sec.toFixed(1) + ' s', '0', v.length, 'Chat: ' + Object.keys(n).map(k => k + ' ' + n[k] + ' messages').join(', ')]]);
-  ['Output 2 – Claude', 'Output 3 – Gemini'].forEach(x => fresh(x, T_HEAD));
+  st.getRange(2, 1, 1, 6).setValues([['Output 1', 'Smart tracker (rules)', '', '0', '', 'Chat: ' + Object.keys(n).map(k => k + ' ' + n[k] + ' messages').join(', ')]]);
+  ['Output 2 – Claude'].forEach(x => fresh(x, T_HEAD));
   const sh1 = ss.getSheetByName('Sheet1'); if (sh1 && ss.getSheets().length > 1) ss.deleteSheet(sh1);
-  try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test sheet ready: chat (' + Object.keys(n).map(k => k + ' ' + n[k]).join(', ') + ' messages) and Output 1 (Smart tracker, ' + v.length + ' rows). Gemini runs at 1:40 PM. Tell Claude "test chat ready".' }); } catch (e) {}
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test started: chat written (' + Object.keys(n).map(k => k + ' ' + n[k]).join(', ') + ' messages). Output 1 is being built now – you get another message when it is done.' }); } catch (e) {}
 }
 
 // Output 1 again (after a tracker fix), leaving the chat, Output 2 and Output 3 as they are.
@@ -3193,7 +3187,8 @@ var MEDIA = (function () {
     if (!blobs.length) return 0;
     const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), have = known(), add = [];
     let n = 0;
-    blobs.slice(0, 150).forEach(b => {
+    blobs.slice(0, 300).forEach(b => {
+      if (!timeLeft()) return;
       const m = byName[b.getName()], key = WA.keyOf(m);
       if (have[key + '|' + b.getName()] || find(b.getName(), dir)) return;
       const f = upload(b, b.getName(), dir); n++;
