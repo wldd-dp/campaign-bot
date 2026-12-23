@@ -4,6 +4,8 @@ Dec 23, 2026 · @WLDD DP Team
 
 ## How to use this rulebook
 
+**Mandatory (user’s rule, no matter what):** the Smart tracker and Claude both follow this rulebook before every check. Claude reads it at the start of every run. The Smart tracker’s code is kept in line with it: every rule added here is also put in the code, and the “Code status” table at the end lists any rule not in the code yet. If the code and this rulebook ever disagree, the rulebook wins and the code is fixed.
+
 This is the one set of rules for campaign tracking. The Smart tracker (bot code), the AI (Gemini) and Claude all follow it, and their outputs are compared against it.
 
 - **Smart tracker** follows these rules as code. A rule that is not in the code yet is listed as a code fix in the daily report.
