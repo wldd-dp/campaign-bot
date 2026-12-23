@@ -3360,7 +3360,7 @@ function markMatchedBy(all) {
       else if (/older open request|Step B|paired later/i.test(w)) o.matchedBy = 'Only open request of the page';
       else o.matchedBy = 'Conversation flow';
     }
-    if (o.live && o.request) o.forClaude = sure100(o) || /confirmed$|^Caption|^OCR/.test(o.matchedBy) ? '' : 'To check';
+    if (o.live && o.request) o.forClaude = /OCR MISMATCH/.test(w) ? 'To check (OCR mismatch)' : sure100(o) || /confirmed$|^Caption|^OCR/.test(o.matchedBy) ? '' : 'To check';
     else if (o.live) o.forClaude = 'To check';
     else o.forClaude = o.sure === false ? 'To check' : '';
   });
@@ -3387,6 +3387,16 @@ function verifyWithOCR(all) {
     let t = String(o.text || '') + ' ' + String(o.campaign || '').replace(/^Not named$/, '');
     try { t += ' ' + MEDIA.requestText(o, have, sh); } catch (e) {}
     const sc = mediaScore(t, post.text);
+    // does the meme match ANOTHER request of this page clearly better? → keep the link, but Claude rechecks
+    const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || 0;
+    const d0 = new Date(postT * 1000 + 19800000), back = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - 1, 1) / 1000 - 19800;
+    const others = all.filter(r => r !== o && r.request && String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back)
+      .map(r => ({ r: r, s: mediaScore(String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, ''), post.text) })).sort((a, b) => b.s.score - a.s.score);
+    const rival = others[0];
+    if (rival && rival.s.score >= 3 && rival.s.score >= 2 * Math.max(1, sc.score)) {
+      const why = 'OCR MISMATCH: the meme matches the ' + (rival.r.request || '') + ' request (' + (rival.r.from || '') + ') better – words "' + rival.s.tags.concat(rival.s.words).slice(0, 5).join(', ') + '" – link kept, Claude to check';
+      done[k] = why; changed = true; o.why = String(o.why || '') + '; ' + why; return;
+    }
     const why = sc.score >= 2 ? 'OCR check: ' + (sc.tags.length ? 'hashtags ' + sc.tags.slice(0, 3).join(' ') + (sc.words.length ? ' + ' : '') : '') + (sc.words.length ? 'words "' + sc.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the meme'
       : 'OCR extra check: request and meme share no words (kept – it is ' + (o.matchedBy || 'matched') + ')';
     done[k] = why; changed = true;
