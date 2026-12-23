@@ -121,7 +121,7 @@ function doPost_(e) {
   if (body.action === 'waUploadStart') return out(WADRIVE.uploadStart(body.group, body.fileName, body.size, body.mime));
   if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group, body.hid));
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
-  if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || ''));
+  if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -394,7 +394,7 @@ function runBackfill_() {
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
     state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
-    try { buildSmartTab(); } catch (e) { Logger.log('Smart tab: ' + e); }
+    // (24 Dec) no Smart tracker run here: a backfill only reads and saves messages; matching is the tracker's own run
     // Tell the person who started it that it's done.
     if (state.notify) {
       try {
@@ -1040,32 +1040,18 @@ function runWhatsAppJobs_(p) {
     const groups = [];
     job.files.forEach(f => {
       try {
-        prog(10, 'reading ' + (f.group || f.name));
+        prog(10, 'reading the chat');
         WA_JOB_HID = hid;
         const r = readWhatsAppFile(f, job.from, job.to);
-        prog(35, 'matching requests and links');
+        prog(45, 'saving the messages');
         newMsgs += r.added;
         groups.push(r.group);
         lines.push((r.read ? `*${r.group}*: ${r.read} messages read, ${r.added} new` : `*${r.group}*: already read for these dates – nothing new`) + (r.media ? ` (${r.media})` : ''));
       } catch (e) { lines.push(`*${f.name}*: could not read it (${e.message})`); }
     });
+    // (24 Dec) a backfill only reads and saves the chat (messages + photos). Matching requests to links is the Smart
+    // tracker's job, in its own run – not done here (it also used Instagram lookups = credits).
     let summary = '';
-    try {
-      const res = buildSmartTab(true);
-      groups.forEach(g => {
-        const mine = res.whatsapp.filter(o => o.group === g && (o.request || o.post));
-        const live = mine.filter(o => o.status === 'Live').length;
-        const pend = mine.filter(o => o.status === 'Pending').length;
-        const since = job.from || WA_START;
-        const endT = job.to ? new Date(job.to + 'T23:59:59+05:30').getTime() / 1000 : Infinity;
-        const inRange = mine.filter(o => (o.requestTs || 0) >= new Date(since + 'T00:00:00+05:30').getTime() / 1000 && (o.requestTs || 0) <= endT);
-        summary += `\n• ${g}: ${inRange.length} requests ${job.to ? 'from ' + since.split('-').reverse().join('-') + ' to ' + job.to.split('-').reverse().join('-') : 'since ' + since.split('-').reverse().join('-')} (${inRange.filter(o => o.status === 'Live').length} live, ${inRange.filter(o => o.status === 'Pending').length} pending)`;
-      });
-    } catch (e) { summary = '\nCould not rebuild Smart requests: ' + e.message; }
-    if (LINKS_LEFT > 0) {
-      summary += `\n⏳ Still checking ${LINKS_LEFT} Instagram link(s) to match live posts – this continues by itself and I'll message you when it's finished.`;
-      p.setProperty('NOTIFY_WHEN_CHECKED', job.channel || '');
-    }
     setWaStatus(nm + ' finished');
     p.deleteProperty('WA_PROGRESS');
     const res0 = newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '');
@@ -1077,7 +1063,7 @@ function runWhatsAppJobs_(p) {
     finished();
     groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } });
     if (job.channel) {
-      try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary + '\nSee the *Smart requests* tab.' }); } catch (e) {}
+      try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary }); } catch (e) {}
     }
   });
 }
@@ -1160,7 +1146,7 @@ var WADRIVE = (function () {
       return { name: g.name, last: t ? f(t) : '', read: cov.map(iv => f(iv[0]) + ' to ' + f(iv[1])), waiting: waiting, hasExport: waiting || kept };
     });
   }
-  function queue(names, from, to, channel, user) {
+  function queue(names, from, to, channel, user, reuseHid) {
     const fs = folders(), files = [], started = [], missing = [];
     names.forEach(n => {
       const g = fs.filter(x => x.name.slice(0, 75) === n)[0];
@@ -1174,7 +1160,11 @@ var WADRIVE = (function () {
       const dup = sameJob_('WhatsApp', started.join(', '), from || '', to || '');
       if (dup) return { ok: true, already: true, started: started, missing: missing, hid: dup };
       const p = PropertiesService.getScriptProperties(), q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
-      const hid = addHistory({ kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued' });
+      let hid = '';
+      if (reuseHid && history().some(e => e.id === String(reuseHid))) {   // the same Status line as the upload that came first
+        hid = String(reuseHid);
+        withLock_(() => { const h = history(), e = h.find(x => x.id === hid); Object.assign(e, { kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued', pct: 0, result: '', detail: '', finished: '' }); saveHistory(h); });
+      } else hid = addHistory({ kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued' });
       q.push({ files: files, user: user, channel: channel || ALERT_USER, from: from, to: to, hid: hid });
       p.setProperty('WA_QUEUE', JSON.stringify(q));
       if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();

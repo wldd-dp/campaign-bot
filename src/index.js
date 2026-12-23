@@ -93,7 +93,7 @@ async function handleControl(request, env, ctx) {
       const groups = (b.groups || []).map(String).slice(0, 10);
       if (!groups.length) return send({ ok: false, error: "Tick at least one group." });
       const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
-      const r = await sendToSheet(env, { action: "waDrive", groups, from, to, user: "", channel: "" });
+      const r = await sendToSheet(env, { action: "waDrive", groups, from, to, user: "", channel: "", hid: String(b.hid || "").slice(0, 40) });
       if (!r || !r.ok) return send({ ok: false, error: (r && r.error) || "the sheet did not answer" });
       return send({ ok: true, hids: r.hid ? [r.hid] : [], message: (r.already ? `This backfill is already started – see Status.` : `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).`) + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
     }
