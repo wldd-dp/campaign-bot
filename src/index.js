@@ -180,7 +180,8 @@ function reply(text) {
 // ---------- backfill form (page multi-select + date picker + Start) ----------
 // ---------- recheck pop-up (Slack modal) ----------
 // Messages can't hold a reliable multi-page picker, so the form opens as a pop-up.
-const pageLabel = (name) => name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)");
+const pageLabel = (name) => name.replace(/ channel \(.*\)/, " (+Sarcaxmind, Tandoori, Chutzpa)")
+  .replace(/^#(.+?)-campaigns?(-dp)?(-team)?(-archived)?$/, "$1").replace(/^#/, "");   // a channel not in PAGES: "#thestartupjourney-campaign-dp" → "thestartupjourney"
 
 function launcher() {
   return [
