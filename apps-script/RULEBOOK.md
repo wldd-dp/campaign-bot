@@ -4,6 +4,8 @@ Dec 23, 2026 · @WLDD DP Team
 
 ## How to use this rulebook
 
+**Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the whole previous month by itself (fetch from 1 Dec → reads from 1 Nov), because links and follow-ups can belong to last month’s requests. Nobody has to fetch the older part by hand.
+
 **Mandatory (user’s rule, no matter what):** the Smart tracker and Claude both follow this rulebook before every check. Claude reads it at the start of every run. The Smart tracker’s code is kept in line with it: every rule added here is also put in the code, and the “Code status” table at the end lists any rule not in the code yet. If the code and this rulebook ever disagree, the rulebook wins and the code is fixed.
 
 This is the one set of rules for campaign tracking. The Smart tracker (bot code), the AI (Gemini) and Claude all follow it, and their outputs are compared against it.

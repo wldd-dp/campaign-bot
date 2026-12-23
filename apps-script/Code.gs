@@ -283,8 +283,9 @@ function startBackfill(from, only, notify, queuedHid, to) {
   const chans = only && only.length ? only.filter(id => member.includes(id)) : member;
   const missing = only && only.length ? only.filter(id => !member.includes(id)).map(id => '#' + channelName(id)) : [];
   if (!chans.length) return { ok: false, error: 'the bot is not in that channel yet (' + missing.join(', ') + '). Add it with /invite @Campaign Tracker.' };
-  // Window = the chosen dates + the 10 days before them, read in full every time (no duplicates are saved).
-  const winStart = oldest - 10 * 86400;
+  // Window = the chosen dates + the whole PREVIOUS month (rulebook: links / follow-ups can belong to last month's requests),
+  // read in full every time (no duplicates are saved). Fetch from 1 Dec → reads from 1 Nov by itself.
+  const winStart = lookBackStart(oldest);
   const winEnd = to ? Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000) : Math.floor(Date.now() / 1000);
   const items = chans.map(id => ({ ch: id, a: winStart, b: winEnd }));
   const names = chans.map(id => '#' + channelName(id));
@@ -692,6 +693,11 @@ function coverage(key) {
   }
   return c;
 }
+// The 1st of the month before the given time (IST): every fetch also reads the whole previous month.
+function lookBackStart(t) {
+  const d = new Date(t * 1000 + 19800000);
+  return Math.min(t - 10 * 86400, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800);
+}
 function addCoverage(key, a, b) {
   const c = coverage(key).concat([[a, b]]).sort((x, y) => x[0] - y[0]);
   const m = [];
@@ -834,7 +840,7 @@ function readWhatsAppFile(f, from, to) {
   }
   const group = name.replace(/\.(txt|zip)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '').trim();
   // Window = the chosen dates + the 10 days before them, read in full every time (no duplicates are saved).
-  const winStart = from ? new Date(from + 'T00:00:00+05:30').getTime() / 1000 - 10 * 86400 : 0;
+  const winStart = from ? lookBackStart(new Date(from + 'T00:00:00+05:30').getTime() / 1000) : 0;   // + the whole previous month
   const winEnd = to ? new Date(to + 'T23:59:59+05:30').getTime() / 1000 : Math.floor(Date.now() / 1000);
   const todo = [[winStart, winEnd]];
   const msgs = WA.parse(blob.getDataAsString('UTF-8'), group).filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
