@@ -861,7 +861,8 @@ function runWaMedia_() {
       const pct = 50 + (r.total ? Math.round(50 * (r.total - r.left) / r.total) : 50);
       const was = (history().find(x => x.id === String(t.hid)) || {}).result || '';
       if (r.left) updateHistory(String(t.hid), { state: 'running', pct: Math.min(pct, 99), detail: 'photos & videos: ' + (r.total - r.left) + ' of ' + r.total + ' copied to Drive' });
-      else { delete todo[g]; updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + r.total + ' photos/videos in Drive' }); }
+      else { delete todo[g]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo)); updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + r.total + ' photos/videos in Drive' });
+        try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } }
     } catch (e) { delete todo[g]; updateHistory(String(t.hid), { state: 'failed', result: 'photos/videos not copied: ' + String(e.message || e).slice(0, 120) }); }
     p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
   } finally {
@@ -935,6 +936,7 @@ function runWhatsAppJobs_(p) {
     if (mediaLeft) updateHistory(hid, { state: 'running', result: res0, pct: 50, detail: 'chat read – copying photos & videos to Drive' });
     else updateHistory(hid, { state: 'done', finished: new Date().toISOString(), pct: 100, result: res0 });
     WA_JOB_HID = '';
+    groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } });
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary + '\nSee the *Smart requests* tab.' }); } catch (e) {}
     }
@@ -1045,6 +1047,17 @@ var WADRIVE = (function () {
     });
   }
   function toDone(fileId, folderId) { api('https://www.googleapis.com/drive/v3/files/' + fileId + '?addParents=' + done(folderId) + '&removeParents=' + folderId + '&fields=id', 'patch', {}); }
+  // once a group's newer export is read (and its photos copied), the older ones in Done are deleted – everything
+  // from them is already in the bot's data, and the newest export holds the whole chat (user, 24 Dec)
+  function keepLatest(groupName) {
+    const p = PropertiesService.getScriptProperties();
+    if (JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')[groupName]) return 0;   // photos still being copied from them
+    const g = folders().filter(x => x.name === groupName)[0]; if (!g) return 0;
+    const d = list("'" + g.id + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false")[0]; if (!d) return 0;
+    let n = 0;
+    exportsIn(d.id).slice(1).forEach(x => { try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {} });   // newest first → keep [0]
+    return n;
+  }
   // processed exports are deleted 45 days after they were read (user, 23 Dec)
   function cleanup() {
     const cut = new Date(Date.now() - 45 * 86400000).toISOString(); let n = 0;
@@ -1091,7 +1104,7 @@ var WADRIVE = (function () {
     return { ok: true, group: g.name };
   }
   function unchanged(id, was) { try { return !was || api('https://www.googleapis.com/drive/v3/files/' + id + '?fields=modifiedTime').modifiedTime === was; } catch (e) { return true; } }
-  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded, progress: progress };
+  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded, progress: progress, keepLatest: keepLatest };
 })();
 
 function readWhatsAppFile(f, from, to) {
