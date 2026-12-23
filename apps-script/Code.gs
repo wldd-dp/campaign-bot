@@ -614,7 +614,12 @@ function draftRows(keepClock) {
   try { prefetchOwners(rows); } catch (e) { Logger.log('owners: ' + e); }
   const ig = igCache().map;
   try { LINK_NAMES = SMART.insightNames(rows); } catch (e) { LINK_NAMES = {}; }
-  const res = SMART.build(rows, { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team,
+  // Portal cards (the daily portal check writes them to the dashboard): their campaign names are the best names,
+  // and they help match a link to the right request (brand check). Free – already in the dashboard sheet.
+  let PORTAL = {};
+  try { PORTAL = portalCards(); } catch (e) { Logger.log('portal cards: ' + e); }
+  Object.keys(PORTAL).forEach(c => { if (PORTAL[c].name) LINK_NAMES[c] = PORTAL[c].name; });
+  const res = SMART.build(rows, { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team, portalNames: LINK_NAMES,
     ownerOf: code => (ig[code] && ig[code].user) || '', fimPages: FIM_PAGES.map(x => x[0]) });
   const slackReqs = res.requests.map(o => Object.assign(o, { type: 'Internal', source: 'Slack', group: '' }));
   // WhatsApp
@@ -625,7 +630,13 @@ function draftRows(keepClock) {
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
   all.forEach(o => {
     o.campaign = cleanName(o.campaign);
-    if (o.campaign === 'Not named') { const c = SMART.igCode(o.live || ''); if (c && LINK_NAMES[c.code]) o.campaign = LINK_NAMES[c.code]; }
+    const lc = SMART.igCode(o.live || '');
+    const card = lc && PORTAL[lc.code];
+    if (card) {
+      if (card.name) o.campaign = card.name;                       // portal name first, always
+      if (card.page && card.page !== o.page && PAGE_USERS.includes(card.page)) o.why = String(o.why || '') + '; portal card says page ' + card.page;
+      o.why = String(o.why || '') + '; portal card: ' + (card.name || 'no name') + (card.status ? ' (' + card.status + ')' : '');
+    } else if (o.campaign === 'Not named' && lc && LINK_NAMES[lc.code]) o.campaign = LINK_NAMES[lc.code];
     // a story's post time is read from the story id, not the time the link was shared
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
@@ -903,6 +914,24 @@ let LINK_NAMES = {};
 let WA_ZIP_MEDIA = null;   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
+
+// Portal cards already in the dashboard (Requests tab: Source has "Portal" or a Portal card status):
+// { code: { name, page, status } }. Read once per run.
+let PORTAL_CACHE = null;
+function portalCards() {
+  if (PORTAL_CACHE) return PORTAL_CACHE;
+  const sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests');
+  const out = {};
+  const last = sh.getLastRow();
+  if (last > 1) sh.getRange(2, 1, last - 1, 14).getValues().forEach(r => {
+    const src = String(r[8] || ''), st = String(r[13] || '').trim();
+    if (!/portal/i.test(src) && !st) return;
+    const c = SMART.igCode(String(r[5] || ''));
+    if (!c) return;
+    out[c.code] = { name: String(r[3] || '').trim().replace(/^Not named$/i, ''), page: String(r[2] || '').trim(), status: st };
+  });
+  return (PORTAL_CACHE = out);
+}
 
 function igCache() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1784,6 +1813,7 @@ var SMART = (function () {
     var rows = rowsIn.filter(function (r) { return r && r[0] && String(r[11] || 'new') !== 'deleted'; })
       .slice().sort(function (a, b) { return ts(a) - ts(b); });
     var names = insightNames(rows);
+    Object.keys(opts.portalNames || {}).forEach(function (c) { names[c] = opts.portalNames[c]; });   // the portal's name wins (rulebook: names)
     // where each live link was posted first (a link belongs to the place it was posted first)
     var firstSeen = {};
     rows.forEach(function (r) {
