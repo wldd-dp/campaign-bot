@@ -1105,8 +1105,16 @@ var WADRIVE = (function () {
   }
   function exportsIn(folderId) { return list("'" + folderId + "' in parents and not " + FOLDER + " and trashed = false"); }
   function lastRead(name) { const c = coverage('WA_' + name); const end = c.length ? Math.max.apply(null, c.map(x => x[1])) : 0; return end; }
+  // each group: dates already read ("11-11-2026 to 23-12-2026", several parts if there are gaps) and whether an export is there
   function groups() {
-    return folders().map(g => { const t = lastRead(g.name); return { name: g.name, last: t ? Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy') : '', waiting: exportsIn(g.id).length > 0 }; });
+    const f = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy');
+    return folders().map(g => {
+      const t = lastRead(g.name), cov = coverage('WA_' + g.name);
+      const waiting = exportsIn(g.id).length > 0;
+      const d = list("'" + g.id + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false")[0];
+      const kept = !!(d && exportsIn(d.id).length);
+      return { name: g.name, last: t ? f(t) : '', read: cov.map(iv => f(iv[0]) + ' to ' + f(iv[1])), waiting: waiting, hasExport: waiting || kept };
+    });
   }
   function queue(names, from, to, channel, user) {
     const fs = folders(), files = [], started = [], missing = [];
