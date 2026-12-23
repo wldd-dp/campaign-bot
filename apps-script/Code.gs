@@ -291,7 +291,10 @@ function startBackfill(from, only, notify, queuedHid, to) {
   // read in full every time (no duplicates are saved). Fetch from 1 Dec → reads from 1 Nov by itself.
   const winStart = lookBackStart(oldest);
   const winEnd = to ? Math.floor(new Date(to + 'T23:59:59+05:30').getTime() / 1000) : Math.floor(Date.now() / 1000);
-  const items = chans.map(id => ({ ch: id, a: winStart, b: winEnd }));
+  // only what has not been read yet (+ 1 day of overlap): a repeat backfill continues from where the last one ended.
+  // New messages and thread replies after that are logged live by the bot, so nothing is lost by skipping read parts.
+  const items = [];
+  chans.forEach(id => gaps(coverage(id).map(iv => [iv[0], iv[1] - 86400]), winStart, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] })));
   const names = chans.map(id => '#' + channelName(id));
   if (!items.length) {
     if (queuedHid) updateHistory(queuedHid, { state: 'done', finished: new Date().toISOString(), result: 'already backfilled – nothing new to read' });
