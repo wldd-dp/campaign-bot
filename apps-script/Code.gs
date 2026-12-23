@@ -149,7 +149,18 @@ function appendRows(raw) {
     const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
     loadPages();
     const rows = [];
+    // a reply to an OLD thread whose main message is not in the log (older than anything read, e.g. a reply a month later):
+    // fetch that main message (and the thread's earlier replies) so the new reply is judged with its thread
+    const parents = [];
     raw.forEach(r => {
+      if (!r.thread_ts || r.thread_ts === r.ts || have.has(r.channel + '|' + r.thread_ts) || parents.some(x => x.channel === r.channel && x.ts === r.thread_ts)) return;
+      if (parents.length >= 10) return;
+      try {
+        const j = slack('conversations.replies', { channel: r.channel, ts: r.thread_ts, limit: 200 });
+        (j.messages || []).forEach(m => { if (m.ts !== r.ts) parents.push(Object.assign(fromMsg(r.channel, m), { source: 'thread-context' })); });
+      } catch (e) { Logger.log('old thread ' + r.thread_ts + ': ' + e); }
+    });
+    parents.concat(raw).forEach(r => {
       const key = rowKey(r);
       if (have.has(key)) return;
       have.add(key);
