@@ -71,7 +71,12 @@ async function handleControl(request, env, ctx) {
     }
     if (b.kind === "waUploadProgress") {
       const r = await sendToSheet(env, { action: "waUploadProgress", hid: String(b.hid || "").slice(0, 40), pct: Number(b.pct) || 0, failed: !!b.failed });
-      return send({ ok: !!(r && r.ok) });
+      return send({ ok: !!(r && r.ok), cancelled: !!(r && r.cancelled) });
+    }
+    // ✕ in Status: stop a waiting or running backfill / upload
+    if (b.kind === "cancel") {
+      const r = await sendToSheet(env, { action: "cancel", hid: String(b.hid || "").slice(0, 40) });
+      return send(r && r.ok ? { ok: true } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
     const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value, text: { text: value } })) } } });

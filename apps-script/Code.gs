@@ -116,6 +116,7 @@ function doPost_(e) {
     return out({ ok: true });
   }
   if (body.action === 'jobs') return out({ ok: true, jobs: jobsInfo() });
+  if (body.action === 'cancel') return out(cancelJob_(body.hid));
   if (body.action === 'waGroups') return out({ ok: true, groups: WADRIVE.groups() });
   if (body.action === 'waUploadStart') return out(WADRIVE.uploadStart(body.group, body.fileName, body.size, body.mime));
   if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group, body.hid));
@@ -349,6 +350,10 @@ function runBackfill_() {
   const t0 = Date.now();
   while (state.i < state.items.length) {
     if (Date.now() - t0 > 4 * 60 * 1000) break;
+    if (state.cancel || isCancelled_(state.hid)) {   // ✕ pressed: stop here, the next one in line starts
+      state.done = true; state.finished = new Date().toISOString(); props.setProperty('BACKFILL', JSON.stringify(state));
+      clearTriggers(); startNextQueued(); return;
+    }
     const it = state.items[state.i];
     const ch = it.ch;
     const j = slack('conversations.history', { channel: ch, oldest: it.a, latest: it.b, limit: 100, cursor: state.cursor });
@@ -787,7 +792,26 @@ function addHistory(e) {
   return withLock_(() => { const h = history(); e.id = String(Date.now()) + String(Math.floor(Math.random() * 10)); e.started = new Date().toISOString(); h.push(e); saveHistory(h); return e.id; });
 }
 function updateHistory(id, patch) {
-  withLock_(() => { const h = history(); const e = h.find(x => x.id === id); if (!e) return; Object.assign(e, patch); saveHistory(h); });
+  withLock_(() => { const h = history(); const e = h.find(x => x.id === id); if (!e || e.state === 'cancelled') return; Object.assign(e, patch); saveHistory(h); });
+}
+function isCancelled_(id) { const e = history().find(x => x.id === String(id || '')); return !!(e && e.state === 'cancelled'); }
+// ✕ on the website: stop a waiting or running job. What was already saved stays; nothing more is added.
+function cancelJob_(hid) {
+  hid = String(hid || '');
+  return withLock_(() => {
+    const p = PropertiesService.getScriptProperties(), h = history(), e = h.find(x => x.id === hid);
+    if (!e) return { ok: false, error: 'not found' };
+    if (e.state !== 'queued' && e.state !== 'running') return { ok: true, already: true };
+    p.setProperty('BF_QUEUE', JSON.stringify(JSON.parse(p.getProperty('BF_QUEUE') || '[]').filter(x => x.hid !== hid)));
+    p.setProperty('WA_QUEUE', JSON.stringify(JSON.parse(p.getProperty('WA_QUEUE') || '[]').filter(x => x.hid !== hid)));
+    const todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}'); Object.keys(todo).forEach(g => { if (String(todo[g].hid) === hid) delete todo[g]; }); p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
+    const bf = JSON.parse(p.getProperty('BACKFILL') || '{}'); if (bf.hid === hid && !bf.done) { bf.cancel = true; p.setProperty('BACKFILL', JSON.stringify(bf)); }
+    let pct = e.pct; if (bf.hid === hid && bf.pct != null) pct = bf.pct;
+    const wa = JSON.parse(p.getProperty('WA_PROGRESS') || '{}'); if (wa.hid === hid) { pct = wa.pct; p.deleteProperty('WA_PROGRESS'); }
+    Object.assign(e, { state: 'cancelled', finished: new Date().toISOString(), result: 'stopped' + (pct != null && e.state === 'running' ? ' at ' + pct + '%' : ' before it started') + ' – what was read until then is kept' });
+    saveHistory(h);
+    return { ok: true };
+  });
 }
 // Jobs for the website's live view: newest first, with % for the running one and the place in line for waiting ones.
 function jobsInfo() {
@@ -819,6 +843,7 @@ function historyStatus() {
   const lines = history().slice(-10).reverse().map((e, i) => {
     let st;
     if (e.state === 'done') st = '✅ done ' + fmt(e.finished) + (e.result ? ' – ' + e.result : '');
+    else if (e.state === 'cancelled') st = '⏹ stopped ' + fmt(e.finished);
     else if (e.state === 'failed') st = '❌ failed – ' + (e.result || '');
     else if (e.state === 'queued') st = '🕒 waiting – starts when the one before it finishes';
     else if (e.kind === 'Pages' && bf.hid === e.id && !bf.done) st = '⏳ running – part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ', ' + bf.added + ' messages so far';
@@ -918,8 +943,12 @@ function waMediaWorker_(i) {
   const tell = () => { if (Date.now() - lastTold < 15000) return; lastTold = Date.now(); const c = waMediaCounts_(g);
     updateHistory(hid, { state: 'running', pct: Math.min(99, 50 + Math.round(50 * c.done / Math.max(c.total, 1))), detail: 'photos & videos: ' + c.done + ' of ' + c.total + ' read (' + WA_WORKERS + ' at once)' }); };
   let r;
-  try { r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], tell, { i: i, n: WA_WORKERS }); }
+  let lastCheck = 0, stopped = false;
+  const stop = () => { if (stopped) return true; if (Date.now() - lastCheck < 5000) return false; lastCheck = Date.now();
+    stopped = isCancelled_(hid) || !JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')[g]; return stopped; };
+  try { r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], tell, { i: i, n: WA_WORKERS, stop: stop }); }
   catch (e) { Logger.log(me + ': ' + e); r = { left: 1 }; }
+  if (stopped) return;   // ✕ pressed: this run ends, no next run
   if (r.left) { ScriptApp.newTrigger(me).timeBased().after(10 * 1000).create(); tell(); return; }
   // my share is done – the last one to finish closes the job
   withLock_(() => {
@@ -994,6 +1023,7 @@ function runWhatsAppJobs_(p) {
   const q = [all[0]];
   const finished = () => { const now = JSON.parse(p.getProperty('WA_QUEUE') || '[]'); if (now.length && now[0].hid === q[0].hid) now.shift(); p.setProperty('WA_QUEUE', JSON.stringify(now)); };
   if (q[0].tries > 3) { finished(); if (q[0].hid) updateHistory(String(q[0].hid), { state: 'failed', result: 'stopped 3 times before finishing – the export is still in its folder; start the backfill again' }); return; }
+  if (q[0].hid && isCancelled_(q[0].hid)) { finished(); return; }
   q.forEach(job => {
     const nm = job.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ');
     setWaStatus('reading ' + nm);
@@ -1214,6 +1244,7 @@ var WADRIVE = (function () {
   // after the upload: read that group now (from where it was last read, minus the 20-day overlap)
   function progress(hid, pct, failed) {
     if (!hid) return { ok: false };
+    if (isCancelled_(hid)) return { ok: true, cancelled: true };
     if (failed) updateHistory(String(hid), { state: 'failed', result: 'upload stopped at ' + (Number(pct) || 0) + '% – pick the same file again to continue' });
     else updateHistory(String(hid), { state: 'running', result: '', pct: Math.max(0, Math.min(100, Number(pct) || 0)), seen: new Date().toISOString() });
     return { ok: true };
@@ -3373,6 +3404,10 @@ function testHook_() {
   const p = PropertiesService.getScriptProperties();
   // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
   // one-time (user, 24 Dec): clear The Indian Memes Internal so it can be uploaded and backfilled again as a clean test
+  if (p.getProperty('STOP_0145') !== '1') {
+    try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 20, 20)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
+    p.setProperty('STOP_0145', '1');
+  }
   if (p.getProperty('WA_TIM_RESET') !== '1') { try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); } p.setProperty('WA_TIM_RESET', '1'); }
   if (p.getProperty('LOG_WIPE_RESET') !== '1') {
     Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_|LAST_BF_)/.test(k) || k === 'HISTORY' || k === 'WA_STATUS') p.deleteProperty(k); });
@@ -5788,6 +5823,7 @@ var MEDIA = (function () {
       add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', '', '']);
     });
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
+    if (src && src.hid && isCancelled_(src.hid)) return { total: blobs.length, left: 0 };   // stopped: no photos
     if (src && src.driveId) {     // big export in Drive: copy in the next runs (the chat reading is not slowed down)
       const p = PropertiesService.getScriptProperties(), todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
       const hid = src.hid || (todo[group] && todo[group].hid) || addHistory({ kind: 'WhatsApp', what: group, from: '', to: '', state: 'running', pct: 50 });
@@ -5827,7 +5863,7 @@ var MEDIA = (function () {
       if (slice && j % slice.n !== slice.i) return;
       total++;
       if (r[7]) return;
-      if (!timeLeft()) { left++; return; }
+      if (!timeLeft() || (slice && slice.stop && slice.stop())) { left++; return; }
       let link = '', text = r[6], fp = r[9] || '';
       const isVideo = /\.(mp4|mov|3gp|m4v|webm)$/i.test(r[4]);
       try {
