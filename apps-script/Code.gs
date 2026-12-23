@@ -116,6 +116,8 @@ function doPost_(e) {
     return out({ ok: true });
   }
   if (body.action === 'waGroups') return out({ ok: true, groups: WADRIVE.groups() });
+  if (body.action === 'waUploadStart') return out(WADRIVE.uploadStart(body.group, body.fileName, body.size, body.mime));
+  if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || ''));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
@@ -932,15 +934,46 @@ var WADRIVE = (function () {
     });
   }
   function toDone(fileId, folderId) { api('https://www.googleapis.com/drive/v3/files/' + fileId + '?addParents=' + done(folderId) + '&removeParents=' + folderId + '&fields=id', 'patch', {}); }
-  // processed exports are deleted 30 days after they were read
+  // processed exports are deleted 45 days after they were read (user, 23 Dec)
   function cleanup() {
-    const cut = new Date(Date.now() - 30 * 86400000).toISOString(); let n = 0;
+    const cut = new Date(Date.now() - 45 * 86400000).toISOString(); let n = 0;
     folders().forEach(g => { const d = list("'" + g.id + "' in parents and " + FOLDER + " and name = 'Done' and trashed = false")[0]; if (!d) return;
       list("'" + d.id + "' in parents and modifiedTime < '" + cut + "' and trashed = false", 'id').forEach(x => { try { api('https://www.googleapis.com/drive/v3/files/' + x.id, 'delete'); n++; } catch (e) {} }); });
     return n;
   }
+  // Website upload: the folder is the group (made if it is not there yet – group names are the same on every phone),
+  // and the browser sends the file straight to Drive through a one-time upload address made here.
+  const SITE = 'https://dpmemecampaigns.pages.dev';
+  function folderFor(name) {
+    const n = String(name || '').replace(/[\/\\]/g, '-').trim().slice(0, 80);
+    if (!n) throw new Error('no group name');
+    const f = folders().filter(x => x.name.trim().toLowerCase() === n.toLowerCase())[0];
+    if (f) return { id: f.id, name: f.name, made: false };
+    const made = api('https://www.googleapis.com/drive/v3/files?fields=id,name', 'post', { name: n, mimeType: 'application/vnd.google-apps.folder', parents: [WA_DRIVE_ROOT] });
+    return { id: made.id, name: made.name, made: true };
+  }
+  function uploadStart(group, fileName, size, mime) {
+    if (!/\.(zip|txt)$/i.test(fileName || '')) return { ok: false, error: 'Only WhatsApp exports (.zip or .txt) can be uploaded.' };
+    if (!(Number(size) > 0) || Number(size) > 2e9) return { ok: false, error: 'File size not allowed.' };
+    const f = folderFor(group);
+    const r = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name', {
+      method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Type': mime || 'application/zip', 'X-Upload-Content-Length': String(size), Origin: SITE },
+      payload: JSON.stringify({ name: fileName, parents: [f.id] }) });
+    const loc = r.getHeaders()['Location'] || r.getHeaders()['location'];
+    if (r.getResponseCode() !== 200 || !loc) return { ok: false, error: 'Drive did not open an upload (' + r.getResponseCode() + ')' };
+    return { ok: true, uploadUrl: loc, group: f.name, newFolder: f.made };
+  }
+  // after the upload: read that group now (from where it was last read, minus the 20-day overlap)
+  function uploaded(group) {
+    const g = folders().filter(x => x.name.trim().toLowerCase() === String(group || '').trim().toLowerCase())[0];
+    if (!g) return { ok: false, error: 'folder not found' };
+    const t = lastRead(g.name), d = new Date(Date.now() + 19800000);
+    const from = t ? Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'yyyy-MM-dd') : Utilities.formatDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), 'UTC', 'yyyy-MM-dd');
+    return queue([g.name.slice(0, 75)], from, '', ALERT_USER, '');
+  }
   function unchanged(id, was) { try { return !was || api('https://www.googleapis.com/drive/v3/files/' + id + '?fields=modifiedTime').modifiedTime === was; } catch (e) { return true; } }
-  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged };
+  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded };
 })();
 
 function readWhatsAppFile(f, from, to) {

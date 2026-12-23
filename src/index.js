@@ -56,6 +56,15 @@ async function handleControl(request, env, ctx) {
     }
     if (request.method !== "POST") return send({ ok: false, error: "not allowed" }, 405);
     const b = JSON.parse((await request.text()).slice(0, 5000) || "{}");
+    // website upload of a WhatsApp export: open a Drive upload slot / tell the bot the upload is done
+    if (b.kind === "waUploadStart") {
+      const r = await sendToSheet(env, { action: "waUploadStart", group: String(b.group || "").slice(0, 80), fileName: String(b.fileName || "").slice(0, 200), size: Number(b.size) || 0, mime: String(b.mime || "").slice(0, 80) });
+      return send(r && r.ok ? { ok: true, uploadUrl: r.uploadUrl, group: r.group, newFolder: r.newFolder } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    if (b.kind === "waUploaded") {
+      const r = await sendToSheet(env, { action: "waUploaded", group: String(b.group || "").slice(0, 80) });
+      return send(r && r.ok ? { ok: true, message: "Uploaded. Reading " + ((r.started || []).join(", ") || b.group) + " now – the status below updates when it is done." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
     const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
     const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value, text: { text: value } })) } } });
     if (!pick.ranges.length) return send({ ok: false, error: "Tick at least one month." });
