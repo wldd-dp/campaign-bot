@@ -647,6 +647,8 @@ function draftRows(keepClock) {
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
   });
   try { reconcileTables(all, PORTAL); } catch (e) { Logger.log('two-table match: ' + e); }
+  markMatchedBy(all);
+  // OCR for every link we are not 100% sure about (rulebook Step C) – not only leftovers
   try { resolveWithMedia(all); } catch (e) { Logger.log('media check: ' + e); }
   markMatchedBy(all);
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
@@ -2859,7 +2861,9 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '7') { p.setProperty('TEST_O1_VER', '7'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && (p.getProperty('TEST_O1_VER') !== '8' || Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0)) {
+    p.setProperty('TEST_O1_VER', '8'); testOutput1Step_();
+  }
   // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
   if (false && p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {   // Gemini on hold (user, 23 Dec)
     p.setProperty('TEST3_RERUN', 'pending');
@@ -2964,6 +2968,19 @@ function testPrep_() {
 
 // Output 1 again (after a tracker fix), leaving the chat, Output 2 and Output 3 as they are.
 function testOutput1() { return guard('testOutput1', testOutput1_); }
+// Output 1 with the OCR check: runs again every 2 minutes until every not-100%-sure link has been read
+function testOutput1Next() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testOutput1Next') ScriptApp.deleteTrigger(t); });
+  return guard('testOutput1Next', testOutput1Step_);
+}
+function testOutput1Step_() {
+  const p = PropertiesService.getScriptProperties();
+  MEDIA_LEFT = 0; testOutput1_();
+  p.setProperty('TEST_MEDIA_LEFT', String(MEDIA_LEFT));
+  if (MEDIA_LEFT > 0) ScriptApp.newTrigger('testOutput1Next').timeBased().after(2 * 60 * 1000).create();
+  else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test Output 1 rebuilt with the two-table match + OCR check.' }); } catch (e) {}
+}
+
 function testOutput1_() {
   RUN_START = Date.now();
   const ss = SpreadsheetApp.openById(TEST.SHEET_ID), E = testEpochs_();
@@ -3057,7 +3074,7 @@ function testGemini_() {
 // Images are kept in Drive "Campaign bot media"; what was read goes in the "Media text" tab and in IG cache (J–M).
 const MEDIA_TAB = 'Media text';
 const MEDIA_HEADERS = ['Source', 'Message key', 'Time (IST)', 'Sent by', 'File name', 'Final creative', 'Text read', 'Drive link', 'Read at'];
-const MEDIA_PER_RUN = 2;    // links checked this way per run (rare cases)
+const MEDIA_PER_RUN = 3;    // new links read with OCR per run (each takes ~1 min); the rest continue in the next run
 
 var MEDIA = (function () {
   function tok() { return ScriptApp.getOAuthToken(); }
@@ -3191,7 +3208,7 @@ var MEDIA = (function () {
     const slideCaps = sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ');
     const slideText = [];
     sl.slice(0, 20).forEach((x, i) => {
-      if (!x.img) return;
+      if (!x.img || !timeLeft()) return;              // stop before Google's 6-minute limit
       try {
         const r = UrlFetchApp.fetch(x.img, { muteHttpExceptions: true });
         if (r.getResponseCode() !== 200) return;
@@ -3209,6 +3226,7 @@ var MEDIA = (function () {
 })();
 
 let SLACK_ROWS_BY_TS = {};
+let MEDIA_LEFT = 0;   // links still waiting for the OCR check (continue next run)
 const MEDIA_STOP = /^(this|that|with|from|have|will|your|page|post|reel|story|live|link|please|take|campaign|brief|caption|slide|meme|dump|wldd|india|indian|memes|just|like|when|what|they|them|their|there|then|than|into|only|also|more|most|some|very|been|were|being|about|after|before|today|tomorrow|https|http|instagram|www|com)$/;
 function mediaTokens(t) {
   const s = String(t || '').toLowerCase();
@@ -3282,8 +3300,24 @@ function markMatchedBy(all) {
       else if (/older open request|Step B|paired later/i.test(w)) o.matchedBy = 'Only open request of the page';
       else o.matchedBy = 'Conversation flow';
     }
-    o.forClaude = (o.sure === false || /Claude to check|To check/i.test(w) || (o.live && !o.request)) ? 'To check' : '';
+    if (o.live && o.request) o.forClaude = sure100(o) || /OCR confirmed/.test(o.matchedBy) ? '' : 'To check';
+    else if (o.live) o.forClaude = 'To check';
+    else o.forClaude = o.sure === false ? 'To check' : '';
   });
+}
+
+// 100% sure (no OCR needed): the link is in the request's own thread; or its hashtag / portal name matches the request;
+// or (Slack) it came in the same conversation flow within a day. Anything else – days apart, an ask without a page name,
+// the only open request of the page, WhatsApp with several talks going on, brand words only – gets the OCR check.
+function sure100(o) {
+  if (!o.live || !o.request) return false;
+  const m = String(o.matchedBy || '');
+  if (/^(Same thread|Hashtag|Portal name)/.test(m)) return true;
+  if (m === 'Conversation flow' && o.source === 'Slack' && o.sure !== false) {
+    const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' '));
+    return !!postT && postT - (o.requestTs || 0) <= 86400;
+  }
+  return false;
 }
 
 // Live links with no request (and only those): try the media check, at most MEDIA_PER_RUN new links per run.
@@ -3292,52 +3326,62 @@ function resolveWithMedia(all) {
   if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
   const p = PropertiesService.getScriptProperties();
   let done = {}; try { done = JSON.parse(p.getProperty('MEDIA_DECISIONS') || '{}'); } catch (e) {}
-  const orphans = all.filter(o => o.live && !o.request && o.status === 'Live');
-  if (!orphans.length) return;
+  // links with no request, and links connected but not 100% sure
+  const work = all.filter(o => o.live && o.status === 'Live' && (!o.request || !sure100(o)) && !/^Hashtag|^Portal name/.test(o.matchedBy || ''));
+  if (!work.length) return;
   try { const log = sheet(), n = log.getLastRow(); SLACK_ROWS_BY_TS = {}; if (n > 1) log.getRange(2, 1, n - 1, 12).getValues().forEach(r => { SLACK_ROWS_BY_TS[String(r[0])] = r; }); } catch (e) {}
   let budget = MEDIA_PER_RUN, have = null, sh = null, changed = false;
-  orphans.forEach(o => {
-    const c = SMART.igCode(o.live || ''); if (!c) return;
+  const notOpen = /^(Not a request|Cancelled|Rejected by client)$/;
+  work.forEach(o => {
+    if (all.indexOf(o) < 0) return;
+    const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story') return;
     const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
     const back = (() => { const d = new Date(postT * 1000 + 19800000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1) / 1000 - 19800; })();
-    const cands = all.filter(r => !r.live && r.request && r.status !== 'Not a request' && r.status !== 'Cancelled' &&
+    // candidates: open requests with no link of that page (+ the request it is connected to now, if any)
+    const cands = all.filter(r => r !== o && !r.live && r.request && !notOpen.test(String(r.status || '')) &&
       String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back);
-    const apply = (r, why) => {
-      r.live = o.live; r.post = o.post; r.status = 'Live'; r.sure = true;
+    if (o.request) cands.unshift(o);
+    const moveTo = (r, why) => {                 // the link goes to request r
+      if (r === o) { o.sure = true; o.matchedBy = (o.matchedBy || 'Conversation flow') + ' + OCR confirmed'; o.why = String(o.why || '') + '; ' + why; return; }
+      r.live = o.live; r.post = o.post; r.status = 'Live'; r.sure = true; r.matchedBy = 'OCR (text on the images)';
       if (o.deliverable) r.deliverable = o.deliverable;
       ['likes', 'comments', 'views'].forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
-      r.why = String(r.why || '').replace('; no live link yet', '') + '; ' + why;
-      const i = all.indexOf(o); if (i >= 0) all.splice(i, 1);
+      r.why = String(r.why || '').replace('; no live link yet', '').replace('; no live link in the chat yet', '') + '; ' + why;
+      if (o.request) {                             // the request it was wrongly connected to goes back to having no link
+        o.live = ''; o.post = ''; o.status = 'Pending'; o.matchedBy = 'No link yet';
+        ['likes', 'comments', 'views'].forEach(k => { delete o[k]; });
+        o.why = String(o.why || '') + '; its link was moved to the ' + (r.request || '') + ' request by the OCR check';
+      } else { const i = all.indexOf(o); if (i >= 0) all.splice(i, 1); }
     };
     const prev = done[c.code];
     if (prev) {
-      if (prev.key) { const r = cands.filter(x => x.key === prev.key)[0]; if (r) apply(r, prev.why); }
+      if (prev.key) { const r = cands.filter(x => x.key === prev.key)[0]; if (r) moveTo(r, prev.why); }
       else o.why = String(o.why || '') + '; ' + prev.why;
       return;
     }
-    if (!cands.length || budget <= 0 || !timeLeft()) return;
+    if (!cands.length || budget <= 0 || !timeLeft()) { if (cands.length) MEDIA_LEFT++; return; }
     budget--;
     if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
     let post;
     try { post = MEDIA.postText(c.code, o.live); } catch (e) { o.why += '; media check failed (' + String(e.message || e).slice(0, 60) + ')'; return; }
     const scored = cands.map(r => {
-      let t = String(r.text || '') + ' ' + String(r.campaign || '');
+      let t = String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, '');
       try { t += ' ' + MEDIA.requestText(r, have, sh); } catch (e) {}
       return { r: r, s: mediaScore(t, post.text) };
     }).sort((a, b) => b.s.score - a.s.score);
     const best = scored[0], second = scored[1];
+    const words = x => (x.s.tags.length ? 'hashtags ' + x.s.tags.slice(0, 3).join(' ') + (x.s.words.length ? ' + ' : '') : '') + (x.s.words.length ? 'words "' + x.s.words.slice(0, 5).join(', ') + '"' : '');
     if (best && best.s.score >= 3 && (!second || best.s.score >= 2 * second.s.score)) {
-      const why = 'matched by the media check: ' + (best.s.tags.length ? 'hashtags ' + best.s.tags.slice(0, 3).join(' ') + (best.s.words.length ? ' + ' : '') : '') +
-        (best.s.words.length ? 'words "' + best.s.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the live post';
+      const why = 'OCR check: ' + words(best) + ' in the request and the live post (caption, slide captions, text on the slides)';
       done[c.code] = { key: best.r.key, why: why }; changed = true;
-      apply(best.r, why);
+      moveTo(best.r, why);
     } else {
-      const why = 'media check: no request clearly matches' + (best ? ' (best: ' + (best.r.request || '') + ', score ' + best.s.score + ')' : '') + ' – Claude to check';
+      const why = 'OCR check: no request clearly matches' + (best ? ' (best: ' + (best.r.request || '') + ', score ' + best.s.score + ')' : '') + ' – Claude to check';
       done[c.code] = { key: '', why: why }; changed = true;
       o.why = String(o.why || '') + '; ' + why;
     }
   });
-  if (changed) { const ks = Object.keys(done); while (ks.length > 40) delete done[ks.shift()]; p.setProperty('MEDIA_DECISIONS', JSON.stringify(done)); }
+  if (changed) { const ks = Object.keys(done); while (ks.length > 600) delete done[ks.shift()]; p.setProperty('MEDIA_DECISIONS', JSON.stringify(done)); }
 }
 
 
