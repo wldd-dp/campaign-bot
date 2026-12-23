@@ -82,7 +82,12 @@ function doPost(e) {
 // ---------------- error alerts ----------------
 // Any crash in a bot run is sent to the user as a Slack DM (at most one per kind of run per hour).
 const ALERT_USER = 'U0BARFAHDL5';
+// PRODUCTION PAUSED (user, 23 Dec 2026): testing phase only. The bot still LOGS Slack / WhatsApp messages (raw data),
+// but the tracker rebuild, AI calls, dashboard writes and the nightly DM are stopped. Set to false to go live again.
+const PRODUCTION_PAUSED = true;
+const PAUSED_JOBS = ['runSmart', 'dailyReport', 'threeWay', 'sampleRun'];
 function guard(name, fn) {
+  if (PRODUCTION_PAUSED && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': production paused (testing phase)'); return; }
   try { return fn(); } catch (err) { alertUser(name, err); throw err; }
 }
 function alertUser(name, err) {
