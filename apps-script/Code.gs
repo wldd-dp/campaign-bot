@@ -1454,7 +1454,7 @@ function igCache() {
   if (last > 1) sh.getRange(2, 1, last - 1, 14).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), fps: String(r[13] || ''), row: i + 2,
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   return { sh, map };
@@ -1500,12 +1500,14 @@ function captionFor(sh, map, code) {
   const info = map[code];
   if (!info) return '';
   if (info.caption) return info.caption;
+  if (info.slidesN !== '') return '';   // looked up before (the Slides count is filled): the post has no caption – not asked again
   if (info.captionTried || !timeLeft() || !CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return '';
   info.captionTried = true;
   const f = igLookup('https://www.instagram.com/p/' + code + '/');
-  const cap = String((f && f.media && f.media.caption) || '').slice(0, 2000);
-  info.caption = cap; info.slideCaps = slideCapsOf(f);
-  if ((cap || info.slideCaps) && info.row) sh.getRange(info.row, 10, 1, 3).setValues([[cap, (f && f.media && f.media.slides || []).length || '', info.slideCaps]]);
+  if (!f || !f.media) return '';   // lookup failed: may be tried again later
+  const cap = String(f.media.caption || '').slice(0, 2000);
+  info.caption = cap; info.slideCaps = slideCapsOf(f); info.slidesN = String((f.media.slides || []).length);
+  if (info.row) sh.getRange(info.row, 10, 1, 3).setValues([[cap, (f.media.slides || []).length, info.slideCaps]]);
   return cap;
 }
 // caption + every slide's own caption of a link (no OCR)
@@ -5757,6 +5759,7 @@ var MEDIA = (function () {
     try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + doc.id); } catch (e) {}
     return String(text || '').replace(/\uFEFF/g, '').replace(/\s+/g, ' ').trim().slice(0, 3000);
   }
+  function ocrBlob(blob, name, dir) { const f = upload(blob, name, dir); return { text: ocrFile(f.id, blob.getContentType()), link: f.webViewLink || '' }; }
   function mimeOf(name) { const e = String(name).toLowerCase().split('.').pop(); return { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', pdf: 'application/pdf' }[e] || 'application/octet-stream'; }
   // a photo (or PDF): read its text, make its fingerprint and a small preview (kept), and do not keep the full photo
   function processImage(blob, name, dir) {
