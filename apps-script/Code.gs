@@ -294,7 +294,13 @@ function startBackfill(from, only, notify, queuedHid, to) {
   // only what has not been read yet (+ 1 day of overlap): a repeat backfill continues from where the last one ended.
   // New messages and thread replies after that are logged live by the bot, so nothing is lost by skipping read parts.
   const items = [];
-  chans.forEach(id => gaps(coverage(id).map(iv => [iv[0], iv[1] - 86400]), winStart, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] })));
+  chans.forEach(id => {
+    const cov = coverage(id), lastEnd = cov.length ? Math.max.apply(null, cov.map(iv => iv[1])) : 0;
+    gaps(cov.map(iv => [iv[0], iv[1] - 86400]), winStart, winEnd).forEach(g => items.push({ ch: id, a: g[0], b: g[1] }));
+    // the already-read part: main messages are not read again, but a thread that got a NEW reply since then
+    // (Monday's message, a reply on Friday) has its replies read – Slack tells each message's latest reply time
+    if (lastEnd) items.push({ ch: id, a: winStart, b: Math.min(winEnd, lastEnd), threadsOnly: true, since: lastEnd - 86400 });
+  });
   const names = chans.map(id => '#' + channelName(id));
   if (!items.length) {
     if (queuedHid) updateHistory(queuedHid, { state: 'done', finished: new Date().toISOString(), result: 'already backfilled – nothing new to read' });
@@ -326,7 +332,9 @@ function runBackfill_() {
     const rows = [];
     (j.messages || []).forEach(m => {
       if (m.subtype && ['channel_join', 'channel_leave', 'bot_message'].includes(m.subtype)) return;
-      rows.push(fromMsg(ch, m));
+      if (it.threadsOnly) {   // old part: only threads with a reply newer than the last read
+        if (!m.reply_count || !(Number(m.latest_reply || 0) > it.since)) return;
+      } else rows.push(fromMsg(ch, m));
       // every reply in its thread, whenever it came (late replies included)
       if (m.reply_count) {
         let rc = '';
