@@ -3408,6 +3408,12 @@ function testHook_() {
     try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 20, 20)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
     p.setProperty('STOP_0145', '1');
   }
+  // one-time (user, 24 Dec 01:48): clear The Indian Memes Internal again (WhatsApp only) – after the stop above.
+  // Only until 02:45 IST, so it can never wipe a later upload if the update comes late.
+  if (p.getProperty('WA_TIM_RESET2') !== '1') {
+    if (Date.now() < Date.UTC(2026, 11, 23, 21, 15)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
+    p.setProperty('WA_TIM_RESET2', '1');
+  }
   if (p.getProperty('WA_TIM_RESET') !== '1') { try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); } p.setProperty('WA_TIM_RESET', '1'); }
   if (p.getProperty('LOG_WIPE_RESET') !== '1') {
     Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_|LAST_BF_)/.test(k) || k === 'HISTORY' || k === 'WA_STATUS') p.deleteProperty(k); });
