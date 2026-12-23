@@ -3056,6 +3056,11 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
+  // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
+  if (p.getProperty('LOG_WIPE_RESET') !== '1') {
+    Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_|LAST_BF_)/.test(k) || k === 'HISTORY' || k === 'WA_STATUS') p.deleteProperty(k); });
+    p.setProperty('LOG_WIPE_RESET', '1');
+  }
   try { dailyHousekeeping_(); } catch (e) {}
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
   // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
