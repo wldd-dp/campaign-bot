@@ -8,6 +8,9 @@
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // The campaigns website's "Bot" panel (user, 23 Dec 2026): status + start backfills. Open to anyone with the site –
+    // Slack pages log by themselves, and WhatsApp needs the export in the Drive folder anyway. Only these actions are allowed.
+    if (url.pathname === "/control") return handleControl(request, env, ctx);
     if (request.method === "GET") {
       return new Response("Campaign Tracker is running.", { status: 200 });
     }
@@ -33,6 +36,48 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 };
+
+// ---------- website "Bot" panel ----------
+const SITE_ORIGINS = /^https:\/\/([a-z0-9-]+\.)?dpmemecampaigns\.pages\.dev$/;
+async function handleControl(request, env, ctx) {
+  const origin = request.headers.get("origin") || "";
+  const cors = { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpmemecampaigns.pages.dev",
+    "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "content-type": "application/json" };
+  const send = (o, st) => new Response(JSON.stringify(o), { status: st || 200, headers: cors });
+  if (request.method === "OPTIONS") return new Response("", { headers: cors });
+  try {
+    if (request.method === "GET") {
+      const list = await botPages(env);
+      const [st, wa] = await Promise.all([sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) }), sendToSheet(env, { action: "waGroups" })]);
+      const per = (st && st.ok && st.perChannel) || {};
+      const pages = list.map(([, id, name]) => ({ id, name: pageLabel(name), category: CATEGORY[id] || (/startup/i.test(name) ? "Marketing" : "Memes"), till: (per[id] && per[id].backfilledTill) || "" }));
+      const months = monthOptions().map((o) => ({ label: o.text.text, value: o.value }));
+      return send({ ok: true, pages, groups: (wa && wa.ok && wa.groups) || [], months, status: (st && st.status) || "" });
+    }
+    if (request.method !== "POST") return send({ ok: false, error: "not allowed" }, 405);
+    const b = JSON.parse((await request.text()).slice(0, 5000) || "{}");
+    const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
+    const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value })) } } });
+    if (!pick.ranges.length) return send({ ok: false, error: "Tick at least one month." });
+    if (b.kind === "pages") {
+      const list = await botPages(env), known = list.map(([, id]) => id);
+      const ids = (b.ids || []).filter((id) => known.includes(id));
+      if (!ids.length) return send({ ok: false, error: "Tick at least one page." });
+      const out = [];
+      for (const [a, z] of pick.ranges) { const r = await sendToSheet(env, { action: "startBackfill", from: a, to: z, channels: ids, notify: "" }); out.push(`${dmyOf(a)} to ${dmyOf(z)}: ` + backfillMsg(r, dmyOf(a), "Refresh this panel to see progress.")); }
+      return send({ ok: true, message: out.join("\n") });
+    }
+    if (b.kind === "whatsapp") {
+      const groups = (b.groups || []).map(String).slice(0, 10);
+      if (!groups.length) return send({ ok: false, error: "Tick at least one group." });
+      const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
+      const r = await sendToSheet(env, { action: "waDrive", groups, from, to, user: "", channel: "" });
+      if (!r || !r.ok) return send({ ok: false, error: (r && r.error) || "the sheet did not answer" });
+      return send({ ok: true, message: `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).` + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
+    }
+    return send({ ok: false, error: "unknown" }, 400);
+  } catch (e) { return send({ ok: false, error: String(e && e.message || e).slice(0, 200) }, 500); }
+}
 
 // ---------- Slack events ----------
 async function handleEvent(body, request, env, ctx) {
