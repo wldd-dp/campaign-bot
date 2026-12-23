@@ -2720,7 +2720,7 @@ function rulebook() {
       headers: { Authorization: 'Bearer ' + CONFIG.GITHUB_TOKEN, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
     if (r.getResponseCode() !== 200) return '';
     const t = r.getContentText().replace(/\n{3,}/g, '\n\n').slice(0, 60000);
-    try { c.put('RULEBOOK', t, 21600); } catch (e) {}
+    try { c.put('RULEBOOK', t, 3600); } catch (e) {}   // 1 h, so rulebook changes reach the AI quickly
     return t;
   } catch (e) { return ''; }
 }
@@ -2847,7 +2847,13 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '5') { p.setProperty('TEST_O1_VER', '5'); testOutput1_(); }
+  if (p.getProperty('TEST3_PREP') && p.getProperty('TEST_O1_VER') !== '6') { p.setProperty('TEST_O1_VER', '6'); testOutput1_(); }
+  // one-time: Gemini part 1 again with today's rulebook (follow-up rule), 2 minutes after this update
+  if (p.getProperty('TEST3_PREP') && !p.getProperty('TEST3_RERUN')) {
+    p.setProperty('TEST3_RERUN', 'pending');
+    ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
+    ScriptApp.newTrigger('testGemini').timeBased().after(2 * 60 * 1000).create();
+  }
   if (!p.getProperty('TEST3_PREP')) {
     p.setProperty('TEST3_PREP', String(Date.now()));
     testPrep_();
@@ -2973,7 +2979,10 @@ function testGemini_() {
   const weeks = [['2026-12-01', '2026-12-07'], ['2026-12-08', '2026-12-14']];
   const jobs = []; TEST.PAGES.forEach((pg, i) => weeks.forEach((w, j) => jobs.push({ pg: i, w: w })));
   if (!p.getProperty('TEST3_PREP')) return;   // the chat + Output 1 come first
-  let k = Number(p.getProperty('TEST3_GEM_K') || 0);
+  // TEST3_RERUN = 'pending': run part 1 again (theindianmemes 1–7 Dec) with today's rulebook, into its own tab
+  const rerun = p.getProperty('TEST3_RERUN') === 'pending';
+  if (rerun) CacheService.getScriptCache().remove('RULEBOOK');
+  let k = rerun ? 0 : Number(p.getProperty('TEST3_GEM_K') || 0);
   if (k >= jobs.length) return;
   const job = jobs[k], pg = TEST.PAGES[job.pg];
   const c = testChat_(pg);
@@ -2988,7 +2997,8 @@ function testGemini_() {
     'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM or empty if no request found", "post_time": "dd-mm-yyyy h:mm AM/PM or empty", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled|Rejected by client", "why": "<short>"}]}',
   ].filter(String).join('\n\n');
   const ss = SpreadsheetApp.openById(TEST.SHEET_ID);
-  const out = ss.getSheetByName('Output 3 – Gemini') || ss.insertSheet('Output 3 – Gemini');
+  const outName = rerun ? 'Output 3 – Gemini rerun' : 'Output 3 – Gemini';
+  const out = ss.getSheetByName(outName) || ss.insertSheet(outName);
   if (out.getLastRow() < 1) out.getRange(1, 1, 1, T_HEAD.length).setValues([T_HEAD]);
   const stats = ss.getSheetByName('Run stats') || ss.insertSheet('Run stats');
   let used = '', tried = [], list = null, usage = {}, t0 = Date.now();
@@ -3012,7 +3022,12 @@ function testGemini_() {
   } else {
     const rows = list.map(x => [pg.page, x.request_time || '', x.post_time || '', x.requested_by || '', x.where || '', x.campaign || '', x.deliverable || '', x.live_link || '', x.status || '', x.why || '']);
     if (rows.length) out.getRange(out.getLastRow() + 1, 1, rows.length, T_HEAD.length).setValues(rows);
-    stats.appendRow(['Output 3 – part ' + (k + 1), 'Gemini ' + used + ' · ' + pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', usage.in + ' in + ' + usage.out + ' out', rows.length, tried.length ? 'busy first: ' + tried.join(', ') : '']);
+    stats.appendRow([(rerun ? 'Output 3 RERUN – part ' : 'Output 3 – part ') + (k + 1), 'Gemini ' + used + ' · ' + pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', usage.in + ' in + ' + usage.out + ' out', rows.length, tried.length ? 'busy first: ' + tried.join(', ') : '']);
+  }
+  if (rerun) {
+    p.setProperty('TEST3_RERUN', 'done'); p.deleteProperty('TEST3_GEM_FAIL');
+    try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini rerun (theindianmemes 1–7 Dec) done – tab "Output 3 – Gemini rerun".' }); } catch (e) {}
+    return;
   }
   p.setProperty('TEST3_GEM_K', String(k + 1));
   p.deleteProperty('TEST3_GEM_FAIL');
