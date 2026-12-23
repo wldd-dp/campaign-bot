@@ -857,7 +857,7 @@ function runWaMedia_() {
       const sh = MEDIA.tab(), n = sh.getLastRow(), rows = n > 1 ? sh.getRange(2, 1, n - 1, 8).getValues().filter(x => x[0] === 'WhatsApp: ' + g) : [];
       const total = rows.length, before = rows.filter(x => x[7]).length;
       updateHistory(String(t.hid), { state: 'running', pct: 50 + Math.round(50 * before / Math.max(total, 1)), detail: 'photos & videos: ' + before + ' of ' + total + ' copied to Drive' });
-      const r = MEDIA.continueWhatsApp(g, t.driveId, t.size, d => updateHistory(String(t.hid), { pct: Math.min(99, 50 + Math.round(50 * (before + d) / Math.max(total, 1))), detail: 'photos & videos: ' + (before + d) + ' of ' + total + ' copied to Drive' }));
+      const r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], d => updateHistory(String(t.hid), { pct: Math.min(99, 50 + Math.round(50 * (before + d) / Math.max(total, 1))), detail: 'photos & videos: ' + (before + d) + ' of ' + total + ' copied to Drive' }));
       const pct = 50 + (r.total ? Math.round(50 * (r.total - r.left) / r.total) : 50);
       const was = (history().find(x => x.id === String(t.hid)) || {}).result || '';
       if (r.left) updateHistory(String(t.hid), { state: 'running', pct: Math.min(pct, 99), detail: 'photos & videos: ' + (r.total - r.left) + ' of ' + r.total + ' copied to Drive' });
@@ -1016,10 +1016,10 @@ var WADRIVE = (function () {
     names.forEach(n => {
       const g = fs.filter(x => x.name.slice(0, 75) === n)[0];
       if (!g) { missing.push(n); return; }
-      let f = exportsIn(g.id)[0], fromDone = false;
-      if (!f) { f = exportsIn(done(g.id))[0]; fromDone = true; }     // nothing new: read the last export again for those dates
-      if (!f) { missing.push(n); return; }
-      files.push({ driveId: f.id, name: f.name, group: g.name, folderId: g.id, fromDone: fromDone }); started.push(g.name);
+      let fs2 = exportsIn(g.id).slice().reverse(), fromDone = false;   // all waiting exports, oldest first
+      if (!fs2.length) { fs2 = exportsIn(done(g.id)).slice(0, 1); fromDone = true; }     // nothing new: read the last export again for those dates
+      if (!fs2.length) { missing.push(n); return; }
+      fs2.forEach(f => files.push({ driveId: f.id, name: f.name, group: g.name, folderId: g.id, fromDone: fromDone })); started.push(g.name);
     });
     if (files.length) {
       const p = PropertiesService.getScriptProperties(), q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
@@ -1153,8 +1153,9 @@ function readWhatsAppFile(f, from, to) {
     allMsgs.forEach(m => { if (aliases[m.from] && !isNum(aliases[m.from])) m.from = aliases[m.from]; });
   }
   // same as Slack: only the part of the window not read yet for this group (+1 day overlap); the rest is skipped
-  const todo = gaps(coverage('WA_' + group).map(iv => [iv[0], iv[1] - 86400]), winStart, winEnd);
-  const msgs = allMsgs.filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
+  // whole chosen period every time (another phone's export can hold messages/photos the earlier one missed);
+  // messages already saved are skipped by their key, so nothing is added twice
+  const msgs = allMsgs.filter(m => m.t >= winStart && m.t <= winEnd);
   const sh = waSheet();
   const last = sh.getLastRow();
   const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []);
@@ -3545,7 +3546,9 @@ var MEDIA = (function () {
     if (src && src.driveId) {     // big export in Drive: copy in the next runs (the chat reading is not slowed down)
       const p = PropertiesService.getScriptProperties(), todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
       const hid = src.hid || (todo[group] && todo[group].hid) || addHistory({ kind: 'WhatsApp', what: group, from: '', to: '', state: 'running', pct: 50 });
-      todo[group] = { driveId: src.driveId, size: src.size, hid: hid };
+      const srcs = ((todo[group] && (todo[group].srcs || (todo[group].driveId ? [{ driveId: todo[group].driveId, size: todo[group].size }] : []))) || []).filter(x => x.driveId !== src.driveId);
+      srcs.push({ driveId: src.driveId, size: src.size });
+      todo[group] = { srcs: srcs, hid: hid };
       p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
       if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWaMedia')) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
       return { total: blobs.length, left: blobs.length };
@@ -3578,10 +3581,10 @@ var MEDIA = (function () {
     return { done: done, left: left, total: total };
   }
   // next run of the copying for one group (Drive export read in pieces – only the files needed are taken out)
-  function continueWhatsApp(group, driveId, size, onProgress) {
-    const z = ZIPR.open(ZIPR.driveRange(driveId), size), by = {};
-    z.entries.forEach(en => { by[en.name.split('/').pop()] = en; });
-    return copyPending(group, name => by[name] ? z.extract(by[name]) : null, name => by[name] && by[name].comp >= 45e6, onProgress);
+  function continueWhatsApp(group, srcs, onProgress) {
+    const by = {};   // file name → its place in one of the group's exports (only the contents lists are read here)
+    srcs.forEach(x => { try { const z = ZIPR.open(ZIPR.driveRange(x.driveId), x.size); z.entries.forEach(en => { by[en.name.split('/').pop()] = { z: z, en: en }; }); } catch (e) {} });
+    return copyPending(group, name => by[name] ? by[name].z.extract(by[name].en) : null, name => by[name] && by[name].en.comp >= 45e6, onProgress);
   }
 
   // the images of a Slack request: the request message's own files + files in its thread that the campaign team approved
