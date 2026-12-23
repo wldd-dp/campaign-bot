@@ -784,6 +784,7 @@ function jobsInfo() {
     const o = { id: e.id, kind: e.kind, what: e.what, from: e.from || '', to: e.to || '', state: e.state, result: e.result || '', finished: fmt(e.finished), started: fmt(e.started) };
     if (e.state === 'running' && e.kind === 'Pages' && bf.hid === e.id && !bf.done) { o.pct = bf.pct || 0; o.detail = 'part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ' · ' + (bf.added || 0) + ' messages so far'; }
     if (e.state === 'running' && e.kind === 'WhatsApp' && wa.hid === e.id) { o.pct = wa.pct || 0; o.detail = wa.detail || ''; }
+    if (e.state === 'running' && e.kind === 'WhatsApp media') { o.pct = e.pct || 0; o.detail = e.detail || 'copying photos and videos to Drive'; }
     if (e.state === 'running' && e.kind === 'WhatsApp upload') {
       // no word from the uploading browser for 10 minutes = the tab was closed; it continues when the same file is picked again
       if (Date.now() - new Date(e.seen || e.started).getTime() > 10 * 60 * 1000) { o.state = 'failed'; o.result = 'upload stopped at ' + (e.pct || 0) + '% (tab closed?) – pick the same file again to continue'; }
@@ -834,6 +835,32 @@ function queueWhatsApp(body) {
 }
 
 function runWhatsApp() { return guard('runWhatsApp', runWhatsApp_); }
+// copying a WhatsApp export's photos/videos to Drive, a few minutes per run until all are copied
+function runWaMedia() { return guard('runWaMedia', runWaMedia_); }
+function runWaMedia_() {
+  RUN_START = Date.now();
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWaMedia') ScriptApp.deleteTrigger(t); });
+  const p = PropertiesService.getScriptProperties();
+  const busy = Number(p.getProperty('WA_RUNNING') || 0);
+  if (busy && Date.now() - busy < 6.5 * 60 * 1000) { ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create(); return; }
+  p.setProperty('WA_RUNNING', String(Date.now()));
+  let todo = {};
+  try {
+    todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
+    const g = Object.keys(todo)[0]; if (!g) return;
+    const t = todo[g];
+    try {
+      const r = MEDIA.continueWhatsApp(g, t.driveId, t.size);
+      const pct = r.total ? Math.round(100 * (r.total - r.left) / r.total) : 100;
+      if (r.left) updateHistory(String(t.hid), { pct: pct, detail: (r.total - r.left) + ' of ' + r.total + ' copied' });
+      else { delete todo[g]; updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: r.total + ' media files in Drive' }); }
+    } catch (e) { delete todo[g]; updateHistory(String(t.hid), { state: 'failed', result: String(e.message || e).slice(0, 120) }); }
+    p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
+  } finally {
+    p.deleteProperty('WA_RUNNING');
+    if (Object.keys(todo).length) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
+  }
+}
 function runWhatsApp_() {
   loadPages();
   RUN_START = Date.now();
@@ -1067,7 +1094,8 @@ function readWhatsAppFile(f, from, to) {
       const txt = z.entries.filter(en => /\.txt$/i.test(en.name))[0];
       if (!txt) throw new Error('no .txt chat inside the zip');
       text = z.extract(txt).getDataAsString('UTF-8');
-      WA_ZIP_MEDIA = z.entries.filter(en => /\.(jpe?g|png|webp|mp4|mov)$/i.test(en.name)).map(en => ({ getName: () => en.name.split('/').pop(), lazy: () => { try { return en.comp < 45e6 && timeLeft() ? z.extract(en).setName(en.name.split('/').pop()) : null; } catch (e) { return null; } } }));
+      WA_ZIP_MEDIA = z.entries.filter(en => new RegExp('\\.(' + WA_MEDIA_EXT + ')$', 'i').test(en.name)).map(en => ({ getName: () => en.name.split('/').pop() }));
+      WA_ZIP_SRC = { driveId: f.driveId, size: size };
     } else text = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?alt=media', { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getContentText('UTF-8');
   } else {
     const res = UrlFetchApp.fetch(f.url, { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true });
@@ -1078,7 +1106,7 @@ function readWhatsAppFile(f, from, to) {
       const txt = parts.filter(b => /\.txt$/i.test(b.getName()))[0];
       if (!txt) throw new Error('no .txt chat inside the zip');
       blob = txt; name = txt.getName();
-      WA_ZIP_MEDIA = parts.filter(b => /\.(jpe?g|png|webp|mp4|mov)$/i.test(b.getName()));   // exported "with media": saved below
+      WA_ZIP_MEDIA = parts.filter(b => new RegExp('\\.(' + WA_MEDIA_EXT + ')$', 'i').test(b.getName()));   // exported "with media": saved below
     }
     text = blob.getDataAsString('UTF-8');
   }
@@ -1131,11 +1159,11 @@ function readWhatsAppFile(f, from, to) {
   let mediaNote = '';
   if (WA_ZIP_MEDIA && WA_ZIP_MEDIA.length) {
     try {
-      const want = {}; msgs.forEach(m => (String(m.text).match(/[\w-]+\.(jpe?g|png|webp|mp4|mov)(?=\s*\(file attached\))/ig) || []).forEach(n => { want[n] = m; }));
-      const saved = MEDIA.saveWhatsAppMedia(group, WA_ZIP_MEDIA.filter(b => want[b.getName()]), want);
-      mediaNote = saved ? saved + ' media files saved' : '';
+      const want = {}; msgs.forEach(m => (String(m.text).match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || []).forEach(n => { want[n] = m; }));
+      const r = MEDIA.saveWhatsAppMedia(group, WA_ZIP_MEDIA.filter(b => want[b.getName()]), want, WA_ZIP_SRC);
+      mediaNote = r.total ? r.total + ' media files' + (r.left ? ' – being copied to Drive, continues by itself' : ' saved') : '';
     } catch (e) { mediaNote = 'media not saved (' + String(e.message || e).slice(0, 80) + ')'; }
-    WA_ZIP_MEDIA = null;
+    WA_ZIP_MEDIA = null; WA_ZIP_SRC = null;
   }
   addCoverage('WA_' + group, winStart, winEnd);
   // replaced while being read (new version of the same file)? → leave it in the folder; the next hourly check reads it again
@@ -1200,7 +1228,8 @@ const IG_CACHE_TAB = 'IG cache';
 // Instagram look-ups stop ~4.5 min into a run (Google stops scripts at 6 min); the rest continue in the next run.
 let RUN_START = Date.now();
 let LINK_NAMES = {};
-let WA_ZIP_MEDIA = null;   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
+const WA_MEDIA_EXT = 'jpe?g|png|webp|gif|heic|mp4|mov|3gp|m4v|webm|pdf';   // photos, videos, GIFs and PDFs from a WhatsApp export
+let WA_ZIP_MEDIA = null, WA_ZIP_SRC = null;   // images / videos inside an uploaded WhatsApp zip (export with media)   // campaign name per Instagram code, from insight requests ("Campaign name – X Post link – …")
 let LINKS_LEFT = 0;   // Instagram links still to check after this run
 function timeLeft() { return Date.now() - RUN_START < 270 * 1000; }
 
@@ -3481,20 +3510,56 @@ var MEDIA = (function () {
   function stamp() { return "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); }
 
   // WhatsApp zip "with media": keep the window's files in Drive (text is read later, only when needed)
-  function saveWhatsAppMedia(group, blobs, byName) {
-    if (!blobs.length) return 0;
-    const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), have = known(), add = [];
-    let n = 0;
-    blobs.slice(0, 300).forEach(b => {
-      if (!timeLeft()) return;
+  // No limit on how many: every file of the window is listed in the Media text tab first (Drive link empty = still to
+  // copy), then copied – here for an export read in one piece, and for a Drive export in the next runs, a minute apart.
+  function saveWhatsAppMedia(group, blobs, byName, src) {
+    if (!blobs.length) return { total: 0, left: 0 };
+    const sh = tab(), have = known(), add = [];
+    blobs.forEach(b => {
       const m = byName[b.getName()], key = WA.keyOf(m);
-      if (have[key + '|' + b.getName()] || find(b.getName(), dir)) return;
-      const blob = b.lazy ? b.lazy() : b; if (!blob) return;
-      const f = upload(blob, b.getName(), dir); n++;
-      add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', f.webViewLink || '', '']);
+      if (have[key + '|' + b.getName()]) return;
+      add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', '', '']);
     });
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
-    return n;
+    if (src && src.driveId) {     // big export in Drive: copy in the next runs (the chat reading is not slowed down)
+      const p = PropertiesService.getScriptProperties(), todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
+      const hid = (todo[group] && todo[group].hid) || addHistory({ kind: 'WhatsApp media', what: group, from: '', to: '', state: 'running', pct: 0 });
+      todo[group] = { driveId: src.driveId, size: src.size, hid: hid };
+      p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
+      if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWaMedia')) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
+      return { total: blobs.length, left: blobs.length };
+    }
+    const byN = {}; blobs.forEach(b => { byN[b.getName()] = b; });
+    const r = copyPending(group, name => byN[name] || null);
+    return { total: blobs.length, left: r.left };
+  }
+  // copy the listed files of a group that have no Drive link yet; getBlob(name) → the file, or null if it is not there
+  function copyPending(group, getBlob, tooBig) {
+    const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), n = sh.getLastRow();
+    if (n < 2) return { done: 0, left: 0, total: 0 };
+    const rows = sh.getRange(2, 1, n - 1, MEDIA_HEADERS.length).getValues();
+    let done = 0, left = 0, total = 0;
+    rows.forEach((r, i) => {
+      if (r[0] !== 'WhatsApp: ' + group) return;
+      total++;
+      if (r[7]) return;
+      if (!timeLeft()) { left++; return; }
+      let link = '';
+      try {
+        const old = find(r[4], dir);
+        if (old) link = old.webViewLink || 'saved';
+        else if (tooBig && tooBig(r[4])) link = 'not copied – bigger than 45 MB (Google limit)';
+        else { const b = getBlob(r[4]); link = b ? (upload(b.setName(r[4]), r[4], dir).webViewLink || 'saved') : 'not in this export'; }
+      } catch (e) { link = 'could not copy (' + String(e.message || e).slice(0, 60) + ')'; }
+      sh.getRange(i + 2, 8).setValue(link); done++;
+    });
+    return { done: done, left: left, total: total };
+  }
+  // next run of the copying for one group (Drive export read in pieces – only the files needed are taken out)
+  function continueWhatsApp(group, driveId, size) {
+    const z = ZIPR.open(ZIPR.driveRange(driveId), size), by = {};
+    z.entries.forEach(en => { by[en.name.split('/').pop()] = en; });
+    return copyPending(group, name => by[name] ? z.extract(by[name]) : null, name => by[name] && by[name].comp >= 45e6);
   }
 
   // the images of a Slack request: the request message's own files + files in its thread that the campaign team approved
@@ -3517,7 +3582,7 @@ var MEDIA = (function () {
     return out.slice(0, 6);
   }
   function waImages(o) {
-    const names = String(o.text || '').match(/[\w-]+\.(jpe?g|png|webp|mp4|mov)(?=\s*\(file attached\))/ig) || [];
+    const names = String(o.text || '').match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || [];
     if (!names.length || !o.group) return [];
     const dir = folder('Campaign bot media/WhatsApp/' + String(o.group).replace(/[\/\\]/g, '-'));
     return names.slice(0, 6).map(n => { const f = find(n, dir); return f ? { drive: f, name: n, mime: f.mimeType, final: true, key: o.key } : null; }).filter(Boolean);
@@ -3576,7 +3641,7 @@ var MEDIA = (function () {
     } catch (e) {}
     return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '' };
   }
-  return { saveWhatsAppMedia: saveWhatsAppMedia, requestText: requestText, postText: postText, known: known, tab: tab, saveImages: saveImages, cleanup: cleanup };
+  return { saveWhatsAppMedia: saveWhatsAppMedia, continueWhatsApp: continueWhatsApp, requestText: requestText, postText: postText, known: known, tab: tab, saveImages: saveImages, cleanup: cleanup };
 })();
 
 let SLACK_ROWS_BY_TS = {};
