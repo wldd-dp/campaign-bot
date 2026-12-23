@@ -1036,7 +1036,8 @@ function readWhatsAppFile(f, from, to) {
     if (learned) { PropertiesService.getScriptProperties().setProperty('WA_ALIASES', JSON.stringify(aliases)); Object.assign(WA_NAMES, aliases); }
     allMsgs.forEach(m => { if (aliases[m.from] && !isNum(aliases[m.from])) m.from = aliases[m.from]; });
   }
-  const todo = [[winStart, winEnd]];
+  // same as Slack: only the part of the window not read yet for this group (+1 day overlap); the rest is skipped
+  const todo = gaps(coverage('WA_' + group).map(iv => [iv[0], iv[1] - 86400]), winStart, winEnd);
   const msgs = allMsgs.filter(m => todo.some(g => m.t >= g[0] && m.t <= g[1]));
   const sh = waSheet();
   const last = sh.getLastRow();
