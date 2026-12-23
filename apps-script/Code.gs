@@ -853,7 +853,11 @@ function runWaMedia_() {
     const g = Object.keys(todo)[0]; if (!g) return;
     const t = todo[g];
     try {
-      const r = MEDIA.continueWhatsApp(g, t.driveId, t.size);
+      // copied so far (all runs) → % while this run is still going
+      const sh = MEDIA.tab(), n = sh.getLastRow(), rows = n > 1 ? sh.getRange(2, 1, n - 1, 8).getValues().filter(x => x[0] === 'WhatsApp: ' + g) : [];
+      const total = rows.length, before = rows.filter(x => x[7]).length;
+      updateHistory(String(t.hid), { state: 'running', pct: 50 + Math.round(50 * before / Math.max(total, 1)), detail: 'photos & videos: ' + before + ' of ' + total + ' copied to Drive' });
+      const r = MEDIA.continueWhatsApp(g, t.driveId, t.size, d => updateHistory(String(t.hid), { pct: Math.min(99, 50 + Math.round(50 * (before + d) / Math.max(total, 1))), detail: 'photos & videos: ' + (before + d) + ' of ' + total + ' copied to Drive' }));
       const pct = 50 + (r.total ? Math.round(50 * (r.total - r.left) / r.total) : 50);
       const was = (history().find(x => x.id === String(t.hid)) || {}).result || '';
       if (r.left) updateHistory(String(t.hid), { state: 'running', pct: Math.min(pct, 99), detail: 'photos & videos: ' + (r.total - r.left) + ' of ' + r.total + ' copied to Drive' });
@@ -3549,7 +3553,7 @@ var MEDIA = (function () {
     return { total: blobs.length, left: r.left };
   }
   // copy the listed files of a group that have no Drive link yet; getBlob(name) → the file, or null if it is not there
-  function copyPending(group, getBlob, tooBig) {
+  function copyPending(group, getBlob, tooBig, onProgress) {
     const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), n = sh.getLastRow();
     if (n < 2) return { done: 0, left: 0, total: 0 };
     const rows = sh.getRange(2, 1, n - 1, MEDIA_HEADERS.length).getValues();
@@ -3567,14 +3571,15 @@ var MEDIA = (function () {
         else { const b = getBlob(r[4]); link = b ? (upload(b.setName(r[4]), r[4], dir).webViewLink || 'saved') : 'not in this export'; }
       } catch (e) { link = 'could not copy (' + String(e.message || e).slice(0, 60) + ')'; }
       sh.getRange(i + 2, 8).setValue(link); done++;
+      if (onProgress && done % 3 === 0) try { onProgress(done); } catch (e) {}   // the website's % moves while copying
     });
     return { done: done, left: left, total: total };
   }
   // next run of the copying for one group (Drive export read in pieces – only the files needed are taken out)
-  function continueWhatsApp(group, driveId, size) {
+  function continueWhatsApp(group, driveId, size, onProgress) {
     const z = ZIPR.open(ZIPR.driveRange(driveId), size), by = {};
     z.entries.forEach(en => { by[en.name.split('/').pop()] = en; });
-    return copyPending(group, name => by[name] ? z.extract(by[name]) : null, name => by[name] && by[name].comp >= 45e6);
+    return copyPending(group, name => by[name] ? z.extract(by[name]) : null, name => by[name] && by[name].comp >= 45e6, onProgress);
   }
 
   // the images of a Slack request: the request message's own files + files in its thread that the campaign team approved
