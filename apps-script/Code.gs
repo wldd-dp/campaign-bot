@@ -768,11 +768,16 @@ function startNextQueued() {
 // ---------- backfill history (what "status" shows: the last 5) ----------
 function history() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('HISTORY') || '[]'); }
 function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-12))); }
+function withLock_(fn) {
+  const l = LockService.getScriptLock(), had = l.hasLock();
+  if (!had) l.waitLock(20000);
+  try { return fn(); } finally { if (!had) l.releaseLock(); }
+}
 function addHistory(e) {
-  const h = history(); e.id = String(Date.now()); e.started = new Date().toISOString(); h.push(e); saveHistory(h); return e.id;
+  return withLock_(() => { const h = history(); e.id = String(Date.now()) + String(Math.floor(Math.random() * 10)); e.started = new Date().toISOString(); h.push(e); saveHistory(h); return e.id; });
 }
 function updateHistory(id, patch) {
-  const h = history(); const e = h.find(x => x.id === id); if (!e) return; Object.assign(e, patch); saveHistory(h);
+  withLock_(() => { const h = history(); const e = h.find(x => x.id === id); if (!e) return; Object.assign(e, patch); saveHistory(h); });
 }
 // Jobs for the website's live view: newest first, with % for the running one and the place in line for waiting ones.
 function jobsInfo() {
@@ -839,13 +844,99 @@ function queueWhatsApp(body) {
 
 function runWhatsApp() { return guard('runWhatsApp', runWhatsApp_); }
 // copying a WhatsApp export's photos/videos to Drive, a few minutes per run until all are copied
+// Removes everything the bot has for one WhatsApp group: its rows in the WhatsApp log and Media text tab, what it
+// remembers (dates read, waiting work), its uploaded exports (folder + Done) and its saved photos/previews/videos.
+// The group's folder itself stays, so the group still shows on the website. Run only on the user's request.
+function clearWhatsAppGroup_(group) {
+  const p = PropertiesService.getScriptProperties();
+  withLock_(() => {
+    const todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}'); delete todo[group]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
+    p.setProperty('WA_QUEUE', JSON.stringify(JSON.parse(p.getProperty('WA_QUEUE') || '[]').filter(j => !(j.files || []).some(f => f.group === group))));
+    p.deleteProperty('COVER_WA_' + group); p.deleteProperty('LAST_BF_WA_' + group); p.deleteProperty('WA_EXPORT_START');
+    saveHistory(history().filter(e => !(/^WhatsApp/.test(e.kind) && String(e.what || '').indexOf(group) >= 0)));
+  });
+  if (!Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length)
+    ScriptApp.getProjectTriggers().forEach(t => { if (/^runWaMedia/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+  // sheet rows, bottom up so the row numbers stay right
+  const delRows = (sh, col, val) => {
+    const n = sh.getLastRow(); if (n < 2) return 0;
+    const v = sh.getRange(2, col, n - 1, 1).getValues(); let k = 0;
+    for (let i = v.length - 1; i >= 0; i--) { if (String(v[i][0]) !== val) continue; let j = i; while (j - 1 >= 0 && String(v[j - 1][0]) === val) j--; sh.deleteRows(j + 2, i - j + 1); k += i - j + 1; i = j; }
+    return k;
+  };
+  const a = withLock_(() => delRows(waSheet(), 3, group)), b = withLock_(() => delRows(MEDIA.tab(), 1, 'WhatsApp: ' + group));
+  // Drive: the uploaded exports and the saved photos of this group
+  const tok = ScriptApp.getOAuthToken(), H = { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
+  const list = q => JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=1000', H).getContentText()).files || [];
+  const del = id => UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id, Object.assign({ method: 'delete' }, H));
+  let c = 0;
+  const gf = list("'" + WA_DRIVE_ROOT + "' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '" + group.replace(/'/g, "\\'") + "' and trashed = false")[0];
+  if (gf) list("'" + gf.id + "' in parents and trashed = false").forEach(f => {
+    if (f.mimeType === 'application/vnd.google-apps.folder') { if (f.name === 'Done') list("'" + f.id + "' in parents and trashed = false").forEach(x => { del(x.id); c++; }); }
+    else { del(f.id); c++; }
+  });
+  // Drive "Campaign bot media/WhatsApp/<group>" (photos, previews, videos of this group)
+  let m = 0, parent = 'root';
+  ['Campaign bot media', 'WhatsApp', group.replace(/[\/\\]/g, '-')].every(name => {
+    const f = list("'" + parent + "' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '" + name.replace(/'/g, "\\'") + "' and trashed = false")[0];
+    if (!f) { parent = ''; return false; } parent = f.id; return true;
+  });
+  if (parent && parent !== 'root') list("'" + parent + "' in parents and trashed = false").forEach(x => { del(x.id); m++; });
+  Logger.log('Cleared ' + group + ': ' + a + ' chat rows, ' + b + ' media rows, ' + c + ' export files, ' + m + ' saved photos/videos');
+  return { chat: a, media: b, exports: c, photos: m };
+}
 function runWaMedia() { return guard('runWaMedia', runWaMedia_); }
-function runWaMedia_() {
+// photos of an export are read by WA_WORKERS runs at the same time; each takes its own fixed share (row 1, 5, 9… / 2, 6, 10…)
+const WA_WORKERS = 4;
+function runWaMediaW0() { return guard('runWaMedia', () => waMediaWorker_(0)); }
+function runWaMediaW1() { return guard('runWaMedia', () => waMediaWorker_(1)); }
+function runWaMediaW2() { return guard('runWaMedia', () => waMediaWorker_(2)); }
+function runWaMediaW3() { return guard('runWaMedia', () => waMediaWorker_(3)); }
+function waMediaCounts_(g) {
+  const sh = MEDIA.tab(), n = sh.getLastRow(), rows = n > 1 ? sh.getRange(2, 1, n - 1, 8).getValues().filter(x => x[0] === 'WhatsApp: ' + g) : [];
+  return { total: rows.length, done: rows.filter(x => x[7]).length };
+}
+function waMediaWorker_(i) {
   RUN_START = Date.now();
+  const me = 'runWaMediaW' + i;
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === me) ScriptApp.deleteTrigger(t); });
+  const p = PropertiesService.getScriptProperties();
+  const todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}'), g = Object.keys(todo)[0];
+  if (!g) return;
+  const t = todo[g], hid = String(t.hid);
+  let lastTold = 0;
+  const tell = () => { if (Date.now() - lastTold < 15000) return; lastTold = Date.now(); const c = waMediaCounts_(g);
+    updateHistory(hid, { state: 'running', pct: Math.min(99, 50 + Math.round(50 * c.done / Math.max(c.total, 1))), detail: 'photos & videos: ' + c.done + ' of ' + c.total + ' read (' + WA_WORKERS + ' at once)' }); };
+  let r;
+  try { r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], tell, { i: i, n: WA_WORKERS }); }
+  catch (e) { Logger.log(me + ': ' + e); r = { left: 1 }; }
+  if (r.left) { ScriptApp.newTrigger(me).timeBased().after(10 * 1000).create(); tell(); return; }
+  // my share is done – the last one to finish closes the job
+  withLock_(() => {
+    const now = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
+    if (!now[g]) return;
+    const c = waMediaCounts_(g);
+    if (c.done < c.total) return;   // others still working
+    delete now[g]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(now));
+    const was = (history().find(x => x.id === hid) || {}).result || '';
+    updateHistory(hid, { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + c.total + ' photos/videos read' });
+    try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); }
+    if (Object.keys(now).length) ScriptApp.newTrigger('runWaMedia').timeBased().after(10 * 1000).create();   // next group
+  });
+}
+function runWaMedia_() {
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWaMedia') ScriptApp.deleteTrigger(t); });
   const p = PropertiesService.getScriptProperties();
+  if (!Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length) return;
+  const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+  for (let i = 0; i < WA_WORKERS; i++) if (have.indexOf('runWaMediaW' + i) < 0) ScriptApp.newTrigger('runWaMediaW' + i).timeBased().after((5 + i * 3) * 1000).create();
+}
+// (before 24 Dec: one run did all photos – kept only for reference, not used)
+function runWaMediaSingle_() {
+  RUN_START = Date.now();
+  const p = PropertiesService.getScriptProperties();
   const busy = Number(p.getProperty('WA_RUNNING') || 0);
-  if (busy && Date.now() - busy < 6.5 * 60 * 1000) { ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create(); return; }
+  if (busy && Date.now() - busy < 6.5 * 60 * 1000) return;
   p.setProperty('WA_RUNNING', String(Date.now()));
   let todo = {};
   try {
@@ -867,7 +958,6 @@ function runWaMedia_() {
     p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
   } finally {
     p.deleteProperty('WA_RUNNING');
-    if (Object.keys(todo).length) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
   }
 }
 function runWhatsApp_() {
@@ -3262,6 +3352,8 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
   // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
+  // one-time (user, 24 Dec): clear The Indian Memes Internal so it can be uploaded and backfilled again as a clean test
+  if (p.getProperty('WA_TIM_RESET') !== '1') { try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); } p.setProperty('WA_TIM_RESET', '1'); }
   if (p.getProperty('LOG_WIPE_RESET') !== '1') {
     Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_|LAST_BF_)/.test(k) || k === 'HISTORY' || k === 'WA_STATUS') p.deleteProperty(k); });
     p.setProperty('LOG_WIPE_RESET', '1');
@@ -3272,7 +3364,7 @@ function testHook_() {
   try {
     const trig = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
-    if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && trig.indexOf('runWaMedia') < 0) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
+    if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && !trig.some(h => /^runWaMedia/.test(h))) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
   } catch (e) { Logger.log('restart waiting work: ' + e); }
   // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
   if (PRODUCTION_PAUSED) try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
@@ -5683,7 +5775,7 @@ var MEDIA = (function () {
       srcs.push({ driveId: src.driveId, size: src.size });
       todo[group] = { srcs: srcs, hid: hid };
       p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
-      if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWaMedia')) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
+      if (!ScriptApp.getProjectTriggers().some(t => /^runWaMedia/.test(t.getHandlerFunction()))) ScriptApp.newTrigger('runWaMedia').timeBased().after(10 * 1000).create();
       return { total: blobs.length, left: blobs.length };
     }
     const byN = {}; blobs.forEach(b => { byN[b.getName()] = b; });
@@ -5691,13 +5783,28 @@ var MEDIA = (function () {
     return { total: blobs.length, left: r.left };
   }
   // copy the listed files of a group that have no Drive link yet; getBlob(name) → the file, or null if it is not there
-  function copyPending(group, getBlob, tooBig, onProgress) {
+  // write a row's result only if that row is still the same file (rows can move: deleted, sorted…); else find it again
+  function writeRow(sh, i, r, vals) {
+    const cur = sh.getRange(i + 2, 1, 1, 5).getValues()[0];
+    let row = i + 2;
+    if (cur[0] !== r[0] || cur[1] !== r[1] || cur[4] !== r[4]) {
+      const n = sh.getLastRow(); row = 0;
+      if (n > 1) sh.getRange(2, 1, n - 1, 5).getValues().some((x, j) => { if (x[0] === r[0] && x[1] === r[1] && x[4] === r[4]) { row = j + 2; return true; } return false; });
+      if (!row) return false;   // the row is gone (e.g. the group was cleared) – nothing written
+    }
+    sh.getRange(row, 7, 1, 4).setValues([vals]);
+    return true;
+  }
+  // slice { i, n }: only this run's share of the group's files (several runs work at the same time)
+  function copyPending(group, getBlob, tooBig, onProgress, slice) {
     const dir = folder('Campaign bot media/WhatsApp/' + group.replace(/[\/\\]/g, '-')), sh = tab(), n = sh.getLastRow();
     if (n < 2) return { done: 0, left: 0, total: 0 };
     const rows = sh.getRange(2, 1, n - 1, MEDIA_HEADERS.length).getValues();
-    let done = 0, left = 0, total = 0;
+    let done = 0, left = 0, total = 0, j = -1;
     rows.forEach((r, i) => {
       if (r[0] !== 'WhatsApp: ' + group) return;
+      j++;
+      if (slice && j % slice.n !== slice.i) return;
       total++;
       if (r[7]) return;
       if (!timeLeft()) { left++; return; }
@@ -5713,17 +5820,22 @@ var MEDIA = (function () {
           else if (isVideo) link = upload(b.setName(r[4]), r[4], dir).webViewLink || 'saved';   // video: kept 30 days (its cover is read when needed)
           else { const x = processImage(b, r[4], dir); text = x.text || NO_TEXT; fp = x.fp; link = x.link || 'text read – photo not kept'; }
         }
-      } catch (e) { link = 'could not copy (' + String(e.message || e).slice(0, 60) + ')'; }
-      sh.getRange(i + 2, 7, 1, 4).setValues([[text, link, text !== r[6] ? stamp() : r[8], fp]]); done++;
+      } catch (e) {
+        // Google said "too busy" or similar: try again in a later run (3 tries), then give up on this file
+        const tries = (/^try (\d)/.exec(String(r[8])) || [0, 0])[1] * 1 + 1;
+        if (tries < 3) { writeRow(sh, i, r, [r[6], '', 'try ' + tries + ' – ' + String(e.message || e).slice(0, 40), r[9] || '']); left++; return; }
+        link = 'could not copy (' + String(e.message || e).slice(0, 60) + ')';
+      }
+      writeRow(sh, i, r, [text, link, text !== r[6] ? stamp() : r[8], fp]); done++;
       if (onProgress && done % 3 === 0) try { onProgress(done); } catch (e) {}   // the website's % moves while copying
     });
     return { done: done, left: left, total: total };
   }
   // next run of the copying for one group (Drive export read in pieces – only the files needed are taken out)
-  function continueWhatsApp(group, srcs, onProgress) {
+  function continueWhatsApp(group, srcs, onProgress, slice) {
     const by = {};   // file name → its place in one of the group's exports (only the contents lists are read here)
     srcs.forEach(x => { try { const z = ZIPR.open(ZIPR.driveRange(x.driveId), x.size); z.entries.forEach(en => { by[en.name.split('/').pop()] = { z: z, en: en }; }); } catch (e) {} });
-    return copyPending(group, name => by[name] ? by[name].z.extract(by[name].en) : null, name => by[name] && by[name].en.comp >= 45e6, onProgress);
+    return copyPending(group, name => by[name] ? by[name].z.extract(by[name].en) : null, name => by[name] && by[name].en.comp >= 45e6, onProgress, slice);
   }
 
   // the images of a Slack request: the request message's own files + files in its thread that the campaign team approved
