@@ -46,6 +46,10 @@ async function handleControl(request, env, ctx) {
   const send = (o, st) => new Response(JSON.stringify(o), { status: st || 200, headers: cors });
   if (request.method === "OPTIONS") return new Response("", { headers: cors });
   try {
+    if (request.method === "GET" && new URL(request.url).searchParams.get("jobs")) {   // live view: only the job list (fast)
+      const r = await sendToSheet(env, { action: "jobs" });
+      return send({ ok: !!(r && r.ok), jobs: (r && r.jobs) || [] });
+    }
     if (request.method === "GET") {
       const list = await botPages(env);
       const [st, wa] = await Promise.all([sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) }), sendToSheet(env, { action: "waGroups" })]);
@@ -63,7 +67,7 @@ async function handleControl(request, env, ctx) {
     }
     if (b.kind === "waUploaded") {
       const r = await sendToSheet(env, { action: "waUploaded", group: String(b.group || "").slice(0, 80) });
-      return send(r && r.ok ? { ok: true, message: "Uploaded. Reading " + ((r.started || []).join(", ") || b.group) + " now – the status below updates when it is done." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+      return send(r && r.ok ? { ok: true, hids: r.hid ? [r.hid] : [], message: "Uploaded. Reading " + ((r.started || []).join(", ") || b.group) + " now – progress shows below." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
     const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value, text: { text: value } })) } } });
@@ -72,9 +76,9 @@ async function handleControl(request, env, ctx) {
       const list = await botPages(env), known = list.map(([, id]) => id);
       const ids = (b.ids || []).filter((id) => known.includes(id));
       if (!ids.length) return send({ ok: false, error: "Tick at least one page." });
-      const out = [];
-      for (const [a, z] of pick.ranges) { const r = await sendToSheet(env, { action: "startBackfill", from: a, to: z, channels: ids, notify: "" }); out.push(`${dmyOf(a)} to ${dmyOf(z)}: ` + backfillMsg(r, dmyOf(a), "Refresh this panel to see progress.")); }
-      return send({ ok: true, message: out.join("\n") });
+      const out = [], hids = [];
+      for (const [a, z] of pick.ranges) { const r = await sendToSheet(env, { action: "startBackfill", from: a, to: z, channels: ids, notify: "" }); if (r && r.hid) hids.push(r.hid); out.push(`${dmyOf(a)} to ${dmyOf(z)}: ` + backfillMsg(r, dmyOf(a), "Progress shows below.")); }
+      return send({ ok: true, message: out.join("\n"), hids });
     }
     if (b.kind === "whatsapp") {
       const groups = (b.groups || []).map(String).slice(0, 10);
@@ -82,7 +86,7 @@ async function handleControl(request, env, ctx) {
       const from = pick.ranges[0][0], to = pick.ranges[pick.ranges.length - 1][1];
       const r = await sendToSheet(env, { action: "waDrive", groups, from, to, user: "", channel: "" });
       if (!r || !r.ok) return send({ ok: false, error: (r && r.error) || "the sheet did not answer" });
-      return send({ ok: true, message: `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).` + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
+      return send({ ok: true, hids: r.hid ? [r.hid] : [], message: `Started reading ${(r.started || []).join(", ") || "nothing"} (+ the 20 days before).` + ((r.missing || []).length ? ` No export in Drive for: ${r.missing.join(", ")}.` : "") });
     }
     return send({ ok: false, error: "unknown" }, 400);
   } catch (e) { return send({ ok: false, error: String(e && e.message || e).slice(0, 200) }, 500); }
