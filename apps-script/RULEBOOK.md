@@ -181,7 +181,7 @@ After step A, take every **request with no link** and every **link with no reque
 
 If two requests could fit, or anything does not match, **do not pair**. Leave the request as Pending, give the link its own row, and mark both “To check” so Claude decides. A wrong pair is worse than an unpaired one.
 
-**Step C — the media check (only when unsure).** When a live link still has no request it surely belongs to, compare what the request showed with what went live:
+**Step C — the OCR check (every time you are not 100% sure).** 100% sure means only: the link is in the request’s own thread; or the post’s hashtag or portal name matches the request; or (Slack) the link came in the same conversation flow within a day. Everything else gets the OCR check – the tracker and Claude alike – for example a slot asked two days before and the draft sent later, an ask without a page name, the only open request of the page, brand words only, or WhatsApp with several talks going on. The check can confirm the link, move it to the right request, or leave it “To check”. Compare what the request showed with what went live:
 
 - **The request’s side:** the text in the request’s images. The **final creative** is the image the campaign team approved (“approved”, “gtg”, “good to go”, “take this live”, “go ahead”); the request message’s own image counts too. A video counts by its thumbnail.
 - **The live post’s side:** the post caption, **each slide’s own caption** (Instagram allows one per slide), and the **text on every slide** (the campaign slide is often slide 5, 6 or 10).
