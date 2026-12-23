@@ -2062,8 +2062,24 @@ function markSmartDirty() {
   ScriptApp.newTrigger('runSmart').timeBased().after(wait).create();
 }
 
+// (user, 24 Dec) the Smart tracker never runs while a backfill is waiting or running – Slack pages or WhatsApp (chat or
+// photos). Live logging of new messages goes on as usual; the tracker runs a few minutes after the backfills are done.
+function backfillBusy_() {
+  const p = PropertiesService.getScriptProperties();
+  const bf = JSON.parse(p.getProperty('BACKFILL') || '{}');
+  if (bf.chans && !bf.done && Date.now() - new Date(bf.updated || bf.started).getTime() < 30 * 60 * 1000) return 'Instagram pages backfill';
+  if (JSON.parse(p.getProperty('BF_QUEUE') || '[]').length) return 'Instagram pages backfill waiting';
+  if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length) return 'WhatsApp backfill';
+  if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length) return 'WhatsApp photos';
+  const r = Number(p.getProperty('WA_RUNNING') || 0); if (r && Date.now() - r < 6.5 * 60 * 1000) return 'WhatsApp backfill';
+  return '';
+}
 function runSmart() { return guard('runSmart', runSmart_); }
 function runSmart_() {
+  const busy = backfillBusy_();
+  if (busy) { Logger.log('Smart tracker waits: ' + busy + ' still running');
+    ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
+    ScriptApp.newTrigger('runSmart').timeBased().after(5 * 60 * 1000).create(); return; }
   try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
   PropertiesService.getScriptProperties().deleteProperty('SMART_DIRTY_SINCE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
@@ -3407,6 +3423,14 @@ function testHook_() {
   }
   // one-time (user, 24 Dec 01:48): clear The Indian Memes Internal again (WhatsApp only) – after the stop above.
   // Only until 02:45 IST, so it can never wipe a later upload if the update comes late.
+  if (p.getProperty('STOP_0341') !== '1') {
+    try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 22, 15)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
+    p.setProperty('STOP_0341', '1');
+  }
+  if (p.getProperty('WA_TIM_RESET3') !== '1') {
+    if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
+    p.setProperty('WA_TIM_RESET3', '1');
+  }
   if (p.getProperty('WA_TIM_RESET2') !== '1') {
     if (Date.now() < Date.UTC(2026, 11, 23, 21, 15)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
     p.setProperty('WA_TIM_RESET2', '1');
@@ -3534,6 +3558,8 @@ function testOutput1Next() {
 }
 function testOutput1Step_() {
   const p = PropertiesService.getScriptProperties();
+  const busy = backfillBusy_();
+  if (busy) { Logger.log('Test Output 1 waits: ' + busy + ' still running'); ScriptApp.newTrigger('testOutput1Next').timeBased().after(3 * 60 * 1000).create(); return; }
   MEDIA_LEFT = 0; testOutput1_();
   p.setProperty('TEST_MEDIA_LEFT', String(MEDIA_LEFT));
   if (MEDIA_LEFT > 0) ScriptApp.newTrigger('testOutput1Next').timeBased().after(2 * 60 * 1000).create();
