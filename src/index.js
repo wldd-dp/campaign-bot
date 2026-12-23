@@ -63,11 +63,15 @@ async function handleControl(request, env, ctx) {
     // website upload of a WhatsApp export: open a Drive upload slot / tell the bot the upload is done
     if (b.kind === "waUploadStart") {
       const r = await sendToSheet(env, { action: "waUploadStart", group: String(b.group || "").slice(0, 80), fileName: String(b.fileName || "").slice(0, 200), size: Number(b.size) || 0, mime: String(b.mime || "").slice(0, 80) });
-      return send(r && r.ok ? { ok: true, uploadUrl: r.uploadUrl, group: r.group, newFolder: r.newFolder } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+      return send(r && r.ok ? { ok: true, uploadUrl: r.uploadUrl, group: r.group, newFolder: r.newFolder, hid: r.hid || "" } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     if (b.kind === "waUploaded") {
-      const r = await sendToSheet(env, { action: "waUploaded", group: String(b.group || "").slice(0, 80) });
+      const r = await sendToSheet(env, { action: "waUploaded", group: String(b.group || "").slice(0, 80), hid: String(b.hid || "").slice(0, 40) });
       return send(r && r.ok ? { ok: true, hids: r.hid ? [r.hid] : [], message: "Uploaded. Reading " + ((r.started || []).join(", ") || b.group) + " now – progress shows below." } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    if (b.kind === "waUploadProgress") {
+      const r = await sendToSheet(env, { action: "waUploadProgress", hid: String(b.hid || "").slice(0, 40), pct: Number(b.pct) || 0, failed: !!b.failed });
+      return send({ ok: !!(r && r.ok) });
     }
     const months = (b.months || []).filter((v) => /^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d$/.test(v)).slice(0, 3);
     const pick = pickedRanges({ months: { months: { selected_options: months.map((value) => ({ value, text: { text: value } })) } } });

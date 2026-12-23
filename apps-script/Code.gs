@@ -118,7 +118,8 @@ function doPost_(e) {
   if (body.action === 'jobs') return out({ ok: true, jobs: jobsInfo() });
   if (body.action === 'waGroups') return out({ ok: true, groups: WADRIVE.groups() });
   if (body.action === 'waUploadStart') return out(WADRIVE.uploadStart(body.group, body.fileName, body.size, body.mime));
-  if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group));
+  if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group, body.hid));
+  if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || ''));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
@@ -783,6 +784,11 @@ function jobsInfo() {
     const o = { id: e.id, kind: e.kind, what: e.what, from: e.from || '', to: e.to || '', state: e.state, result: e.result || '', finished: fmt(e.finished), started: fmt(e.started) };
     if (e.state === 'running' && e.kind === 'Pages' && bf.hid === e.id && !bf.done) { o.pct = bf.pct || 0; o.detail = 'part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ' · ' + (bf.added || 0) + ' messages so far'; }
     if (e.state === 'running' && e.kind === 'WhatsApp' && wa.hid === e.id) { o.pct = wa.pct || 0; o.detail = wa.detail || ''; }
+    if (e.state === 'running' && e.kind === 'WhatsApp upload') {
+      // no word from the uploading browser for 10 minutes = the tab was closed; it continues when the same file is picked again
+      if (Date.now() - new Date(e.seen || e.started).getTime() > 10 * 60 * 1000) { o.state = 'failed'; o.result = 'upload stopped at ' + (e.pct || 0) + '% (tab closed?) – pick the same file again to continue'; }
+      else { o.pct = e.pct || 0; o.detail = 'uploading from a browser'; }
+    }
     if (e.state === 'queued') { const i = (e.kind === 'Pages' ? bq : wq).indexOf(e.id); o.place = i >= 0 ? i + 1 : 1; }
     return o;
   });
@@ -833,8 +839,21 @@ function runWhatsApp_() {
   RUN_START = Date.now();
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
   const p = PropertiesService.getScriptProperties();
-  const q = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
-  p.deleteProperty('WA_QUEUE');
+  // one WhatsApp job at a time: if another run is still busy, wait in line and try again in a minute
+  const busy = Number(p.getProperty('WA_RUNNING') || 0);
+  if (busy && Date.now() - busy < 6.5 * 60 * 1000) { ScriptApp.newTrigger('runWhatsApp').timeBased().after(60 * 1000).create(); return; }
+  p.setProperty('WA_RUNNING', String(Date.now()));
+  try { runWhatsAppJobs_(p); } finally {
+    p.deleteProperty('WA_RUNNING');
+    if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp'))
+      ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();   // the next one in line
+  }
+}
+function runWhatsAppJobs_(p) {
+  const all = JSON.parse(p.getProperty('WA_QUEUE') || '[]');
+  if (!all.length) return;
+  const q = [all.shift()];
+  p.setProperty('WA_QUEUE', JSON.stringify(all));
   q.forEach(job => {
     const nm = job.files.map(f => f.name.replace(/\.(zip|txt)$/i, '').replace(/^WhatsApp Chat (with|-)\s*/i, '')).join(', ');
     setWaStatus('reading ' + nm);
@@ -1013,10 +1032,18 @@ var WADRIVE = (function () {
       payload: JSON.stringify({ name: fileName, parents: [f.id] }) });
     const loc = r.getHeaders()['Location'] || r.getHeaders()['location'];
     if (r.getResponseCode() !== 200 || !loc) return { ok: false, error: 'Drive did not open an upload (' + r.getResponseCode() + ')' };
-    return { ok: true, uploadUrl: loc, group: f.name, newFolder: f.made };
+    const hid = addHistory({ kind: 'WhatsApp upload', what: f.name + ' · ' + fileName, from: '', to: '', state: 'running', pct: 0 });
+    return { ok: true, uploadUrl: loc, group: f.name, newFolder: f.made, hid: hid };
   }
   // after the upload: read that group now (from where it was last read, minus the 20-day overlap)
-  function uploaded(group) {
+  function progress(hid, pct, failed) {
+    if (!hid) return { ok: false };
+    if (failed) updateHistory(String(hid), { state: 'failed', result: 'upload stopped at ' + (Number(pct) || 0) + '% – pick the same file again to continue' });
+    else updateHistory(String(hid), { state: 'running', result: '', pct: Math.max(0, Math.min(100, Number(pct) || 0)), seen: new Date().toISOString() });
+    return { ok: true };
+  }
+  function uploaded(group, upHid) {
+    if (upHid) updateHistory(String(upHid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: 'uploaded to Drive' });
     const g = folders().filter(x => x.name.trim().toLowerCase() === String(group || '').trim().toLowerCase())[0];
     if (!g) return { ok: false, error: 'folder not found' };
     const t = lastRead(g.name), d = new Date(Date.now() + 19800000);
@@ -1024,7 +1051,7 @@ var WADRIVE = (function () {
     return queue([g.name.slice(0, 75)], from, '', ALERT_USER, '');
   }
   function unchanged(id, was) { try { return !was || api('https://www.googleapis.com/drive/v3/files/' + id + '?fields=modifiedTime').modifiedTime === was; } catch (e) { return true; } }
-  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded };
+  return { groups: groups, queue: queue, autoPickup: autoPickup, toDone: toDone, cleanup: cleanup, unchanged: unchanged, uploadStart: uploadStart, uploaded: uploaded, progress: progress };
 })();
 
 function readWhatsAppFile(f, from, to) {
