@@ -3262,3 +3262,9 @@ function resolveWithMedia(all) {
   if (changed) { const ks = Object.keys(done); while (ks.length > 40) delete done[ks.shift()]; p.setProperty('MEDIA_DECISIONS', JSON.stringify(done)); }
 }
 
+
+// Run from the editor: shows how many ScrapeCreators credits are left.
+function creditBalance() {
+  const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/credit-balance', { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
+  Logger.log('ScrapeCreators credits: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 300));
+}
