@@ -166,6 +166,10 @@ Tracking works in two separate steps:
 
 **Time alone never decides.** In Step A too, when the open request is more than a day older than the link, its brand or campaign must match the post (caption, tagged brand, portal name). If it does not match, the link goes to the newer request it does match, or gets its own row marked “To check”. (Example: Sid’s 7 Dec Amol Parashar link must not join his 1 Dec Hotstar brief, which was on hold.)
 
+**A follow-up closes with its brief.** When a link is connected to a brief, the same person’s short “approved / please take it live” messages between that brief and the link (no brief, hashtag or mandates of their own) belong to it and are closed too. They must never be left open for another link to take. (Example: Shanu’s 4 Dec 11:36 AM “this is approved, please take it live” was the Lenovo x Intel follow-up of his 20 Nov brief; it must not be given to the Angel One link the next day.)
+
+**Two asks could fit one link → brand check.** When two open asks (or an ask and an old request) could fit the same link, compare each ask’s hashtags and brand words with the post’s caption and campaign name, and take the one that matches. (Example: the 4 Dec 9:20 PM ask had “Mandates: #TheSoundOfAngelOne”, and the post’s caption has the same hashtag, so the Angel One link belongs to that ask.) Only if the brand check cannot decide, take the ask closest before the link and mark it “To check”. The caption is read from Instagram once (one lookup) and kept in IG cache.
+
 **Step B — the leftovers (connect only when very sure):**
 
 After step A, take every **request with no link** and every **link with no request** (from this month and the previous month) and try to pair them. A pair is made only when the evidence clearly agrees:
