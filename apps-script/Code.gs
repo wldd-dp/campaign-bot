@@ -3534,9 +3534,11 @@ var MEDIA = (function () {
   function saveWhatsAppMedia(group, blobs, byName, src) {
     if (!blobs.length) return { total: 0, left: 0 };
     const sh = tab(), have = known(), add = [];
+    // the same photo from another phone has another file name (each phone numbers its own files) → match by message, not name
+    const haveMsg = {}; Object.keys(have).forEach(k => { haveMsg[k.split('|').slice(0, -1).join('|')] = 1; });
     blobs.forEach(b => {
       const m = byName[b.getName()], key = WA.keyOf(m);
-      if (have[key + '|' + b.getName()]) return;
+      if (have[key + '|' + b.getName()] || haveMsg[key]) return;
       add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', '', '']);
     });
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
