@@ -1013,8 +1013,8 @@ var WADRIVE = (function () {
       const hid = addHistory({ kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued' });
       q.push({ files: files, user: user, channel: channel || ALERT_USER, from: from, to: to, hid: hid });
       p.setProperty('WA_QUEUE', JSON.stringify(q));
-      return { ok: true, started: started, missing: missing, hid: hid };
       if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
+      return { ok: true, started: started, missing: missing, hid: hid };
     }
     return { ok: true, started: started, missing: missing };
   }
@@ -3209,6 +3209,12 @@ function testHook_() {
   }
   try { dailyHousekeeping_(); } catch (e) {}
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
+  // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
+  try {
+    const trig = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+    if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
+    if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && trig.indexOf('runWaMedia') < 0) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
+  } catch (e) { Logger.log('restart waiting work: ' + e); }
   // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
   if (PRODUCTION_PAUSED) try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
   // one-time reset (user, 23 Dec): the test starts from zero – nothing runs until startTest() is run
