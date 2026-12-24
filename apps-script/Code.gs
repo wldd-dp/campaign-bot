@@ -1437,7 +1437,10 @@ const WA_MEDIA_EXT = 'jpe?g|png|webp|gif|heic|mp4|mov|3gp|m4v|webm|pdf';   // ph
 // file names of the photos/videos in a WhatsApp message – Android "IMG-….jpg (file attached)", iPhone "<attached: ….jpg>"
 function waMediaNames(text) {
   const t = String(text || ''), out = [];
-  (t.match(new RegExp('[\\w-]+\\.(' + WA_MEDIA_EXT + ')(?=\\s*\\(file attached\\))', 'ig')) || []).forEach(n => out.push(n));
+  // Android: the file name is the whole line before "(file attached)" – names can have spaces ("Slide 1.jpeg",
+  // "Adobe Scan 20 Nov 2026.pdf"); only the last part after a ": " or tab is taken in case text comes before it
+  const fa = new RegExp('([^\\n:\\t/\\\\]+?\\.(' + WA_MEDIA_EXT + '))\\s*\\(file attached\\)', 'ig');
+  let f; while ((f = fa.exec(t))) out.push(f[1].trim());
   let m; const re = new RegExp('<attached:\\s*([^>]+?\\.(' + WA_MEDIA_EXT + '))\\s*>', 'ig');
   while ((m = re.exec(t))) out.push(m[1].trim());
   return out;
