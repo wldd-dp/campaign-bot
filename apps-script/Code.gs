@@ -1071,7 +1071,8 @@ function runWhatsAppJobs_(p) {
     let summary = '';
     setWaStatus(nm + ' finished');
     p.deleteProperty('WA_PROGRESS');
-    const res0 = newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '');
+    const mediaErr = lines.filter(l => /media not saved/.test(l)).length;
+    const res0 = newMsgs + ' new messages' + (lines.some(l => /could not/.test(l)) ? ' (some files could not be read)' : '') + (mediaErr ? ' – photos/videos NOT saved (error, see the Slack DM)' : '');
     const mediaLeft = Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).some(g => JSON.parse(p.getProperty('WA_MEDIA_TODO'))[g].hid === hid);
     // photos/videos still to copy → the same job stays running (50–100%) until they are in Drive
     if (mediaLeft) updateHistory(hid, { state: 'running', result: res0, pct: 50, detail: 'chat read – copying photos & videos to Drive' });
@@ -3450,6 +3451,14 @@ function testHook_() {
   if (p.getProperty('STOP_0341') !== '1') {
     try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 22, 15)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
     p.setProperty('STOP_0341', '1');
+  }
+  if (p.getProperty('WA_TIM_PHOTOS1') !== '1') {
+    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) try {   // until 24 Dec 8 PM IST
+      const r = WADRIVE.queue(['The Indian Memes Internal'], '2026-12-01', '2026-12-24', '', '', '');
+      Logger.log('photos again: ' + JSON.stringify(r));
+      if (r && r.started && r.started.length) p.setProperty('WA_TIM_PHOTOS1', '1');
+    } catch (e) { Logger.log('photos again: ' + e); }
+    else p.setProperty('WA_TIM_PHOTOS1', '1');
   }
   if (p.getProperty('WA_TIM_RESET4') !== '1') {
     if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
@@ -5878,8 +5887,9 @@ var MEDIA = (function () {
     blobs.forEach(b => {
       const m = byName[b.getName()], key = WA.keyOf(m);
       if (have[key + '|' + b.getName()] || haveMsg[key]) return;
-      add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', '', '']);
+      add.push(['WhatsApp: ' + group, key, "'" + WA.fmt(m.t), m.from, b.getName(), '', '', '', '', '']);
     });
+    add.forEach(a => { while (a.length < MEDIA_HEADERS.length) a.push(''); });   // always as many cells as the table has columns
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, MEDIA_HEADERS.length).setValues(add);
     if (src && src.hid && isCancelled_(src.hid)) return { total: blobs.length, left: 0 };   // stopped: no photos
     if (src && src.driveId) {     // big export in Drive: copy in the next runs (the chat reading is not slowed down)
