@@ -1,5 +1,9 @@
 Claude campaign check – runs 4 times a day in the cloud (11 AM, 3 PM, 7 PM, 11 PM IST) for the user's DP meme Instagram pages. Write to the user in simple English.
 
+HARD RULE – READ THIS FIRST, CHECK IT ON EVERY ROW
+UNLESS YOU ARE 100% SURE, YOU DO NOT MAKE THE DECISION. NO MATTER WHAT. NEVER FORCE A REQUEST AND A LINK TOGETHER. A GUESS THAT TURNS OUT RIGHT IS STILL A MISTAKE.
+Not sure → cross-check with everything: caption, hashtags, OCR, same picture, portal card, open the post. Still not sure → do NOT join: request and link stay two rows, Match = "To check", and the question goes to the page manager through the Doubts tab (step 4B). An insight message on Slack only helps you find a link; it is never the proof.
+
 WHAT THIS CHECK DOES (user's flow, 24 Dec 2026)
 Smart tracker drafts every 10 minutes (bot sheet, tab "Smart requests") → portal check on the laptop fills "Portal cards" → YOU read the real messages, compare with the draft and the portal cards, and write the FINAL rows on the dashboard. Nothing reaches the dashboard except through you. A draft is never copied unread.
 
@@ -30,7 +34,7 @@ Read the Smart requests rows of those threads (match by Key / Slack link) plus e
 LINKS – how sure are you?
 100% sure = the link is in the request's own Slack thread, or is a reply to the request on WhatsApp. Then just connect it.
 Every other link needs PROOF, written in Notes as "Proof: …": portal card name, caption or hashtag, slide text or OCR. Same person, same day, same flow or "Done" is only a hint. A portal name many campaigns share ("TBD x DP Amplification") is no proof: open the post. No proof → Match "To check".
-Not 100% sure → check in this order and stop when it is settled: (1) the link: which account, when it went live, is it after the request; (2) the caption: post caption, slide captions, hashtags, brand and names (IG cache columns J, L); (3) the text on the slides or the video cover, against the text on the request's images (IG cache "Slide text", Media text "Text read"); (4) is it the same picture. Everyday words ("music", "share") prove nothing: a hashtag, a brand, a name or the same picture must match. Still not sure → Match = "To check", leave the link on its own row and say why in Notes. Never guess. Stories have no text to read: use thread, time and page.
+Not 100% sure → check in this order and stop when it is settled: (1) the link: which account, when it went live, is it after the request; (2) the caption: post caption, slide captions, hashtags, brand and names (IG cache columns J, L); (3) the text on the slides or the video cover, against the text on the request's images (IG cache "Slide text", Media text "Text read"); (4) is it the same picture. Everyday words ("music", "share") prove nothing: a hashtag, a brand, a name or the same picture must match. Still not sure → Match = "To check", leave the link on its own row, say why in Notes and ask in Doubts (step 4B). Never guess. Stories have no text to read: use thread, time and page.
 Link list check (mechanical, every run): every Instagram code in the period's new messages, also in "Skip" rows, thread replies and insight requests → is it in Requests column S? If not, it needs a row or a reason (brand's own post, reference, wrong link).
 
 STEP 4 – PORTAL
@@ -64,7 +68,7 @@ Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Na
 
 STEP 7 – TEACH AND REPORT
 - Every mistake of the tracker, every time: fix the data now, add a Decisions row "RCA – Error: … | Why missed: … | Fix: …", and teach what can be taught in Tracker words (check / example / request / not a request / team).
-- A fix that needs code: write the exact change in the RCA, marked "needs code". NEVER change or push code; the user says "push".
+- A fix that needs code: write the exact change in the RCA, marked "needs code – not fixed yet". It counts as fixed only after the code is changed AND the tracker was run again on the same chat without the mistake. NEVER change or push code; the user says "push".
 - Something only the user can decide: Decisions row "Open - ask user".
 - Daily check, one row: Date covered | Checked on | Done | What was done: line 1 "Tracker: <right> right, <fixed> fixed, <missed> missed, <wrong extra> extra, out of <total>"; line 2 "Links checked <n>, added <m>, To check <k>"; then short lines | Still pending: RCAs (needs code first), open questions, channels with no message for 2 days.
 - No Slack message from you; the bot sends the day's rows at 11:45 PM.

@@ -789,6 +789,7 @@ function draftRows(keepClock) {
   try { verifyWithOCR(all); } catch (e) { Logger.log('OCR verify: ' + e); }
   markMatchedBy(all);
   try { addChecks(all, PORTAL); } catch (e) { Logger.log('checks: ' + e); }
+  hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
@@ -6877,6 +6878,34 @@ function sure100(o) {
     return !!postT && postT - (o.requestTs || 0) <= 86400;
   }
   return false;
+}
+
+// HARD RULE (user, 25 Dec 2026): UNLESS IT IS 100% SURE, A LINK IS NOT JOINED TO A REQUEST. NO MATTER WHAT.
+// 100% = in the request's own Slack thread, a clear WhatsApp reply to the request, or proof: hashtag, portal name, OCR text or the same picture.
+// Same person, same day, the next message, the only open request, everyday caption words: hints only. Then the request and the link stay
+// two rows, both "To check", with the possible match in Notes → Claude checks → still open: the page manager is asked.
+const SHARED_PORTAL_NAME = /^\s*(TBD x )?DP (Amplification|Pages)\b|^\s*TBD x DP\b|First Thought Company x DP/i;   // one card name for many campaigns: proves nothing
+function proven_(o, PORTAL) {
+  const m = String(o.matchedBy || ''), k = String(o.checks || ''), c = SMART.igCode(o.live || '');
+  if (/^Same thread/.test(m)) return true;
+  if (m === 'Reply to the request' && o.sure !== false) return true;
+  const shared = SHARED_PORTAL_NAME.test((c && PORTAL && PORTAL[c.code] && PORTAL[c.code].name) || '');
+  return /Hashtag #|\bOCR\b|Same picture/.test(k) || (/Portal name/.test(k) && !shared);
+}
+function hardRule_(all, PORTAL) {
+  const add = [];
+  all.forEach(o => {
+    if (!o.live || !o.request || proven_(o, PORTAL)) return;
+    const c = SMART.igCode(o.live || ''), card = (c && PORTAL && PORTAL[c.code]) || null, how = String(o.matchedBy || 'time only');
+    const link = Object.assign({}, o, { request: '', from: '', slack: '', campaign: (card && card.name) || (c && LINK_NAMES[c.code]) || 'Not named', key: String(o.key || '') + '|live' + ((c && c.code) || ''),
+      requestTs: istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs, sure: false, matchedBy: 'No request found', checks: '', forClaude: 'To check',
+      notes: 'Not joined, no proof: may belong to the request of ' + (o.from || '?') + ', ' + String(o.request).replace(/\n/, ' '), why: 'hard rule: ' + how + ' is only a hint' });
+    add.push(link);
+    o.notes = [o.notes, 'Not joined, no proof: possible link ' + o.live + ' (' + how + ')'].filter(Boolean).join('; ');
+    o.why = String(o.why || '') + '; hard rule: link not joined (' + how + ' is only a hint)';
+    o.live = ''; o.post = ''; o.old = ''; o.status = 'Pending'; o.sure = false; o.matchedBy = 'No link yet'; o.checks = ''; o.forClaude = 'To check'; o.likes = o.comments = o.views = '';
+  });
+  add.forEach(x => all.push(x));
 }
 
 // Live links with no request (and only those): try the media check, at most MEDIA_PER_RUN new links per run.
