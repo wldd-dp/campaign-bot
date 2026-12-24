@@ -223,7 +223,13 @@ function cleanText(t) {
   return t
     .replace(/<@([A-Z0-9]+)(\|[^>]+)?>/g, (m, id) => '@' + userName(id))
     .replace(/<#([A-Z0-9]+)(\|([^>]*))?>/g, (m, id, x, nm) => '#' + (nm || channelName(id)))
-    .replace(/<(https?:\/\/[^|>]+)(\|[^>]+)?>/g, '$1')
+    // a link with its own title (a doc shown as "PHURR Music Video Amplification…") keeps the title before the link –
+    // it is often the only place the campaign name is; a title that is just the address shortened is dropped
+    .replace(/<(https?:\/\/[^|>]+)(?:\|([^>]+))?>/g, (m, url, label) => {
+      const l = String(label || '').trim();
+      if (!l || /^(https?:\/\/)?(www\.)?[\w-]+(\.[\w-]+)+(\/|$)/i.test(l) || l.indexOf('…') >= 0 && /\//.test(l)) return url;
+      return l + ' (' + url + ')';
+    })
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .slice(0, 5000);
 }
