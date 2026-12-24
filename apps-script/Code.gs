@@ -1185,7 +1185,10 @@ var WADRIVE = (function () {
       } else hid = addHistory({ kind: 'WhatsApp', what: started.join(', '), from: from || '', to: to || '', state: 'queued' });
       q.push({ files: files, user: user, channel: channel || ALERT_USER, from: from, to: to, hid: hid });
       p.setProperty('WA_QUEUE', JSON.stringify(q));
-      if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runWhatsApp')) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
+      // always a fresh start in ~5 s: an older start that Google delays (or that never fires) must not keep the job waiting
+      // (a run that is already busy is safe: the new one sees WA_RUNNING and waits its turn)
+      try { ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
+        ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create(); } catch (e) { Logger.log('start WhatsApp run: ' + e); }
       return { ok: true, started: started, missing: missing, hid: hid };
     }
     return { ok: true, started: started, missing: missing };
