@@ -50,6 +50,10 @@ async function handleControl(request, env, ctx) {
       const r = await sendToSheet(env, { action: "jobs" });
       return send({ ok: !!(r && r.ok), jobs: (r && r.jobs) || [] });
     }
+    if (request.method === "GET" && new URL(request.url).searchParams.get("sheet")) {   // test phase: a dashboard tab of the temporary sheet (?test=1 on the website)
+      const r = await sendToSheet(env, { action: "testTab", name: new URL(request.url).searchParams.get("sheet").slice(0, 40) });
+      return send(r && r.ok ? { ok: true, csv: r.csv } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
     if (request.method === "GET") {
       const list = await botPages(env);
       const [st, wa] = await Promise.all([sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) }), sendToSheet(env, { action: "waGroups" })]);
@@ -118,7 +122,14 @@ async function handleEvent(body, request, env, ctx) {
       ctx.waitUntil(handleUpload(ev, env));
       return new Response("ok");
     }
-    if (!ev.bot_id && !ev.subtype && ev.text) ctx.waitUntil(handleDm(ev, env));
+    // an answer to a doubt (its thread, or the only open one) goes to the sheet; anything else is a command
+    if (!ev.bot_id && !ev.subtype && ev.text) ctx.waitUntil((async () => {
+      const thread = ev.thread_ts && ev.thread_ts !== ev.ts ? ev.thread_ts : "";
+      const r = await sendToSheet(env, { action: "doubtReply", user: ev.user, channel: ev.channel, thread, text: ev.text });
+      if (r && r.ok && r.handled) return;
+      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Your reply could not be saved. Please send it again in a few minutes." });
+      return handleDm(ev, env);
+    })());
     return new Response("ok");
   }
   if (data.type === "event_callback" && ev.type === "message") {
@@ -464,9 +475,9 @@ const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8,
 
 async function handleUpload(ev, env) {
   const say = (t) => slackApi(env, "chat.postMessage", { channel: ev.channel, text: t });
-  const files = ev.files.filter((f) => /whatsapp|\.txt$|\.zip$/i.test(f.name || ""))
+  const files = ev.files.filter((f) => /whatsapp|\.txt$|\.zip$|\.json$/i.test(f.name || ""))
     .map((f) => ({ id: f.id, name: f.name, url: f.url_private_download || f.url_private }));
-  if (!files.length) return say("I only read WhatsApp chat exports (.zip or .txt). Export the group chat *without media* and upload it here.");
+  if (!files.length) return say("I only read WhatsApp chat exports (.json, .zip or .txt). Export the group chat and upload it here.");
   const ranges = rangeOptions();
   const value = JSON.stringify({ f: files, c: ev.channel });
   if (value.length > 2000) return say("That's too many files at once – please upload up to 6 chats at a time.");

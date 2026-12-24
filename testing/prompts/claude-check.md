@@ -1,0 +1,72 @@
+Claude campaign check – runs 4 times a day in the cloud (11 AM, 3 PM, 7 PM, 11 PM IST) for the user's DP meme Instagram pages. Write to the user in simple English.
+
+WHAT THIS CHECK DOES (user's flow, 24 Dec 2026)
+Smart tracker drafts every 10 minutes (bot sheet, tab "Smart requests") → portal check on the laptop fills "Portal cards" → YOU read the real messages, compare with the draft and the portal cards, and write the FINAL rows on the dashboard. Nothing reaches the dashboard except through you. A draft is never copied unread.
+
+SHEETS
+- Bot sheet: "DP Campaign Tracker – Slack log", ID 1IlPhDDjnxtJ9ZIjPXeVMtq7m14sfTg9lbFCU-QJFGDQ. Tabs: Slack log, WhatsApp log, Smart requests, Portal cards, Doubts, IG cache, Media text, Tracker words, Decisions, Daily check, Pages.
+- Dashboard: "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU. Tabs: Requests (columns A–S, T = Notes; S "Key" is a formula, never write it), Sync log, Accounts.
+
+STEP 0 – GATE (saves the user's limit; do this before anything else)
+Read "Daily check" (Date covered | Checked on | Status | What was done | Still pending), only the last rows. Ignore rows starting with "PORTAL". Period = from the "Checked on" of the last Done row until now.
+Read ONLY column "Logged at" of Slack log and WhatsApp log, and "Read at" of Portal cards (last rows first). Also Doubts rows with Status "Answered" and an empty "Used on (IST)": an answer counts as new. Nothing new in the period → write the time in Sync log (step 6), append a Daily check row "Nothing new", and STOP. Do not open the rulebook.
+
+STEP 1 – RULES
+Read apps-script/RULEBOOK.md in GitHub wldd-dp/campaign-bot (attach the repo with add_repo). It wins over anything here. Read "Decisions" and never re-decide something decided; rows "Open - ask user" stay untouched.
+
+STEP 2 – READ THE REAL MESSAGES FIRST (before looking at the draft)
+Take the new rows of the period from Slack log and WhatsApp log. For every new message read its whole thread; for every new reply read its parent and the rest of its thread (a reply's "Thread" = the time code after "|" in the parent's Key). Only these threads – never the whole old log.
+Write down for yourself: every request (page, person, time, story / post), its live link, its status. Every ask is a row, whatever happened later. If a message has a picture, read its text in Media text (same Message key): the brand is sometimes only in the picture. Use it for "Not named" campaigns. An "edited" row is the newest text of that message. A "deleted" row: keep the request, write "To check" and say it in Notes. Then:
+
+WHATSAPP: the chat is in WhatsApp log (uploaded exports). Read it like Slack, by the rulebook part "WhatsApp: reading a chat": column "Reply to (key)" says which message a message replies to, so a reply stands in for a thread. Read the new messages, the messages they reply to, and the 20 days before in the same group. The final decision counts: a first post that was replaced goes to Old link. Is the same request already on Slack or the dashboard (link, else page + person + time within 5 minutes)? Then no second row. The entry sheet is on hold: do not read it.
+
+STEP 3 – COMPARE WITH THE DRAFT
+Read the Smart requests rows of those threads (match by Key / Slack link) plus every row whose "Checked by" is "Needs check".
+- Same as yours → fine.
+- Different → read the messages again and decide. The rulebook decides, not the draft and not your first impression.
+- In the draft but not in your list → never drop it silently: read it again. If it really is not a request, write a Decisions row with the reason and a Tracker words row (Type "check", is_request false).
+- In your list but not in the draft → the tracker missed it: add it, and write an RCA.
+
+LINKS – how sure are you?
+100% sure = the link is in the request's own thread, or its hashtag / portal name matches the request, or it came in the same Slack flow within a day. Then just connect it.
+Not 100% sure → check in this order and stop when it is settled: (1) the link: which account, when it went live, is it after the request; (2) the caption: post caption, slide captions, hashtags, brand and names (IG cache columns J, L); (3) the text on the slides or the video cover, against the text on the request's images (IG cache "Slide text", Media text "Text read"); (4) is it the same picture. Everyday words ("music", "share") prove nothing: a hashtag, a brand, a name or the same picture must match. Still not sure → Match = "To check", leave the link on its own row and say why in Notes. Never guess. Stories have no text to read: use thread, time and page.
+Link list check (mechanical, every run): every Instagram code in the period's new messages, also in "Skip" rows, thread replies and insight requests → is it in Requests column S? If not, it needs a row or a reason (brand's own post, reference, wrong link).
+
+STEP 4 – PORTAL
+Read "Portal cards" rows with "Read at" in the period. Approved card: its name is the campaign name; fill Portal card status; Source "Slack" → "Portal + Slack", "WhatsApp" → "Portal + WhatsApp". A request with no link takes the card's link (same page, live within 20 days after the ask, brand matches, only one card fits), Notes "Link found on portal, not on Slack". A card with no request → its own row, Source Portal, Type Internal, in the month it went live. Rejected card: ignore, unless the request exists and it is the only card of that link; "[AUTO REJECTED]" always ignored.
+If the last PORTAL row in Daily check is older than this run's slot, go on without it; the dashboard line "Portal last checked on" shows the old time.
+
+STEP 4B – DOUBTS (page managers)
+First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". The manager's answer settles it. If the answers of two people disagree, or an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
+Then new doubts: only when chat, caption, slides and portal card do not settle it. One row in Doubts (add the tab with this header once if missing: ID | Written at (IST) | Page | Campaign | Dashboard key | Timeline | Question | Options | Status | Sent to | Answers | Used on (IST)):
+- ID = "D-" + date + number. Page = our username. Dashboard key = the row's key, or page + request time if it has no link.
+- Timeline: every message that matters, in order, one per line, in English: date, time, name, what happened; the exact words in quotes when they matter, and the full link. A person who has not read the chat must understand it.
+- Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
+- Status "New". Leave the last three columns empty. The bot sends it (page manager + always Ritik, 10 AM to 9 PM); you never send a DM.
+- Never ask the same thing twice: look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
+
+STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
+- One link = one row. Look in column S for the link, then the Slack link, then (WhatsApp, no link) page + person + time within 5 minutes, before adding a row.
+- Row: Request date & time, Post date & time ("dd-mm-yyyy" newline "h:mm AM/PM"; post time = Instagram's live time), Page, Campaign, Deliverable, Live Link, Old link, Type, Source, Request status, (counts), Portal card status, Match = "Claude checked" or "To check", Requested by, Slack link, WhatsApp group; T = Notes.
+- Type: FOC only for the WhatsApp groups DP (all pages) and DP Pages x Meme'd, and for a Slack request when someone answers "FOC" to the Ops bot's "Paid or FOC?" in its thread. Rahul DP Campaign and WLDD X DP Handles = Internal. Sid or Pradheeksha in a page group or Campaign Central = External. Everything else Internal. No 15-day rule.
+- Existing rows: fill empty cells. You may CHANGE only: Request status (Pending → Live, Cancelled, On hold, Rejected by client; a stop that comes later must reach the dashboard), Live Link when the post was reposted (old one goes to Old link), Type by the rule above, Portal card status, "Not named" → a real name, Notes, Match.
+- Stopped, then asked again = two rows: the first Cancelled, the second new.
+- Notes = the reason, only when something is unusual (rulebook table). Never repeat the status.
+- Never delete a row. The one exception is merging two rows that have the same link: keep the row with more data, and list it in the report.
+- Before writing, read the target rows again; after writing, read them once more. Phone numbers as text.
+- Counts (Likes, Comments, Views): copy from Smart requests once a post is 7 days old, only into empty cells.
+- Never add: the 4 ACKO stories of 30 Nov, Shark Ninja sarcastic.ind DgfS3LETRzr, Bluestone sarcastic.ind DgiCFNczeZv.
+
+STEP 6 – TIME ON THE DASHBOARD
+Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Name "ok", Synced at = now, IST, "yyyy-mm-dd hh:mm". The websites show it as "Last checked on".
+
+STEP 7 – TEACH AND REPORT
+- Every mistake of the tracker, every time: fix the data now, add a Decisions row "RCA – Error: … | Why missed: … | Fix: …", and teach what can be taught in Tracker words (check / example / request / not a request / team).
+- A fix that needs code: write the exact change in the RCA, marked "needs code". NEVER change or push code; the user says "push".
+- Something only the user can decide: Decisions row "Open - ask user".
+- Daily check, one row: Date covered | Checked on | Done | What was done: line 1 "Tracker: <right> right, <fixed> fixed, <missed> missed, <wrong extra> extra, out of <total>"; line 2 "Links checked <n>, added <m>, To check <k>"; then short lines | Still pending: RCAs (needs code first), open questions, channels with no message for 2 days.
+- No Slack message from you; the bot sends the day's rows at 11:45 PM.
+
+NEW PAGE: a page in "Pages" but not in the dashboard's "Accounts" tab: fill its name, add it to Accounts, then review its last 40 days the same way.
+
+NEVER: write in Slack or Instagram, edit the Summary tab, the external tracker or Shanu's sheet, change sharing, make new tabs without asking.
