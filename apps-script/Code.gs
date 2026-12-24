@@ -981,6 +981,7 @@ function waMediaWorker_(i) {
     const was = (history().find(x => x.id === hid) || {}).result || '';
     updateHistory(hid, { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + c.total + ' photos/videos read' });
     try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); }
+    try { markSmartDirty(); } catch (e) {}   // photos read → Smart tracker checks again with their text
     if (Object.keys(now).length) ScriptApp.newTrigger('runWaMedia').timeBased().after(10 * 1000).create();   // next group
   });
 }
@@ -1080,6 +1081,7 @@ function runWhatsAppJobs_(p) {
     WA_JOB_HID = '';
     finished();
     groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } });
+    if (newMsgs) try { markSmartDirty(); } catch (e) {}   // chat is in → Smart tracker can run (it waits only while a backfill is queued/running)
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary }); } catch (e) {}
     }
@@ -2094,7 +2096,7 @@ function backfillBusy_() {
   if (bf.chans && !bf.done && Date.now() - new Date(bf.updated || bf.started).getTime() < 30 * 60 * 1000) return 'Instagram pages backfill';
   if (JSON.parse(p.getProperty('BF_QUEUE') || '[]').length) return 'Instagram pages backfill waiting';
   if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length) return 'WhatsApp backfill';
-  if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length) return 'WhatsApp photos';
+  // (24 Dec) photos/videos being read no longer hold it back: it runs once the chat is in, and again when the photos are done
   const r = Number(p.getProperty('WA_RUNNING') || 0); if (r && Date.now() - r < 6.5 * 60 * 1000) return 'WhatsApp backfill';
   return '';
 }
@@ -5898,6 +5900,7 @@ var MEDIA = (function () {
   // No limit on how many: every file of the window is listed in the Media text tab first (Drive link empty = still to
   // copy), then copied – here for an export read in one piece, and for a Drive export in the next runs, a minute apart.
   function saveWhatsAppMedia(group, blobs, byName, src) {
+    blobs = blobs.filter(b => !/^STK-/i.test(b.getName()));   // WhatsApp stickers – never campaign content
     if (!blobs.length) return { total: 0, left: 0 };
     const sh = tab(), have = known(), add = [];
     // the same photo from another phone has another file name (each phone numbers its own files) → match by message, not name
@@ -5952,6 +5955,12 @@ var MEDIA = (function () {
       if (!timeLeft() || (slice && slice.stop && slice.stop())) { left++; return; }
       let link = '', text = r[6], fp = r[9] || '';
       const isVideo = /\.(mp4|mov|3gp|m4v|webm)$/i.test(r[4]);
+      // (24 Dec) stickers are skipped and videos are not copied – copying videos was most of the time; a video stays in
+      // the export zip in Drive (kept 45 days) if it is ever needed
+      if (/^STK-/i.test(r[4]) || isVideo) {
+        writeRow(sh, i, r, [r[6] || '', /^STK-/i.test(r[4]) ? 'sticker – skipped' : 'video – not copied (in the export zip)', stamp(), r[9] || '']); done++;
+        return;
+      }
       try {
         const old = find(r[4], dir);
         if (old) link = old.webViewLink || 'saved';
