@@ -50,10 +50,6 @@ async function handleControl(request, env, ctx) {
       const r = await sendToSheet(env, { action: "jobs" });
       return send({ ok: !!(r && r.ok), jobs: (r && r.jobs) || [] });
     }
-    if (request.method === "GET" && new URL(request.url).searchParams.get("sheet")) {   // test phase: a dashboard tab of the temporary sheet (?test=1 on the website)
-      const r = await sendToSheet(env, { action: "testTab", name: new URL(request.url).searchParams.get("sheet").slice(0, 40) });
-      return send(r && r.ok ? { ok: true, csv: r.csv } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
-    }
     if (request.method === "GET") {
       const list = await botPages(env);
       const [st, wa] = await Promise.all([sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) }), sendToSheet(env, { action: "waGroups" })]);

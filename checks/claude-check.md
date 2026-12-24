@@ -8,7 +8,7 @@ SHEETS
 - Dashboard: "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU. Tabs: Requests (columns A–S, T = Notes; S "Key" is a formula, never write it), Sync log, Accounts.
 
 STEP 0 – GATE (saves the user's limit; do this before anything else)
-Read "Daily check" (Date covered | Checked on | Status | What was done | Still pending), only the last rows. Ignore rows starting with "PORTAL". Period = from the "Checked on" of the last Done row until now.
+Read "Daily check" (Date covered | Checked on | Status | What was done | Still pending), only the last rows. If it has no Done row yet, the first full check (1 October 2026 on) is being done with the user in chat: write nothing and STOP. Ignore rows starting with "PORTAL". Period = from the "Checked on" of the last Done row until now.
 Read ONLY column "Logged at" of Slack log and WhatsApp log, and "Read at" of Portal cards (last rows first). Also Doubts rows with Status "Answered" and an empty "Used on (IST)": an answer counts as new. Nothing new in the period → write the time in Sync log (step 6), append a Daily check row "Nothing new", and STOP. Do not open the rulebook.
 
 STEP 1 – RULES
@@ -18,7 +18,7 @@ STEP 2 – READ THE REAL MESSAGES FIRST (before looking at the draft)
 Take the new rows of the period from Slack log and WhatsApp log. For every new message read its whole thread; for every new reply read its parent and the rest of its thread (a reply's "Thread" = the time code after "|" in the parent's Key). Only these threads – never the whole old log.
 Write down for yourself: every request (page, person, time, story / post), its live link, its status. Every ask is a row, whatever happened later. If a message has a picture, read its text in Media text (same Message key): the brand is sometimes only in the picture. Use it for "Not named" campaigns. An "edited" row is the newest text of that message. A "deleted" row: keep the request, write "To check" and say it in Notes. Then:
 
-WHATSAPP: the chat is in WhatsApp log (uploaded exports). Read it like Slack, by the rulebook part "WhatsApp: reading a chat": column "Reply to (key)" says which message a message replies to, so a reply stands in for a thread. Read the new messages, the messages they reply to, and the 20 days before in the same group. The final decision counts: a first post that was replaced goes to Old link. Is the same request already on Slack or the dashboard (link, else page + person + time within 5 minutes)? Then no second row. The entry sheet is on hold: do not read it.
+WHATSAPP: the chat is in WhatsApp log (uploaded exports). Read it like Slack, by the rulebook part "WhatsApp: reading a chat": column "Reply to (key)" says which message a message replies to, so a reply stands in for a thread. Read the new messages, the messages they reply to, and the 20 days before in the same group. The final decision counts: a first post that was replaced goes to Old link. Is the same request already on Slack or the dashboard (link, else page + person + time within 5 minutes)? Then no second row. 
 
 STEP 3 – COMPARE WITH THE DRAFT
 Read the Smart requests rows of those threads (match by Key / Slack link) plus every row whose "Checked by" is "Needs check".
@@ -28,7 +28,8 @@ Read the Smart requests rows of those threads (match by Key / Slack link) plus e
 - In your list but not in the draft → the tracker missed it: add it, and write an RCA.
 
 LINKS – how sure are you?
-100% sure = the link is in the request's own thread, or its hashtag / portal name matches the request, or it came in the same Slack flow within a day. Then just connect it.
+100% sure = the link is in the request's own Slack thread, or is a reply to the request on WhatsApp. Then just connect it.
+Every other link needs PROOF, written in Notes as "Proof: …": portal card name, caption or hashtag, slide text or OCR. Same person, same day, same flow or "Done" is only a hint. A portal name many campaigns share ("TBD x DP Amplification") is no proof: open the post. No proof → Match "To check".
 Not 100% sure → check in this order and stop when it is settled: (1) the link: which account, when it went live, is it after the request; (2) the caption: post caption, slide captions, hashtags, brand and names (IG cache columns J, L); (3) the text on the slides or the video cover, against the text on the request's images (IG cache "Slide text", Media text "Text read"); (4) is it the same picture. Everyday words ("music", "share") prove nothing: a hashtag, a brand, a name or the same picture must match. Still not sure → Match = "To check", leave the link on its own row and say why in Notes. Never guess. Stories have no text to read: use thread, time and page.
 Link list check (mechanical, every run): every Instagram code in the period's new messages, also in "Skip" rows, thread replies and insight requests → is it in Requests column S? If not, it needs a row or a reason (brand's own post, reference, wrong link).
 
@@ -53,6 +54,7 @@ STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
 - Stopped, then asked again = two rows: the first Cancelled, the second new.
 - Notes = the reason, only when something is unusual (rulebook table). Never repeat the status.
 - Never delete a row. The one exception is merging two rows that have the same link: keep the row with more data, and list it in the report.
+- PROOF GATE: before writing, save the rows, the Slack log and the WhatsApp log as JSON and run `python3 checks/proof.py rows.json slack.json whatsapp.json` (repo wldd-dp/campaign-bot). Every row it prints gets its proof or becomes "To check". Write only when it says 0 rows without proof.
 - Before writing, read the target rows again; after writing, read them once more. Phone numbers as text.
 - Counts (Likes, Comments, Views): copy from Smart requests once a post is 7 days old, only into empty cells.
 - Never add: the 4 ACKO stories of 30 Nov, Shark Ninja sarcastic.ind DgfS3LETRzr, Bluestone sarcastic.ind DgiCFNczeZv.

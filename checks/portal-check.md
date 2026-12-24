@@ -4,7 +4,7 @@ It only READS the creator portal and saves what is new in the bot sheet. It neve
 
 SHEETS: bot sheet "DP Campaign Tracker – Slack log", ID 1IlPhDDjnxtJ9ZIjPXeVMtq7m14sfTg9lbFCU-QJFGDQ (tabs Daily check, Portal cards, Pages). Dashboard "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU (only the tab Sync log).
 
-1. PERIOD: from "Checked on" of the last Done row in Daily check whose "Date covered" starts with "PORTAL", until now. A missed run (laptop off) is covered by the next one. If the last Done PORTAL row is less than 2 hours old, stop.
+1. PERIOD: from "Checked on" of the last Done row in Daily check whose "Date covered" starts with "PORTAL", until now. No such row yet: the first full reading (1 October 2026 on) is being done with the user in chat: write nothing and stop. A missed run (laptop off) is covered by the next one. If the last Done PORTAL row is less than 2 hours old, stop.
 
 2. PORTAL (read only; never log in, never type a password, never copy a login token or cookie): use the built-in browser (skill anthropic-skills:built-in-browser). Open https://creator.wldd.in/works. Sign-in page → log "Not done – portal logged out" and stop.
 Before touching filters, install this capture in the page with javascript_tool:

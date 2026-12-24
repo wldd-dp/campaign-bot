@@ -1,12 +1,12 @@
-# Campaign Tracker (Slack logger)
+# Campaign Tracker
 
-Read-only Slack bot for the DP campaign channels. Every message and thread reply in the channels it is
-added to goes into the **Slack log** tab of the "Instagram Posting Data" sheet. It never posts in channels.
+One system for the DP pages' campaigns. Slack and WhatsApp messages come in, the Smart tracker drafts, the portal check adds the
+portal cards, and the Claude check writes the final rows on the dashboard ("Instagram Posting Data", tab Requests), which the websites show.
 
-- `src/index.js` – Cloudflare Worker: receives Slack events and `/ctrack`, checks Slack's signature, forwards to the sheet.
-- `apps-script/Code.gs` – Apps Script inside the sheet: writes rows to the Slack log tab and runs the one-time backfill.
+- `apps-script/Code.gs` – the bot in the sheet "DP Campaign Tracker – Slack log": saves messages, drafts every 10 minutes, sends doubts. Takes new code from `main` every hour.
+- `apps-script/RULEBOOK.md` – the rules (same text as the Claude Doc "Campaign tracking rulebook").
+- `src/index.js` – Cloudflare Worker: Slack events, `/ctrack`, and the website's Backfill and Upload.
+- `checks/claude-check.md`, `checks/portal-check.md` – instructions of the two scheduled checks. `checks/proof.py` – no live link without proof.
 - `slack-manifest.json` – Slack app manifest.
 
-Commands (reply only to the person who typed them):
-- `/ctrack backfill 01-10-2026` – load old messages and all thread replies from that date
-- `/ctrack status` – backfill progress
+The bot only reads the campaign channels; it never posts in them.

@@ -1,14 +1,14 @@
-# Campaign tracking rulebook – final (test rules merged)
+# Campaign tracking rulebook
 
-Dec 24, 2026 · @WLDD DP Team
+Dec 25, 2026 · @WLDD DP Team
 
-This version merges the old rulebook with everything decided in the TIM Slack test on 24 Dec. Where the two differed, the test rule is the one written here. “Changes on 24 Dec” near the end lists every change. The live bot still follows the old rulebook until these rules are in its code.
+The one set of rules for campaign tracking. The bot, the websites and both checks have followed it since 25 Dec 2026, when everything started fresh: all campaigns from 1 October 2026 are read again.
 
 ## How to use this rulebook
 
 **Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the 20 days before it by itself (fetch from 1 Dec → reads from 11 Nov), because links and follow-ups can belong to earlier requests. Nobody has to fetch the older part by hand. **WhatsApp exports go in Drive** (“Campaign bot – WhatsApp exports”, one folder per group – the folder name is the group). Exports can also be uploaded on the campaigns website (Backfill → WhatsApp groups → Upload): the file goes straight into the group’s folder (made automatically if it does not exist – the group name is taken from the export’s file name), with a progress bar. The bot reads them from the backfill form (WhatsApp groups) or by itself every hour, saves only messages it does not have yet, and moves the file to “Done” (deleted after 45 days). Big zips are fine: only the chat text and the images needed are read. The same message exported from two phones is recognised by group + minute + text (sender names differ per phone); before adding, the overlap with the saved chat must match, else nothing is added and the user gets a DM.
 
-**Mandatory (user’s rule, no matter what):** the Smart tracker and Claude both follow this rulebook before every check. Claude reads it at the start of every run. The Smart tracker’s code is kept in line with it: every rule added here is also put in the code, and the “Code status” table at the end lists any rule not in the code yet. If the code and this rulebook ever disagree, the rulebook wins and the code is fixed.
+**Mandatory (user’s rule, no matter what):** the Smart tracker and Claude both follow this rulebook before every check. Claude reads it at the start of every run. The Smart tracker’s code is kept in line with it: every rule added here is also put in the code, and “Live since 25 Dec 2026” at the end lists what is not proven yet. If the code and this rulebook ever disagree, the rulebook wins and the code is fixed.
 
 This is the one set of rules for campaign tracking. The Smart tracker (bot code) and Claude both follow it.
 
@@ -80,7 +80,7 @@ The tracked pages are the ones in the bot sheet’s **Pages** tab. Today that is
 
 ## WhatsApp: reading a chat (24 Dec)
 
-Same three steps as Slack: links, requests, match. A chat has no threads, so these rules replace them. Learned on Rahul DP Campaign (Oct–Dec); built in the test copy of the bot, not live yet.
+Same three steps as Slack: links, requests, match. A chat has no threads, so these rules replace them. Learned on Rahul DP Campaign (Oct–Dec).
 
 **Input:** the JSON export of the Chrome extension “Chat Export for WhatsApp”, because it shows which message is a reply to which. Upload it on the campaigns website: the group’s name is read from inside the file. The phone’s normal export (.zip or .txt) works too, but without the replies. The same chat uploaded in both forms is never counted twice; the JSON adds the replies.
 
@@ -107,22 +107,6 @@ Same three steps as Slack: links, requests, match. A chat has no threads, so the
 **Waiting for the user’s yes:**
 
 - A request without a name takes the only portal card of that page within 7 days, marked “To check”. (indiansavagetexts, 2 Nov)
-
-## WhatsApp: the entry sheet (on hold since 24 Dec, night)
-
-**Not in use:** the user went back to chat exports. Kept here in case it is needed again.
-
-A person writes every WhatsApp campaign request in the Google Sheet **“WhatsApp campaign requests – daily entry”**. The tracker reads that sheet. Chat exports are no longer needed; an export that is uploaded anyway only adds what the sheet does not have.
-
-- **One row per page.** Post and story are separate rows. When the post goes live, its link goes in the same row.
-- **What the person writes is taken as it is:** group, requested by, page, campaign, status. The link in a row belongs to that row; nothing is guessed.
-- **Instagram still decides** the live time, the post type and the page. If the link is on another page than the one written, the page is corrected and Notes says so.
-- **Type** follows the usual rule (the group, and who asked), not the “Paid / FOC” column. If the column says FOC in a group that is not a FOC group, the row is “To check”.
-- **A link with status Pending or On hold** counts as Live. **Live with no link** = “Link not found”; the portal is then searched for it.
-- **Portal:** a row with no link takes it from an approved portal card: same page, live within 20 days after the ask, the brand is in the card’s name, and only one card and one row fit.
-- **Same link on two rows** = one row, “To check”. **Two links in one row** = two rows, “To check”.
-- **Something missing or unreadable** (date, time, page, group, who asked): the row is kept, marked “To check”, and Notes says what is missing. A row is never dropped.
-- **A link that is also a Slack request** stays a Slack row.
 
 ## What counts as a request
 
@@ -488,60 +472,9 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Prakruthi, 20 Dec: OfBusiness reel; “please replace Indian Memes with Newsline” | Request, **Cancelled** | Page changed; the note says where it went |
 | Rahul, 25 Nov: “need one slot for indianmemes for today”, nothing after it | **Not** a request | A slot question without an asset |
 
-## Testing the three outputs
+## Live since 25 Dec 2026
 
-- **Count only two mistakes: a missed request and a missed link** (extra rows are listed beside them). A Pending or Cancelled row is not a mistake.
-- **Claude writes its answers before the tracker runs** and never changes them afterwards.
-- A month that was used for fixing is no longer a fair test. October, November and December 2026 (TIM Slack) are used up; the next fair test is January, or another page.
-- Read the 20 days before the month too: without them, asks joined to older requests stay hidden.
-- The Smart tracker (Output 1), Claude (Output 2) and Gemini (Output 3) each work **alone** on the **same chat**; none sees another’s answer. The portal is used only to check the results afterwards.
-- The test chat must hold **everything** the tracker can read: every Slack message and thread reply (replies in the window to older threads included, under their parent), every message of the page’s own WhatsApp groups, and **every message of shared groups such as Rahul DP Campaign** in the window, not only the ones that name the page. (In the 1–14 Dec test, Shanu’s plain briefs were left out, so Claude and Gemini saw two links without their requests.)
-- The window: every request made in the period, plus every link that went live in the period even if its request was earlier (up to 20 days earlier).
-- For each output record the time taken and the tokens used. The standard is every request and link found by any output, checked against the actual messages.
+**No date limit:** a request is made for every month that was fetched, on WhatsApp exactly as on Slack. **An Instagram link is looked up once** (ScrapeCreators); the answer stays in the “IG cache” tab and is used again in every later backfill. A link that did not open is asked again after a day, three times at most.
 
-## Changes on 24 Dec (from the TIM Slack test)
+Not proven yet on real data: OCR on many real pictures, doubt messages to the page managers, Slack channels other than theindianmemes, and WhatsApp groups other than Rahul DP Campaign.
 
-These are in the test code only. The live bot does the old thing until they are added to it.
-
-| Rule | Before | Now |
-| --- | --- | --- |
-| Order of work | Requests first, links looked for in their threads | Links first, then requests, then match |
-| Whose link is live | Anyone in the thread except the requester | Only the people who post for the page |
-| Messages in a row | Same person within 10 minutes | Within 2 minutes, nobody in between; all threads read together |
-| A request with its link | Could still take later messages | Closed |
-| Slot question | A request with an asset | Same, and the asset may come later in the thread |
-| Stopped, then sent again | Not written | Two rows: Cancelled + new |
-| Same creative sent again | Became a new request | The same request |
-| Second post or story in a thread | Time of the link | Time and person of the ask |
-| Link missing in chat | Claude’s daily portal check | The tracker takes it from the portal card |
-| Link inside an insight request | Never a campaign | Own row in its live month when it is in no month’s data |
-| FOC | WhatsApp posts with no portal card after 15 days | Only DP (all pages), DP Pages x Meme’d, and a FOC answer to the Ops bot on Slack; no portal check |
-| Page changed | Cancelled | Cancelled, with the new page in Notes |
-| Notes | No column | The reason, only when unusual |
-
-**Kept from the old rulebook, not in the test code** (the test reads only TIM’s Slack text): Instagram caption and hashtag matching, OCR and image check, all WhatsApp rules, every other page, Gemini’s second opinion, the dashboard and portal rules.
-
-## Code status (24 Dec, night)
-
-**Built in the test copy, not live yet** (goes live only when the user says “push”): links first then requests then match, for every Slack channel; Notes; the 24 Dec FOC rules; drafts every 10 minutes that stay off the dashboard; the “Portal cards” tab; the caption match rules; text of Slack pictures read within about 10 minutes; the nightly second reading of Slack; edited messages; “Last checked on” on the websites; the new Claude check and portal check instructions. the WhatsApp entry sheet; doubts sent to the page managers (tested with a fake Slack only). Not tested yet: OCR on many real pictures, and the entry sheet with real rows.
-
-**Live today** (the older rules):
-
-| # | Rule | Where in this rulebook |
-| --- | --- | --- |
-| 1 | WhatsApp: an asset or reel link plus an edit instruction is a request | What counts as a request |
-| 2 | WhatsApp: hold, skip and cancel words change the status (checked before links are matched) | Status |
-| 3 | Time alone never decides a link; brand must match when the request is over a day old (Slack and WhatsApp) | Matching live links |
-| 4 | Instagram repost and comment asks are not requests | What counts as a request |
-| 5 | A follow-up “take it live” with no new brief is the same request (announcement + asset later; same person later the same day) | What counts as a request |
-| 6 | Request time is the ask, not a later message | Filling each field |
-| 7 | Clean campaign names, in the order portal → insight request → brief → Not named | Filling each field |
-| 8 | Post type only from Instagram (already in the code: the Instagram type replaces the guess once the link is checked) | Filling each field |
-| 9 | A story’s post time from the story id | Filling each field |
-| 10 | The AI (Gemini) checks in batches; switched off in the test copy | How it works end to end |
-| 11 | Test chat includes all of shared groups like Rahul DP Campaign | Testing the three outputs |
-| – | Slack link matching Step A / Step B | Matching live links |
-| 12 | Page team: unnamed asks go to the tagged or answering admin’s pages; “schedule kar dena” + mandates is an ask; profile links name the page | Deciding the page |
-| 13 | Media check (Step C): request images vs live post caption, slide captions and slide text, only for links with no request | Matching live links |
-
-**WhatsApp:** the chat rules above and the JSON upload are in the test copy of the bot and the website (one group: 27 of 27 requests, the same as the test script). Not live yet; no second group tested.

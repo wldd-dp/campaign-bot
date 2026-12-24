@@ -24,31 +24,10 @@ const CONFIG = {
   TAB: 'Slack log',
   TZ: 'Asia/Kolkata',
 };
-// TEST PHASE (user, 24 Dec): everything the bot and the website write goes to ONE temporary sheet, "TEST - Campaign Tracker (temporary)",
-// a full copy of the bot sheet and the dashboard. The real dashboard is never touched. Going live for real: set TEST_BOOK to ''.
-const TEST_BOOK = '1pIWxjgZUvh0QCKp2GDSRMdVjT2mfgQXL2-J-OMmKpAQ';
-if (TEST_BOOK) CONFIG.DASH_ID = TEST_BOOK;
-const MEM = TEST_BOOK ? 'T1_' : '';     // the test has its own memory of what was read (starts empty); the real one is not touched
+// LIVE since 25 Dec 2026 (fresh start: all campaign data from 1 Oct 2026 was read again). Campaigns: this sheet + the dashboard, nothing else.
+const MEM = 'L1_';     // prefix of "what has been read" (new on 25 Dec, so every page and group can be backfilled from zero)
 let BOOK_ = null;
-function book_() { return BOOK_ || (BOOK_ = TEST_BOOK ? SpreadsheetApp.openById(TEST_BOOK) : SpreadsheetApp.getActiveSpreadsheet()); }
-// Test phase: new Slack messages also go in the real Slack log, so nothing is missing there when the test ends.
-function mirrorLog_(rows) {
-  if (!TEST_BOOK || !rows.length) return;
-  try {
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.TAB), last = sh.getLastRow();
-    const have = new Set(last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => r[0]) : []), add = rows.filter(r => !have.has(r[0]));
-    if (add.length) sh.getRange(last + 1, 1, add.length, HEADERS.length).setValues(add);
-    if (add.some(x => x[2] === '#' + FIM_CHANNEL)) fixFimPages(sh);
-  } catch (e) { Logger.log('real Slack log: ' + e); alertUser('real Slack log (test phase)', e); }
-}
-// Test phase: the campaigns website (…?test=1) reads its tabs from the temporary sheet through the bot, so that sheet stays private.
-const TEST_TABS = ['Requests', 'Daily posts', 'Followers', 'Insights', 'Sync log', 'Accounts', 'Post list'];
-function testTab_(name) {
-  if (!TEST_BOOK || TEST_TABS.indexOf(name) < 0) return { ok: false, error: 'no such tab' };
-  const sh = book_().getSheetByName(name), v = sh.getDataRange().getDisplayValues();
-  while (v.length > 1 && v[v.length - 1].every(x => x === '')) v.pop();
-  return { ok: true, csv: v.map(r => r.map(x => /[",\n\r]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x).join(',')).join('\n') };
-}
+function book_() { return BOOK_ || (BOOK_ = SpreadsheetApp.getActiveSpreadsheet()); }
 
 // Keys live in Script Properties (Project Settings → Script Properties), never in GitHub.
 // setup() moves them there once; after that this file can be updated from GitHub as it is.
@@ -109,13 +88,12 @@ function doPost(e) {
 const ALERT_USER = 'U0BARFAHDL5';
 // PRODUCTION PAUSED (user, 23 Dec 2026): testing phase only. The bot still LOGS Slack / WhatsApp messages (raw data),
 // but the tracker rebuild, AI calls, dashboard writes and the nightly DM are stopped. Set to false to go live again.
-// 24 Dec, 11:45 PM: false again, but everything is written to the temporary sheet (TEST_BOOK) only.
 const PRODUCTION_PAUSED = false;
 // FLOW (user, 24 Dec): Smart tracker drafts every 10 minutes → portal check → Claude check (11 AM, 3, 7 and 11 PM) → dashboard.
 // The bot never writes a draft on the dashboard; only Claude's check does. Gemini is on hold.
 const DRAFTS_TO_DASHBOARD = false;
 const USE_GEMINI = false;
-const PAUSED_JOBS = ['runSmart', 'dailyReport', 'threeWay', 'sampleRun'];
+const PAUSED_JOBS = ['runSmart', 'dailyReport'];
 function guard(name, fn) {
   if (PRODUCTION_PAUSED && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': production paused (testing phase)'); return; }
   try { return fn(); } catch (err) { alertUser(name, err); throw err; }
@@ -152,7 +130,6 @@ function doPost_(e) {
   if (body.action === 'waUploaded') return out(WADRIVE.uploaded(body.group, body.hid));
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
-  if (body.action === 'testTab') return out(testTab_(String(body.name || '')));
   if (body.action === 'doubtReply') return out(Object.assign({ ok: true }, DOUBTS.reply({ user: String(body.user || ''), channel: String(body.channel || ''), thread: String(body.thread || ''), text: String(body.text || '') })));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
@@ -203,7 +180,6 @@ function appendRows(raw) {
     });
     if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
     if (rows.some(x => x[2] === '#' + FIM_CHANNEL)) fixFimPages(sh);
-    mirrorLog_(rows);
     if (rows.length) markSmartDirty();
     try { ensureDailyReport(); } catch (e) { Logger.log('daily report trigger: ' + e); }
     const props = PropertiesService.getScriptProperties();
@@ -463,8 +439,7 @@ function runBackfill_() {
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
     state.chans.forEach(id => props.setProperty(MEM + 'LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
-    // (24 Dec) no Smart tracker run here: a backfill only reads and saves messages; matching is the tracker's own run
-    if (TEST_BOOK) try { markSmartDirty(true); } catch (e) { Logger.log('tracker after backfill: ' + e); }   // test phase: the draft is made after every backfill, also when nothing was new
+    try { markSmartDirty(true); } catch (e) { Logger.log('tracker after backfill: ' + e); }   // the draft is made after every backfill, also when nothing was new
     // Tell the person who started it that it's done.
     if (state.notify) {
       try {
@@ -764,10 +739,8 @@ function draftRows(keepClock) {
   const wsh = book_().getSheetByName(WA_TAB);
   const waData = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues() : [];
   // instagram.com/share/… links → the real post / story link (looked up once, kept in "IG cache")
-  let entry = [];
-  try { entry = WAENTRY.read(); } catch (e) { Logger.log('WhatsApp entry sheet: ' + e); alertUser('WhatsApp entry sheet', e); }
   let shares = {};
-  try { shares = resolveShares(rows.map(r => r[5] + ' ' + r[6]).concat(waData.map(r => String(r[4])), entry.map(r => r.live))); } catch (e) { Logger.log('share links: ' + e); }
+  try { shares = resolveShares(rows.map(r => r[5] + ' ' + r[6]).concat(waData.map(r => String(r[4])))); } catch (e) { Logger.log('share links: ' + e); }
   rows.forEach(r => { r[5] = applyShares(r[5], shares); r[6] = applyShares(r[6], shares); });
   // which page each recent post belongs to (needed to match live links to requests)
   try { prefetchOwners(rows); } catch (e) { Logger.log('owners: ' + e); }
@@ -782,23 +755,16 @@ function draftRows(keepClock) {
   const bopts = { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team, portalNames: LINK_NAMES,
     ownerOf: code => (ig[code] && ig[code].user) || '', fimPages: FIM_PAGES.map(x => x[0]) };
   let res;
-  try { res = SLACK2.build(rows, Object.assign({ portal: PORTAL, known: knownLinks_(waData.concat(entry.map(r => ['', '', '', '', r.live, '']))) }, bopts)); }                      // final rulebook, 24 Dec
+  try { res = SLACK2.build(rows, Object.assign({ portal: PORTAL, known: knownLinks_(waData) }, bopts)); }                      // final rulebook, 24 Dec
   catch (e) { Logger.log('new Slack matching: ' + e); alertUser('new Slack matching (old one used instead)', e); res = SMART.build(rows, bopts); }
   const slackReqs = res.requests.map(o => Object.assign(o, { type: slackType_(o), source: 'Slack', group: '' }));
   // WhatsApp
   // One live link = one request: if a link is already a Slack request, the WhatsApp copy is dropped.
   const slackCodes = new Set(slackReqs.map(o => (SMART.igCode(o.live || '') || {}).code).filter(Boolean));
   const notOnSlack = o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); };
-  const byHand = WAENTRY.build(entry, shares).filter(notOnSlack);
-  WAENTRY.portalLinks(byHand, slackReqs, PORTAL);
-  // requests read from an uploaded chat, if there is one: only what the sheet does not have (same link, or same page and person within 5 minutes)
-  const handCodes = new Set(byHand.map(o => (SMART.igCode(o.live || '') || {}).code).filter(Boolean)), who = x => String(x || '').toLowerCase().split(' ')[0];
-  const fromChat = buildWhatsAppRequests(words, shares, waData, PORTAL, slackReqs).filter(notOnSlack).filter(o => { const c = SMART.igCode(o.live || ''); return !(c && handCodes.has(c.code)) &&
-    !byHand.some(h => String(o.page).split(/\s*\/\s*/).indexOf(h.page) >= 0 && who(h.from) === who(o.from) && Math.abs(h.requestTs - o.requestTs) <= 300); });
-  const waReqs = byHand.concat(fromChat);
+  const waReqs = buildWhatsAppRequests(words, shares, waData, PORTAL, slackReqs).filter(notOnSlack);
   const all = slackReqs.concat(waReqs);
   try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
-  try { WAENTRY.checkPages(all); } catch (e) { Logger.log('entry sheet pages: ' + e); }
   all.forEach(o => {
     o.campaign = cleanName(o.campaign);
     const lc = SMART.igCode(o.live || '');
@@ -1501,145 +1467,6 @@ function readWhatsAppFile(f, from, to) {
   return { group, read: msgs.length, added: rows.length, media: mediaNote };
 }
 
-// ---------- WhatsApp requests filled in by hand (user, 24 Dec) ----------
-// A person writes every WhatsApp campaign request in the Google Sheet "WhatsApp campaign requests – daily entry"
-// (tab Requests, one row per page). The tracker reads it on every run. This replaces the chat exports.
-const WA_ENTRY_ID = '1JqHFmDL3mMsBm-3W50V-qMyFRt42puRKd8UYffyYuZU';
-const WA_ENTRY_TAB = 'Requests';
-var WAENTRY = (function () {
-  // column → heading (found by its name, so columns may be moved)
-  const COLS = { date: /^request date/i, time: /^request time/i, group: /whatsapp group/i, from: /^requested by/i, page: /^page/i, campaign: /^campaign/i,
-    deliverable: /^deliverable/i, asked: /what was asked/i, live: /^live link/i, status: /^status/i, paid: /^paid/i, notes: /^notes/i, by: /^filled by/i };
-  const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  const p2 = n => ('0' + n).slice(-2);
-  function read() {
-    const sh = SpreadsheetApp.openById(WA_ENTRY_ID).getSheetByName(WA_ENTRY_TAB);
-    if (!sh) throw new Error('tab "' + WA_ENTRY_TAB + '" is not in the WhatsApp entry sheet');
-    const n = sh.getLastRow(); if (n < 2) return [];
-    const v = sh.getRange(1, 1, n, Math.max(13, sh.getLastColumn())).getDisplayValues(), at = {};
-    Object.keys(COLS).forEach(k => { at[k] = v[0].findIndex(h => COLS[k].test(String(h).trim())); });
-    const miss = ['date', 'page', 'live', 'status'].filter(k => at[k] < 0);
-    if (miss.length) throw new Error('WhatsApp entry sheet: heading missing for ' + miss.join(', '));
-    return v.slice(1).map((r, i) => { const o = { row: i + 2 }; Object.keys(at).forEach(k => { o[k] = at[k] < 0 ? '' : String(r[at[k]] || '').trim(); }); return o; })
-      .filter(o => o.group || o.from || o.page || o.campaign || o.asked || o.live);   // empty rows (also when only a dropdown is filled)
-  }
-  // 24-12-2026, 24/12/26, 24 Dec, 24 Dec 2026, 2026-12-24 → { y, m, d }; null when it cannot be read
-  function day(t) {
-    t = String(t || '').trim(); let x, y, m, d;
-    if ((x = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(t))) { y = +x[1]; m = +x[2]; d = +x[3]; }
-    else if ((x = /^(\d{1,2})[-\/. ](\d{1,2})(?:[-\/. ](\d{2,4}))?$/.exec(t))) { d = +x[1]; m = +x[2]; y = +x[3] || 0; }
-    else if ((x = /^(\d{1,2})(?:st|nd|rd|th)?[-\/ ]?([a-z]{3})[a-z]*\.?,?[-\/ ]*(\d{2,4})?$/i.exec(t))) { d = +x[1]; m = MON.indexOf(x[2].toLowerCase()) + 1; y = +x[3] || 0; }
-    else return null;
-    if (y && y < 100) y += 2000;
-    if (!y) { const now = new Date(Date.now() + 19800000); y = now.getUTCFullYear(); if (Date.UTC(y, m - 1, d) > Date.now() + 2 * 86400000) y--; }   // no year: the last such day
-    const c = new Date(Date.UTC(y, m - 1, d));
-    return m >= 1 && m <= 12 && c.getUTCMonth() === m - 1 && c.getUTCDate() === d ? { y: y, m: m, d: d } : null;
-  }
-  // 5:30 PM, 5.30pm, 5 pm, 17:30 → minutes of the day; null when it cannot be read
-  function clock(t) {
-    const x = /^(\d{1,2})(?:[:.](\d{2}))?(?:[:.]\d{2})?\s*([ap])?\.?\s*(?:m\.?)?$/i.exec(String(t || '').trim());
-    if (!x || (!x[2] && !x[3])) return null;
-    let h = +x[1]; const mi = +(x[2] || 0);
-    if (x[3]) { if (h < 1 || h > 12) return h < 24 && /p/i.test(x[3]) ? h * 60 + mi : null; h = h % 12 + (/p/i.test(x[3]) ? 12 : 0); }
-    return h < 24 && mi < 60 ? h * 60 + mi : null;
-  }
-  function pageOf(t) {
-    const k = String(t || '').trim().replace(/^@/, '').toLowerCase();
-    if (!k) return '';
-    if (PAGE_USERS.indexOf(k) >= 0) return k;
-    const flat = x => x.replace(/[^a-z]/g, ''), hit = PAGE_USERS.filter(u => flat(u) === flat(k) || 'the' + flat(k) === flat(u))[0];
-    if (hit) return hit;
-    const h = WA.pagesIn(' ' + k + ' ').filter((x, i, a) => !(x === 'theindianmemes' && a.indexOf('freshindianmemes') >= 0));   // "fresh indian memes page"
-    return h.length === 1 ? h[0] : '';
-  }
-  function status(t) {
-    return /cancel|drop/i.test(t) ? 'Cancelled' : /hold/i.test(t) ? 'On hold' : /reject/i.test(t) ? 'Rejected by client' : /live|posted|done/i.test(t) ? 'Live' : 'Pending';
-  }
-  // rows of the sheet → requests, in the same shape as the Slack ones. shares: instagram.com/share links already resolved.
-  function build(rows, shares) {
-    const out = [], usedKey = {}, now = Date.now() / 1000;
-    rows.forEach(r => {
-      const d = day(r.date), c = clock(r.time), doubt = [], note = [];
-      const t = d ? Date.UTC(d.y, d.m - 1, d.d) / 1000 - 19800 + (c === null ? 0 : c * 60) : 0;
-      const links = SLACK2.links(applyShares(r.live, shares || {})), page = pageOf(r.page), st = status(r.status);
-      if (!d) doubt.push(r.date ? 'Request date "' + r.date + '" cannot be read' : 'Request date not filled');
-      else if (t > now + 86400) doubt.push('Request date is in the future');
-      else if (now - t > 120 * 86400) doubt.push('Request date is more than 4 months old');
-      if (d && c === null) doubt.push(r.time ? 'Request time "' + r.time + '" cannot be read' : 'Request time not filled');
-      if (!r.page) doubt.push('Page not filled'); else if (!page) doubt.push('"' + r.page + '" is not one of our pages');
-      if (!r.group) doubt.push('WhatsApp group not filled');
-      if (!r.from) doubt.push('Requested by not filled');
-      if (r.live && !links.length) doubt.push('Live link is not an Instagram post, reel or story link');
-      if (links.length > 1) doubt.push(links.length + ' links in one row, split into ' + links.length + ' rows');
-      const from = r.from.replace(/\s*WLDD\s*$/i, '').trim(), type = waType_(r.group, from);
-      if (/^foc/i.test(r.paid) && type !== 'FOC') doubt.push('Marked FOC in the sheet, but this group is not a FOC group');
-      if (r.notes) note.push(r.notes);
-      (links.length ? links : [null]).forEach(l => {
-        const story = l ? l.kind === 'story' : /story/i.test(r.deliverable), lt = l ? SLACK2.liveTime(l.code) : 0, more = [];
-        const url = l ? (l.kind === 'story' ? 'https://www.instagram.com/stories/' + (l.user || page) + '/' + l.code + '/' : 'https://www.instagram.com/' + (l.kind === 'reel' ? 'reel' : 'p') + '/' + l.code + '/') : '';
-        let s = st;
-        if (l && (st === 'Pending' || st === 'On hold')) s = 'Live';
-        else if (l && st !== 'Live') more.push('Marked ' + st + ', but it has a live link');
-        else if (!l && st === 'Live') { s = 'Link not found'; if (!r.live) more.push('Marked Live in the sheet, but the link is not filled'); }
-        if (l && d && lt && lt < t - 3600) more.push('The link went live before the request time');
-        const ts = t || lt || now, all = doubt.concat(more);
-        let key = 'WAE|' + (r.group || '-') + '|' + (t || 'no date') + '|' + (page || r.page || '-') + '|' + (l ? l.code : story ? 'story' : 'post');
-        if (usedKey[key]) key += '|' + (++usedKey[key]); else usedKey[key] = 1;
-        out.push({ requestTs: ts, request: d ? p2(d.d) + '-' + p2(d.m) + '-' + d.y + (c === null ? '' : ' ' + (Math.floor(c / 60) % 12 || 12) + ':' + p2(c % 60) + (c >= 720 ? ' PM' : ' AM')) : '',
-          post: lt ? Utilities.formatDate(new Date(lt * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a') : '', page: page || r.page, entryPage: page, campaign: r.campaign || 'Not named', deliverable: r.deliverable, live: url, status: s, from: from, slack: '',
-          group: r.group, source: 'WhatsApp', type: type, key: key, byHand: true, sure: !all.length, matchedBy: l ? 'Filled by hand' : 'No link yet', notes: note.concat(all).join('; '), old: '', sourceHint: '', thread: '', files: '',
-          why: 'WhatsApp entry sheet, row ' + r.row + (r.by ? ', filled by ' + r.by : ''), text: (r.campaign + ' ' + r.asked).trim() });
-      });
-    });
-    return merge(out);
-  }
-  // one link = one row: the same link on two rows of the sheet becomes one, the empty fields filled from the other
-  function merge(rows) {
-    const by = {}, out = [];
-    rows.forEach(o => {
-      const c = SMART.igCode(o.live || ''), a = c && by[c.code];
-      if (!a) { out.push(o); if (c) by[c.code] = o; return; }
-      if (o.requestTs < a.requestTs && o.request) ['requestTs', 'request', 'from', 'type', 'group', 'key'].forEach(k => { a[k] = o[k]; });
-      ['request', 'from', 'group', 'page', 'deliverable'].forEach(k => { if (!a[k]) a[k] = o[k]; });
-      if (a.campaign === 'Not named') a.campaign = o.campaign;
-      a.sure = false; a.notes = [a.notes, 'The same link is on two rows of the sheet (' + a.why.replace(/^.*row (\d+).*$/, '$1') + ' and ' + o.why.replace(/^.*row (\d+).*$/, '$1') + ')'].filter(Boolean).join('; ');
-    });
-    return out;
-  }
-  // a row with no link takes it from an approved portal card: same page, live within 20 days after the ask, the brand is in
-  // the card's name, exactly one card fits and the card fits exactly one row
-  function portalLinks(rows, all, PORTAL) {
-    const used = {}; all.concat(rows).forEach(o => { const c = SMART.igCode(o.live || ''); if (c) used[c.code] = 1; });
-    const open = rows.filter(o => !o.live && o.request && /^(Pending|Link not found)$/.test(o.status)), hits = {};
-    open.forEach(o => { o._c = Object.keys(PORTAL).filter(code => { const k = PORTAL[code], t = SLACK2.liveTime(code);
-      return !used[code] && /^Approved$/i.test(k.status) && k.page === o.page && t >= o.requestTs - 3600 && t - o.requestTs <= LOOKBACK_DAYS * 86400 && /^\d{12,}$/.test(code) === /story/i.test(o.deliverable) &&
-        k.name && strong_(mediaScore(o.text, k.name), o) && mediaScore(o.text, k.name).score > 0; }); o._c.forEach(c => { hits[c] = (hits[c] || 0) + 1; }); });
-    open.forEach(o => { const c = o._c; delete o._c; if (c.length !== 1 || hits[c[0]] !== 1) return;
-      const code = c[0], was = o.status; o.live = 'https://www.instagram.com/p/' + code + '/'; o.status = 'Live'; o.matchedBy = 'Portal name'; o.sourceHint = 'Portal + WhatsApp';
-      o.post = Utilities.formatDate(new Date(SLACK2.liveTime(code) * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-      if (was === 'Link not found') { o.notes = o.notes.replace(/(; )?Marked Live in the sheet, but the link is not filled/, '').replace(/^; /, ''); if (!o.notes) o.sure = true; }
-      o.notes = [o.notes, 'Link found on portal, not in the WhatsApp sheet'].filter(Boolean).join('; '); });
-  }
-  // after the Instagram check: the page the person wrote vs the account the link is on
-  function checkPages(rows) {
-    rows.forEach(o => { if (!o.byHand || !o.live) return;
-      const add = t => { o.sure = false; o.notes = [o.notes, t].filter(Boolean).join('; '); };
-      if (!o.entryPage && PAGE_USERS.indexOf(o.page) >= 0) {   // no page in the sheet: the link's own account is the page
-        o.notes = o.notes.split('; ').filter(x => x !== 'Page not filled' && !/ is not one of our pages$/.test(x)).join('; ');
-        if (!o.notes) o.sure = true;
-      }
-      const m = /live on @([\w.]+) \(not one of our pages\)/.exec(o.why || '');
-      if (m) add('The link is on @' + m[1] + ', not one of our pages'); else if (o.entryPage && o.page !== o.entryPage) add('Page in the sheet was ' + o.entryPage + ', the link is on ' + o.page); });
-  }
-  // did the sheet change since the last look? (hourly) – new Slack messages start a run anyway
-  function changed() {
-    const h = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(read())).map(b => ((b + 256) % 256).toString(16)).join('');
-    const p = PropertiesService.getScriptProperties(); if (p.getProperty('WA_ENTRY_HASH') === h) return false;
-    p.setProperty('WA_ENTRY_HASH', h); return true;
-  }
-  return { read: read, build: build, portalLinks: portalLinks, checkPages: checkPages, changed: changed, day: day, clock: clock, pageOf: pageOf };
-})();
-
 function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
   words = words || readWords();
   if (!data) {
@@ -1781,13 +1608,18 @@ function igCache() {
   if (!sh) { sh = ss.insertSheet(IG_CACHE_TAB); sh.setFrozenRows(1); }
   sh.getRange(1, 1, 1, 16).setValues([['Code', 'Type', 'Posted at (IST)', 'Account', 'Checked at', 'Posted epoch', 'Likes', 'Comments', 'Views', 'Caption', 'Slides', 'Slide captions', 'Slide text', 'Image fingerprints', 'OCR decision', 'OCR extra check']]);
   const last = sh.getLastRow();
-  const map = {};
+  const map = {}, failed = {};
   if (last > 1) sh.getRange(2, 1, last - 1, 14).getValues().forEach((r, i) => {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
-    if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) return;
+    if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) {
+      // no needless API calls (user, 25 Dec): asked again only after a day, and 3 times at most
+      const f = failed[r[0]] = failed[r[0]] || { n: 0, at: 0, type: '' }; f.n++; f.type = String(r[1]); f.at = Math.max(f.at, istEpoch(String(r[4]).replace(/^'/, ''))); return;
+    }
     map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), slideText: String(r[12] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
+  Object.keys(failed).forEach(c => { const f = failed[c]; if (!map[c] && (f.n >= 3 || Date.now() / 1000 - f.at < 86400))
+    map[c] = { type: f.type, at: '', user: '', epoch: shortcodeTime(c), likes: '', comments: '', views: '', caption: '', slideCaps: '', slidesN: '0', checked: f.at }; });
   return { sh, map };
 }
 
@@ -2333,55 +2165,6 @@ var LEARN = (function () {
   }
   return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, apply: apply, rowFrom: rowFrom };
 })();
-
-// ONE-TIME TEST (run it from the Apps Script editor): sends the December 2026 messages the rules were unsure about
-// to Gemini and saves the answers in "Tracker words" as Type "test" rows (the tracker ignores them),
-// so Claude can compare Gemini with the dashboard. Uses about 40–50 Gemini calls. Changes nothing else.
-function testGemini() { return guard('testGemini', testGemini_); }
-function testGemini_() {
-  RUN_START = Date.now();
-  const d = draftRows(true);
-  const from = Date.UTC(2026, 11, 1) / 1000 - 19800, to = Date.UTC(2026, 11, 21, 14, 0) / 1000 - 19800;
-  const items = d.all.filter(o => o.sure === false && o.requestTs >= from && o.requestTs < to).map(o => ({ o: o, row: true }))
-    .concat(d.unsure.filter(c => c.requestTs >= from && c.requestTs < to).map(c => ({ o: c, row: false })));
-  const sh = wordsSheet(), add = [], stamp = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-  // run it again to continue: messages already tested are skipped
-  const done = {};
-  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => { if (r[0] === 'test') done[r[1]] = 1; });
-  const already = items.filter(t => done[t.o.key]).length;
-  for (let k = items.length - 1; k >= 0; k--) if (done[items[k].o.key]) items.splice(k, 1);
-  let n = 0, err = '', busySkips = 0, busyRow = 0;   // 3 busy messages in a row = Gemini is overloaded: stop and try again later
-  for (let i = 0; i < items.length && i < 60; i++) {
-    if (Date.now() - RUN_START > 300 * 1000) { err = 'stopped at 5 min'; break; }
-    const t = items[i];
-    let a = null;
-    try { a = LEARN.pickOne(LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), d.words)), t.o.page); } catch (e) { err = String(e).slice(0, 150); if (/busy/.test(err)) { busySkips++; if (++busyRow >= 3) break; continue; } break; }
-    busyRow = 0;
-    n++;
-    if (a && a.limit) { err = 'Gemini daily limit reached'; break; }
-    add.push(['test', t.o.key, JSON.stringify(Object.assign({ model: (a && a._model) || '' }, a || {})), (t.row ? 'draft row: ' + t.o.page + ' | ' + t.o.campaign + ' | ' + t.o.status : 'skipped message') + ' | ' + String(t.o.text || '').slice(0, 150),
-      'Gemini test', 'Test', stamp]);
-  }
-  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
-  const left = items.length - add.length;
-  const p = PropertiesService.getScriptProperties();
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
-  let runs = Number(p.getProperty('TEST_GEMINI_RUNS') || 0) + 1;
-  let again = false;
-  if (left > 0 && runs < 20 && !/daily limit/.test(err)) {
-    p.setProperty('TEST_GEMINI_RUNS', String(runs));
-    ScriptApp.newTrigger('testGemini').timeBased().after((busySkips ? 3 : 1) * 60 * 1000).create();   // continue by itself
-    again = true;
-  } else p.deleteProperty('TEST_GEMINI_RUNS');
-  const msg = ':test_tube: Gemini test: ' + add.length + ' more checked now (' + (already + add.length) + ' of ' + (already + items.length) + ' in all)' +
-    (busySkips ? ', ' + busySkips + ' skipped because Gemini was busy' : '') + (err && !busySkips ? ' (' + err + ')' : '') +
-    (left > 0 ? (again ? '. Continuing by itself in a few minutes.' : '. Stopped (' + (err || 'too many runs') + ') – run testGemini again later.') : '. All done – tell Claude "gemini test done".');
-  // only the first and the last message are sent, so Slack isn't flooded
-  if (again && runs > 1) { Logger.log(msg); return msg; }
-  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
-  Logger.log(msg);
-  return msg;
-}
 
 // The Smart tracker runs every 10 minutes (user, 24 Dec) when there are new messages: the first new message starts the
 // 10 minutes, later ones do not push it back. soon = true (chat or photos just read, or links left over): in 1 minute.
@@ -4218,7 +4001,6 @@ var DOUBTS = (function () {
   function tab() { return book_().getSheetByName(DOUBT_TAB); }
   function rows(sh) { return sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, DOUBT_HEADERS.length).getValues().map((r, i) => ({ n: i + 2, r: r.map(x => String(x === null || x === undefined ? '' : x)) })) : []; }
   function people(page) {
-    if (TEST_BOOK) return [DOUBT_ALWAYS];                  // test phase: only Ritik, no DM to the page managers
     const out = []; String(page || '').split(/\s*[\/,]\s*/).forEach(p => (PAGE_MANAGERS[p.trim().replace(/^@/, '')] || []).forEach(u => { if (out.indexOf(u) < 0) out.push(u); }));
     if (out.indexOf(DOUBT_ALWAYS) < 0) out.push(DOUBT_ALWAYS); return out;
   }
@@ -4289,231 +4071,6 @@ var DOUBTS = (function () {
 function sendDoubts_() { try { return DOUBTS.send(); } catch (e) { Logger.log('doubts: ' + e); alertUser('doubt DMs', e); return 0; } }
 
 
-// Run from the Apps Script editor: one test call to Kimi through the bot (gives up after 25 s). The log shows the answer or the error.
-function testKimi() {
-  const t = Date.now();
-  const res = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    payload: JSON.stringify({ secret: CONFIG.SHARED_SECRET, model: 'nv:moonshotai/kimi-k3.1-pro', nvkey: CONFIG.NVIDIA_KEY, prompt: 'Reply with JSON only: {"ok": true}' }) });
-  Logger.log('Kimi via bot ' + res.getResponseCode() + ' in ' + Math.round((Date.now() - t) / 1000) + ' s: ' + res.getContentText().slice(0, 600));
-}
-
-
-// ===================== END-TO-END SAMPLE TEST =====================
-// Run sampleRun once from the editor. It runs the whole bot process (raw data → rules → AI → comparison → what the bot
-// would add to the dashboard) for ONE page and a few days, and writes every step to a separate test sheet.
-// It changes nothing in the real sheets (no Tracker words, no dashboard). Claude's own saved answers are NOT used,
-// so the rules and the AI are tested on their own. It continues by itself every minute until done, then DMs you.
-const SAMPLE = { SHEET_ID: '1p2cSP2KoWN39rivhQbOhj_RaBkRpzKhp_-E-JVX1xy8', PAGE: 'theindianmemes', CHANNEL: 'theindianmemes-campaign-dp-team',
-  FROM: '2026-12-01', TO: '2026-12-05' };
-function sampleRun() { return guard('sampleRun', sampleRun_); }
-function sampleRun_() {
-  RUN_START = Date.now();
-  const p = PropertiesService.getScriptProperties();
-  const from = Date.parse(SAMPLE.FROM + 'T00:00:00+05:30') / 1000, to = Date.parse(SAMPLE.TO + 'T00:00:00+05:30') / 1000 + 86400;
-  const inT = t => t >= from && t < to;
-  const ss = SpreadsheetApp.openById(SAMPLE.SHEET_ID);
-  const tab = (name, header) => { let sh = ss.getSheetByName(name); if (!sh) { sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); } return sh; };
-  const dt = x => x ? String(x).replace(/^(\d\d-\d\d-\d{4}) /, '$1\n') : '';
-  const runs = Number(p.getProperty('SAMPLE_RUNS') || 0) + 1; p.setProperty('SAMPLE_RUNS', String(runs));
-  const d = draftRows(true);
-  const words = d.words; words.checks = {};                      // test the rules + AI alone, without Claude's saved answers
-  const inWin = o => o.page === SAMPLE.PAGE && (inT(o.requestTs || 0) || inT(istEpoch(String(o.post || ''))));
-  const rules = d.all.filter(inWin).map(o => JSON.parse(JSON.stringify(o)));
-  const skipped = (d.unsure || []).filter(c => c.page === SAMPLE.PAGE && inT(c.requestTs || 0));
-  // 1) raw data (first run only)
-  if (!ss.getSheetByName('1 Raw Slack')) {
-    const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
-    const ch = r => String(r[2]).replace(/^#/, '') === SAMPLE.CHANNEL;
-    const tsIn = r => { const k = String(r[0]).split('|')[1] || ''; return inT(Number(k.split('.')[0]) || 0); };
-    const parents = {}; rows.forEach(r => { if (ch(r) && tsIn(r)) parents[String(r[0]).split('|')[1]] = 1; });
-    const raw = rows.filter(r => ch(r) && (tsIn(r) || parents[String(r[9])]));
-    const s1 = tab('1 Raw Slack', HEADERS); if (raw.length) s1.getRange(2, 1, raw.length, HEADERS.length).setValues(raw);
-    const wsh = book_().getSheetByName(WA_TAB);
-    const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => inT(Number(r[6]) || 0)) : [];
-    const s2 = tab('1 Raw WhatsApp', WA_HEADERS); if (wa.length) s2.getRange(2, 1, wa.length, WA_HEADERS.length).setValues(wa);
-    const RH = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Source', 'Request status', 'Requested by', 'Slack link', 'WhatsApp group', 'Rules sure?', 'Why (rules)', 'Key'];
-    const s3 = tab('2 Rules', RH);
-    const out = rules.map(o => [dt(o.request), dt(o.post), o.page, o.campaign, o.deliverable, o.live, o.source, o.status, o.from, o.slack || '', o.group || '', o.sure === false ? 'Unsure' : 'Sure', o.why, o.key]);
-    if (out.length) s3.getRange(2, 1, out.length, RH.length).setValues(out);
-    const s3b = tab('2 Rules skipped', ['Time', 'From', 'Message', 'Why skipped', 'Key']);
-    const sk = skipped.map(c => [c.request || '', c.from || '', String(c.text || '').slice(0, 500), c.why || '', c.key]);
-    if (sk.length) s3b.getRange(2, 1, sk.length, 5).setValues(sk);
-  }
-  // 2) AI: every non-live request row + every skipped message with signs of an ask
-  const AH = ['Key', 'Kind', 'Message (short)', 'Model', 'AI: request?', 'AI: page', 'AI: campaign', 'AI: deliverable', 'AI: status', 'AI: reason'];
-  const s4 = tab('3 AI', AH);
-  const done = {}; if (s4.getLastRow() > 1) s4.getRange(2, 1, s4.getLastRow() - 1, 1).getValues().forEach(r => done[r[0]] = 1);
-  const todo = rules.filter(o => !o.live).map(o => ({ o: o, row: true })).concat(skipped.map(c => ({ o: c, row: false }))).filter(t => !done[t.o.key]);
-  const add = []; let err = '';
-  for (let i = 0; i < todo.length; i++) {
-    if (Date.now() - RUN_START > 270 * 1000) { err = 'time'; break; }
-    const t = todo[i]; let a = null;
-    try { a = LEARN.pickOne(LEARN.ask(LEARN.prompt(LEARN.itemOf(t.o, t.row), words)), t.o.page); } catch (e) { err = String(e).slice(0, 120); break; }
-    if (a && a.limit) { err = 'all AI daily limits used'; break; }
-    add.push([t.o.key, t.row ? 'rules row' : 'rules skipped', String(t.o.text || '').slice(0, 200), (a && a._model) || 'no answer',
-      a && typeof a.is_request === 'boolean' ? (a.is_request ? 'Yes' : 'No') : '?', (a && a.page) || '', (a && a.campaign) || '', (a && a.deliverable) || '', (a && a.status) || '', (a && a.reason) || '']);
-  }
-  if (add.length) s4.getRange(s4.getLastRow() + 1, 1, add.length, AH.length).setValues(add);
-  const left = todo.length - add.length;
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'sampleRun') ScriptApp.deleteTrigger(t); });
-  if (left > 0 && runs < 20 && !/daily limits/.test(err)) { ScriptApp.newTrigger('sampleRun').timeBased().after(60 * 1000).create(); Logger.log('sample: ' + left + ' AI checks left, continuing'); return; }
-  // 3) comparison + what the bot would add to the dashboard
-  const ai = {}; if (s4.getLastRow() > 1) s4.getRange(2, 1, s4.getLastRow() - 1, AH.length).getValues().forEach(r => {
-    if (r[4] === '?') return; ai[r[0]] = { is_request: r[4] === 'Yes', page: r[5], campaign: r[6], deliverable: r[7], status: r[8], reason: r[9] }; });
-  const fin = rules.map(o => JSON.parse(JSON.stringify(o)));
-  fin.forEach(o => { if (ai[o.key]) LEARN.apply(o, ai[o.key], 'AI'); else if (!o.checked) o.checked = o.live ? 'Rules + live link' : (o.sure === false ? 'Rules (unsure)' : 'Rules'); });
-  skipped.forEach(c => { const a = ai[c.key]; if (a && a.is_request) fin.push(LEARN.rowFrom(c, a, 'AI')); });
-  const CH = ['Key', 'Message (short)', 'Rules said', 'AI said', 'Agree?', 'Checked by'];
-  const s5 = tab('4 Comparison', CH);
-  const cmp = rules.map(o => { const a = ai[o.key]; const f = fin.filter(x => x.key === o.key)[0] || {};
-      return [o.key, String(o.text || '').slice(0, 200), 'Request (' + o.status + ')', o.live ? '(live link – not asked)' : a ? (a.is_request ? 'Request' : 'Not a request') + ' – ' + a.reason : 'no answer',
-        o.live ? 'n/a' : a ? (a.is_request ? 'Yes' : 'NO') : '?', f.checked || ''];
-    }).concat(skipped.map(c => { const a = ai[c.key];
-      return [c.key, String(c.text || '').slice(0, 200), 'Not a request (skipped: ' + c.why + ')', a ? (a.is_request ? 'Request' : 'Not a request') + ' – ' + a.reason : 'no answer',
-        a ? (a.is_request ? 'NO' : 'Yes') : '?', a && a.is_request ? 'Disagree – Claude decides' : 'Rules + AI agree (skip)']; }));
-  if (cmp.length) s5.getRange(2, 1, cmp.length, CH.length).setValues(cmp);
-  const BH = ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Old link', 'Type', 'Source', 'Request status',
-    'Likes', 'Comments', 'Views', 'Portal card status', 'Match (Bot / To check)', 'Requested by', 'Slack link', 'WhatsApp group', 'Checked by'];
-  const s6 = tab('5 Bot to dashboard', BH);
-  const brows = fin.filter(o => o.status !== 'Not a request').sort((a, b) => (a.requestTs || 0) - (b.requestTs || 0)).map(o => {
-    const c = SMART.igCode(o.live || ''), ok = PAGE_USERS.indexOf(o.page) >= 0 && (!!o.live || /^(Rules \+ AI agree|Claude|Rules \+ live link)$/.test(o.checked || ''));
-    const type = o.source !== 'WhatsApp' ? slackType_(o) : waType_(o.group, o.from);
-    return [dt(o.request), dt(o.post), o.page, o.campaign || 'Not named', o.deliverable || '—', c ? c.url : (o.live || ''), '', type, o.source || 'Slack', o.status || 'Pending',
-      o.likes === undefined ? '' : o.likes, o.comments === undefined ? '' : o.comments, o.views === undefined ? '' : o.views, '', ok ? 'Bot' : 'To check', o.from ? "'" + o.from : '', o.slack || '', o.group || '', o.checked || ''];
-  });
-  if (brows.length) s6.getRange(2, 1, brows.length, BH.length).setValues(brows);
-  // the truth: the real dashboard rows of this page for these days (already checked and corrected by Claude)
-  const dsh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests');
-  const dd = dsh.getRange(2, 1, dsh.getLastRow() - 1, 19).getValues().filter(r => String(r[2]) === SAMPLE.PAGE &&
-    (inT(istEpoch(String(r[0]).replace(/\n/, ' '))) || inT(istEpoch(String(r[1]).replace(/\n/, ' ')))));
-  const s7 = tab('6 Truth (dashboard)', ['Request date & time', 'Post date & time', 'Page', 'Campaign / Brand', 'Deliverable', 'Live Link', 'Old link', 'Type', 'Source', 'Request status',
-    'Likes', 'Comments', 'Views', 'Portal card status', 'Match', 'Requested by', 'Slack link', 'WhatsApp group', 'Key']);
-  if (dd.length) s7.getRange(2, 1, dd.length, 19).setValues(dd);
-  p.deleteProperty('SAMPLE_RUNS');
-  const msg = ':test_tube: Sample test done (' + SAMPLE.PAGE + ', ' + SAMPLE.FROM + ' to ' + SAMPLE.TO + '): ' + rules.length + ' rules rows, ' + skipped.length +
-    ' skipped messages, ' + Object.keys(ai).length + ' AI answers, ' + brows.length + ' rows the bot would add, ' + dd.length + ' real dashboard rows. Tell Claude "sample done".';
-  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
-  Logger.log(msg);
-}
-
-// ===================== THREE-WAY TEST =====================
-// Run threeWay once from the editor. Same raw data for everyone:
-//  "0 Chat (readable)"  = the Slack channel (threads under their message) + every WhatsApp group, written like a chat
-//  "Output 1 – Smart tracker" = the rules alone
-//  "Output 2a / 2b – AI"     = an AI alone reads the whole chat and lists every request itself (it never sees the rules' answer)
-// Claude then reads the same chat for Output 3 and compares. Writes only to the test sheet.
-function threeWay() { return guard('threeWay', threeWay_); }
-function threeWay_() {
-  RUN_START = Date.now();
-  const ss = SpreadsheetApp.openById(SAMPLE.SHEET_ID);
-  const from = Date.parse(SAMPLE.FROM + 'T00:00:00+05:30') / 1000, to = Date.parse(SAMPLE.TO + 'T00:00:00+05:30') / 1000 + 86400, upto = to + 2 * 86400;
-  const fmt = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-  const fresh = (name, header) => { let sh = ss.getSheetByName(name); if (sh) sh.clearContents(); else sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); return sh; };
-  // ---- the readable chat ----
-  const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
-  const tsOf = r => Number((String(r[0]).split('|')[1] || '').split('.')[0]) || 0;
-  const sl = rows.filter(r => String(r[2]).replace(/^#/, '') === SAMPLE.CHANNEL);
-  const parents = sl.filter(r => String(r[10]) !== 'Yes' && tsOf(r) >= from && tsOf(r) < upto).sort((a, b) => tsOf(a) - tsOf(b));
-  const lines = [['Where', 'Time (IST)', 'From', 'Message', 'Instagram links in it']];
-  const chat = ['=== SLACK CHANNEL #' + SAMPLE.CHANNEL + ' (page: ' + SAMPLE.PAGE + ') ==='];
-  parents.forEach(pr => {
-    const pts = String(pr[0]).split('|')[1];
-    const txt = String(pr[5]).replace(/\s+/g, ' ').slice(0, 1200);
-    chat.push('[' + fmt(tsOf(pr)) + '] ' + pr[4] + ': ' + txt + (pr[6] ? ' LINKS: ' + pr[6] : '') + (pr[8] ? ' FILES: ' + pr[8] : ''));
-    lines.push(['Slack', fmt(tsOf(pr)), String(pr[4]), String(pr[5]).slice(0, 3000), String(pr[6])]);
-    sl.filter(r => String(r[9]) === pts && String(r[10]) === 'Yes').sort((a, b) => tsOf(a) - tsOf(b)).forEach(r => {
-      chat.push('    ↳ reply [' + fmt(tsOf(r)) + '] ' + r[4] + ': ' + String(r[5]).replace(/\s+/g, ' ').slice(0, 600) + (r[6] ? ' LINKS: ' + r[6] : ''));
-      lines.push(['Slack (thread reply)', fmt(tsOf(r)), String(r[4]), String(r[5]).slice(0, 3000), String(r[6])]);
-    });
-  });
-  const wsh = book_().getSheetByName(WA_TAB);
-  const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => Number(r[6]) >= from && Number(r[6]) < upto) : [];
-  const groups = {}; wa.forEach(r => (groups[r[2]] = groups[r[2]] || []).push(r));
-  Object.keys(groups).forEach(g => {
-    chat.push('', '=== WHATSAPP GROUP "' + g + '" ===');
-    groups[g].sort((a, b) => Number(a[6]) - Number(b[6])).forEach(r => {
-      const who = WA_NAMES[String(r[3])] || String(r[3]);
-      chat.push('[' + fmt(Number(r[6])) + '] ' + who + ': ' + String(r[4]).replace(/\s+/g, ' ').slice(0, 800));
-      lines.push(['WhatsApp: ' + g, fmt(Number(r[6])), who, String(r[4]).slice(0, 3000), String(r[5])]);
-    });
-  });
-  // facts about every Instagram link (owner + post time), the same facts the rules get
-  const ig = igCache().map, facts = [];
-  chat.join('\n').replace(/instagram\.com\/(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)/g, (m, c) => { const i = ig[c]; if (i && facts.indexOf(c) < 0) facts.push(c); return m; });
-  const factLines = facts.map(c => c + ' = post on @' + ig[c].user + (ig[c].epoch ? ', live ' + fmt(ig[c].epoch) : ''));
-  const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, lines.length, 5).setValues(lines);
-  // ---- Output 1: the rules alone ----
-  const t1 = Date.now();
-  const d = draftRows(true);
-  const rulesSec = (Date.now() - t1) / 1000;
-  const inT = t => t >= from && t < to;
-  const rules = d.all.filter(o => o.page === SAMPLE.PAGE && inT(o.requestTs || 0));
-  const OH = ['Request date & time', 'Requested by', 'Where (Slack / WhatsApp group)', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Message (short)'];
-  const s1 = fresh('Output 1 – Smart tracker', OH);
-  const o1 = rules.sort((a, b) => a.requestTs - b.requestTs).map(o => [o.request, o.from, o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign, o.deliverable, o.live, o.status, String(o.text || '').replace(/\s+/g, ' ').slice(0, 200)]);
-  if (o1.length) s1.getRange(2, 1, o1.length, OH.length).setValues(o1);
-  // ---- Output 2: an AI reads the whole chat on its own ----
-  const prompt = [
-    'You track campaign requests for the Instagram meme page @' + SAMPLE.PAGE + ' (one of the "DP pages"). Below is the full chat of its Slack campaign channel (thread replies are under their message) and of every WhatsApp group, from ' + SAMPLE.FROM + ' to 2 days after ' + SAMPLE.TO + '.',
-    'List EVERY campaign request for @' + SAMPLE.PAGE + ' that was MADE between ' + SAMPLE.FROM + ' and ' + SAMPLE.TO + ' (inclusive, IST).',
-    'Rules: a request = an ask to post / take live / reshare something on @' + SAMPLE.PAGE + ' (a brief, an asset to go live, "take it live", "kar dena live", a story asked in a thread). Every page and every story ask is its own request. A request counts even if it was cancelled or never went live. In the Slack channel the page is @' + SAMPLE.PAGE + ' unless another page is named. In WhatsApp, count only requests for @' + SAMPLE.PAGE + ' (named, or a group that is only for this page). NOT requests: approvals of a draft, edits on a live post, "please check", chasers for a live link, insight/screenshot requests, the page team talking.',
-    'Live link: the Instagram link of @' + SAMPLE.PAGE + ' that was posted for that request (usually a reply in its thread, or the next link in that WhatsApp group). One link = one request. Use the link facts below to know whose post a link is.',
-    'Link facts: ' + (factLines.join('; ') || 'none'),
-    rulebook() ? 'THE RULEBOOK (follow it):\n' + rulebook() : '',
-    'CHAT:\n' + chat.join('\n'),
-    'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled", "why": "<short>"}]}',
-  ].join('\n\n');
-  const outAI = (name, list, note) => {
-    const sh = fresh(name, OH.concat(['Why (AI)']));
-    sh.getRange(1, 10).setValue(note);
-    const v = (list || []).map(x => [x.request_time || '', x.requested_by || '', x.where || '', x.campaign || '', x.deliverable || '', x.live_link || '', x.status || '', '', x.why || '']);
-    if (v.length) sh.getRange(2, 1, v.length, 9).setValues(v);
-    return v.length;
-  };
-  const parse = t => { const s = String(t || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(json)?/g, ''); try { return JSON.parse(s.trim()); } catch (e) {} const m = s.match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : null; } catch (e) { return null; } };
-  // Output 2: the best AI that answers, in the priority order (Kimi → Gemini Flash → DeepSeek → Flash Lite)
-  const tried = [], stat = {};
-  const viaBot = (model, extra) => {
-    const r = UrlFetchApp.fetch(CONFIG.WORKER_URL + '/ai', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify(Object.assign({ secret: CONFIG.SHARED_SECRET, model: model, prompt: prompt, max_tokens: 6000 }, extra || {})) });
-    if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
-    const jj = JSON.parse(r.getContentText()); stat.usage = jj.usage || null;
-    return jj.text;
-  };
-  const gem = m => {
-    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 8000 } }) });
-    if (r.getResponseCode() !== 200) throw new Error(r.getResponseCode() + ' ' + r.getContentText().slice(0, 120));
-    const j = JSON.parse(r.getContentText());
-    const um = j.usageMetadata || {}; stat.usage = { prompt_tokens: um.promptTokenCount, completion_tokens: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0), total_tokens: um.totalTokenCount };
-    return j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts.map(x => x.text || '').join('');
-  };
-  const chain = [
-    ['Gemini 3.8 Flash', () => gem('gemini-3.8-flash')], ['Gemini 3.6 Flash', () => gem('gemini-3.6-flash')], ['Gemini 3 Flash', () => gem('gemini-3-flash-preview')],
-  ];
-  let n2 = 'failed', used = '', aiSec = 0, aiWaste = 0;
-  for (let k = 0; k < chain.length; k++) {
-    const tk = Date.now();
-    try { stat.usage = null; const a = parse(chain[k][1]()); aiSec = (Date.now() - tk) / 1000; if (a && a.requests) { used = chain[k][0]; n2 = outAI('Output 2 – AI', a.requests, 'Model: ' + used + (tried.length ? ' (not available: ' + tried.join(', ') + ')' : '')); break; } tried.push(chain[k][0] + ' (bad answer)'); }
-    catch (e) { tried.push(chain[k][0]); Logger.log(chain[k][0] + ': ' + e); }
-    if (!used) aiWaste += (Date.now() - tk) / 1000;
-  }
-  // run stats: time and data for each output (Claude fills its own row)
-  const u = stat.usage || {};
-  const ss8 = fresh('Run stats', ['Output', 'Who', 'Time taken', 'Input', 'Output', 'Total', 'Notes']);
-  ss8.getRange(2, 1, 3, 7).setValues([
-    ['Output 1', 'Smart tracker (rules, Apps Script)', rulesSec.toFixed(1) + ' s', 'all Slack + WhatsApp log rows', '', 'no AI tokens (free code)', 'Time includes reading the whole log and the Instagram facts (cached)'],
-    ['Output 2', used || 'no AI answered', aiSec.toFixed(1) + ' s' + (aiWaste ? ' (+ ' + aiWaste.toFixed(0) + ' s waiting on AIs that failed: ' + tried.join(', ') + ')' : ''),
-      (u.prompt_tokens || '?') + ' tokens', (u.completion_tokens || '?') + ' tokens', (u.total_tokens || '?') + ' tokens', 'Prompt: ' + prompt.length + ' characters of chat + rules; free tier'],
-    ['Output 3', 'Claude', '(Claude fills in)', '', '', '', ''],
-  ]);
-  ['Output 2a – AI (Gemini)', 'Output 2b – AI (DeepSeek)'].forEach(n => { const x = ss.getSheetByName(n); if (x) ss.deleteSheet(x); });
-  const msg = ':test_tube: Three-way test ready: chat ' + (lines.length - 1) + ' messages, Output 1 (rules) ' + o1.length + ' requests, Output 2 (' + (used || 'no AI answered') + ') ' + n2 + '. Tell Claude "three-way done".';
-  try { slack('chat.postMessage', { channel: ALERT_USER, text: msg }); } catch (e) {}
-  Logger.log(msg);
-}
-
 // ---------------- self-update from GitHub ----------------
 // Every hour the script checks GitHub. When apps-script/Code.gs has a new commit, it saves that file
 // over this one (Apps Script API), points the web app at the new version (same /exec URL) and DMs the user.
@@ -4549,7 +4106,7 @@ function setup() {
 }
 
 function updateFromGitHub() {
-  try { guard('testHook', testHook_); } catch (e) {}   // one-time jobs, run by the newest code each hour (idempotent)
+  try { guard('hourlyJobs', hourlyJobs_); } catch (e) {}
   return guard('updateFromGitHub', () => updateFromGitHub_(false));
 }
 function updateFromGitHub_(force) {
@@ -4636,80 +4193,15 @@ function repostOnly(t) { t = String(t || ''); return REPOST_ONLY.test(t) && !REA
 
 function afterUpdate() {
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'afterUpdate') ScriptApp.deleteTrigger(t); });
-  return guard('afterUpdate', () => { testHook_(); });
+  return guard('afterUpdate', () => { hourlyJobs_(); });
 }
 
-// ===================== TEST: theindianmemes + sarcaxmic, 1–14 Dec =====================
-// Three independent outputs on the same chat (user's experiment, 23 Dec 2026):
-//   Output 1 = Smart tracker (rules), Output 2 = Claude (written by Claude in chat), Output 3 = Gemini (Flash only).
-// Scope: every request made 1–14 Dec, plus every link that went live 1–14 Dec even if its request was earlier.
-const TEST = {
-  SHEET_ID: '1p2cSP2KoWN39rivhQbOhj_RaBkRpzKhp_-E-JVX1xy8',
-  PAGES: [
-    { page: 'theindianmemes', channel: 'theindianmemes-campaign-dp-team', group: /indian\s*memes/i, words: /\b(the\s*)?indians?\s*me[mn]es\b|\btheindianme[mn]es\b|\bTIM\b/i },
-    // { page: 'sarcaxmic', channel: 'sarcaxmic-campaigns-dp-archived', group: /sarcaxmic/i, words: /\bsarcaxmic\b/i },   // later (user: theindianmemes first)
-  ],
-  FROM: '2026-12-01', TO: '2026-12-14',          // the window (inclusive, IST)
-  CONTEXT_FROM: '2026-11-11', CONTEXT_TO: '2026-12-21',   // chat shown: 20 days before (look-back), a week after (late links, statuses)
-  GEMINI_AT: '2026-12-23T03:50:00+05:30',        // run right after the chat + Output 1
-  MODELS: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview'],
-};
-const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by', 'Where', 'Campaign / Brand', 'Deliverable', 'Live link', 'Status', 'Why'];
-
-function testHook_() {
+// Jobs that run every hour (with the look for new code) and once after every update.
+function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
-  // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
-  // one-time (user, 24 Dec): clear The Indian Memes Internal so it can be uploaded and backfilled again as a clean test
-  if (p.getProperty('STOP_0145') !== '1') {
-    try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 20, 20)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
-    p.setProperty('STOP_0145', '1');
-  }
-  // one-time (user, 24 Dec 01:48): clear The Indian Memes Internal again (WhatsApp only) – after the stop above.
-  // Only until 02:45 IST, so it can never wipe a later upload if the update comes late.
-  if (p.getProperty('STOP_0341') !== '1') {
-    try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 22, 15)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
-    p.setProperty('STOP_0341', '1');
-  }
-  // one-time: December's photos of The Indian Memes Internal were lost (photo bug + the full export deleted as 'older'):
-  // forget what was read for this group so the website lets December be uploaded again (messages already saved are skipped)
-  if (p.getProperty('WA_TIM_COVER1') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) {
-      // the waiting re-reads of this group would mark December as read again → stop them first
-      history().filter(e => e.kind === 'WhatsApp' && e.what === 'The Indian Memes Internal' && (e.state === 'queued' || e.state === 'running'))
-        .forEach(e => { try { cancelJob_(e.id); } catch (x) { Logger.log('cancel: ' + x); } });
-      p.deleteProperty('COVER_WA_The Indian Memes Internal'); p.deleteProperty('LAST_BF_WA_The Indian Memes Internal');
-    }
-    p.setProperty('WA_TIM_COVER1', '1');
-  }
-  p.setProperty('WA_TIM_PHOTOS1', '1');   // (the full export is gone – December's photos come from a new upload instead)
-  if (p.getProperty('WA_TIM_PHOTOS1') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) try {   // until 24 Dec 8 PM IST
-      const r = WADRIVE.queue(['The Indian Memes Internal'], '2026-12-01', '2026-12-24', '', '', '');
-      Logger.log('photos again: ' + JSON.stringify(r));
-      if (r && r.started && r.started.length) p.setProperty('WA_TIM_PHOTOS1', '1');
-    } catch (e) { Logger.log('photos again: ' + e); }
-    else p.setProperty('WA_TIM_PHOTOS1', '1');
-  }
-  if (p.getProperty('WA_TIM_RESET4') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
-    p.setProperty('WA_TIM_RESET4', '1');
-  }
-  if (p.getProperty('WA_TIM_RESET3') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 23, 23, 0)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
-    p.setProperty('WA_TIM_RESET3', '1');
-  }
-  if (p.getProperty('WA_TIM_RESET2') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 23, 21, 15)) try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); }
-    p.setProperty('WA_TIM_RESET2', '1');
-  }
-  if (p.getProperty('WA_TIM_RESET') !== '1') { try { clearWhatsAppGroup_('The Indian Memes Internal'); } catch (e) { Logger.log('clear group: ' + e); } p.setProperty('WA_TIM_RESET', '1'); }
-  if (p.getProperty('LOG_WIPE_RESET') !== '1') {
-    Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_|LAST_BF_)/.test(k) || k === 'HISTORY' || k === 'WA_STATUS') p.deleteProperty(k); });
-    p.setProperty('LOG_WIPE_RESET', '1');
-  }
+  freshStart_(p);
   try { dailyHousekeeping_(); } catch (e) {}
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
-  if (!PRODUCTION_PAUSED) try { if (WAENTRY.changed()) markSmartDirty(); } catch (e) { Logger.log('WhatsApp entry sheet: ' + e); alertUser('WhatsApp entry sheet', e); }
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
   // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
   try {
@@ -4719,205 +4211,19 @@ function testHook_() {
   } catch (e) { Logger.log('restart waiting work: ' + e); }
   // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
   if (PRODUCTION_PAUSED) try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
-  // one-time reset (user, 23 Dec): the test starts from zero – nothing runs until startTest() is run
-  if (p.getProperty('TEST_RESET') !== '3') {
-    ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'TEST3_GEM_K', 'TEST3_RERUN', 'TEST3_GEM_FAIL', 'MEDIA_DECISIONS', 'TEST_START'].forEach(k => p.deleteProperty(k));
-    ScriptApp.getProjectTriggers().forEach(t => { if (/^(testGemini|testOutput1Next)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
-    p.setProperty('TEST_RESET', '3');
-    return;
-  }
-  if (p.getProperty('TEST_START') !== 'go') return;
-  if (Number(p.getProperty('TEST_MEDIA_LEFT') || 0) > 0 && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'testOutput1Next'))
-    ScriptApp.newTrigger('testOutput1Next').timeBased().after(60 * 1000).create();   // OCR left over → continue
 }
-
-// RUN THIS FROM THE EDITOR to start the test from zero (after the page's Slack data and the WhatsApp export with media are in).
-// 1) writes the readable chat, 2) a minute later builds Output 1 (two-table match + caption check + OCR), continuing every 2 minutes
-// until every link is read, then DMs you. Gemini is not used.
-function startTest() {
-  const p = PropertiesService.getScriptProperties();
-  ['TEST3_PREP', 'TEST_O1_VER', 'TEST_MEDIA_LEFT', 'MEDIA_DECISIONS'].forEach(k => p.deleteProperty(k));
-  ScriptApp.getProjectTriggers().forEach(t => { if (/^(testGemini|testOutput1Next)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
-  p.setProperty('TEST_START', 'go'); p.setProperty('TEST3_PREP', String(Date.now()));
-  guard('testPrep', testPrep_);
-  ScriptApp.newTrigger('testOutput1Next').timeBased().after(60 * 1000).create();
-  Logger.log('Test started: chat written; Output 1 starts in a minute.');
-}
-
-function testEpochs_() {
-  const d = s => Date.parse(s + 'T00:00:00+05:30') / 1000;
-  return { from: d(TEST.FROM), to: d(TEST.TO) + 86400, cFrom: d(TEST.CONTEXT_FROM), cTo: d(TEST.CONTEXT_TO) + 86400 };
-}
-
-// The chat each output reads, per page: Slack channel (every message and every thread reply in the context window,
-// replies to older threads shown under their parent) + WhatsApp messages of the page's groups or naming the page.
-function testChat_(pg) {
-  const E = testEpochs_();
-  const fmt = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-  const tsOf = r => Number((String(r[0]).split('|')[1] || '').split('.')[0]) || 0;
-  const log = sheet(), rows = log.getLastRow() > 1 ? log.getRange(2, 1, log.getLastRow() - 1, HEADERS.length).getValues() : [];
-  const sl = rows.filter(r => String(r[2]).replace(/^#/, '') === pg.channel);
-  const inC = t => t >= E.cFrom && t < E.cTo;
-  const byTs = {}; sl.forEach(r => { byTs[String(r[0]).split('|')[1]] = r; });
-  const parentKeys = {};
-  sl.forEach(r => { if (String(r[10]) !== 'Yes' && inC(tsOf(r))) parentKeys[String(r[0]).split('|')[1]] = true; });
-  sl.forEach(r => { if (String(r[10]) === 'Yes' && inC(tsOf(r))) parentKeys[String(r[9]).replace(/^'/, '')] = true; });   // older thread with a reply in the window
-  const parents = Object.keys(parentKeys).map(k => byTs[k] || null).filter(Boolean).sort((a, b) => tsOf(a) - tsOf(b));
-  const chat = ['=== SLACK CHANNEL #' + pg.channel + ' (page: ' + pg.page + ') ==='];
-  const lines = [];
-  parents.forEach(pr => {
-    const pts = String(pr[0]).split('|')[1];
-    const old = !inC(tsOf(pr));
-    chat.push('[' + fmt(tsOf(pr)) + '] ' + pr[4] + ': ' + String(pr[5]).replace(/\s+/g, ' ').slice(0, old ? 300 : 1500) + (pr[6] ? ' LINKS: ' + pr[6] : '') + (pr[8] ? ' FILES: ' + pr[8] : '') + (old ? ' (older message, shown for its thread)' : ''));
-    lines.push([pg.page, 'Slack', fmt(tsOf(pr)), String(pr[4]), String(pr[5]).slice(0, 3000), String(pr[6]), String(pr[12] || '')]);
-    sl.filter(r => String(r[9]).replace(/^'/, '') === pts && String(r[10]) === 'Yes' && inC(tsOf(r))).sort((a, b) => tsOf(a) - tsOf(b)).forEach(r => {
-      chat.push('    ↳ reply [' + fmt(tsOf(r)) + '] ' + r[4] + ': ' + String(r[5]).replace(/\s+/g, ' ').slice(0, 800) + (r[6] ? ' LINKS: ' + r[6] : '') + (r[8] ? ' FILES: ' + r[8] : ''));
-      lines.push([pg.page, 'Slack (thread reply)', fmt(tsOf(r)), String(r[4]), String(r[5]).slice(0, 3000), String(r[6]), String(r[12] || '')]);
-    });
+// One time (user, 25 Dec 2026, "fresh start"): forget what was read before and the leftovers of the old tests.
+// Keys, link look-ups (IG cache tab) and the credit history stay. Finished entries of the backfill history go, running ones stay.
+function freshStart_(p) {
+  if (p.getProperty('FRESH_START') === '1') return;
+  Object.keys(p.getProperties()).forEach(k => {
+    if (SECRET_KEYS.indexOf(k) >= 0) return;   // the keys always stay
+    if (/^(COVER_|LAST_BF_|T1_|TEST|WA_TIM_|STOP_0|SAMPLE_|WA_ENTRY_|WA_PENDING_|GEMINI_|TEST3_)|^(LOG_WIPE_RESET|WA_STATUS|WA_EXPORT_START|LAST_BACKFILL|DASH_STATS|MEDIA_DECISIONS|AI_LAST_BATCH|NOTIFY_WHEN_CHECKED)$/.test(k)) p.deleteProperty(k);
   });
-  const ig = igCache().map;
-  const ownsLink = t => { let hit = false; String(t).replace(/instagram\.com\/(?:stories\/([^\/\s]+)|(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+))/g, (m, u, c) => { if ((u && u === pg.page) || (c && ig[c] && ig[c].user === pg.page)) hit = true; return m; }); return hit; };
-  const wsh = book_().getSheetByName(WA_TAB);
-  const wa = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues().filter(r => inC(Number(r[6]))) : [];
-  const groups = {};
-  // the page's own groups, and EVERY message of any shared group that mentions the page or links to its posts in the window
-  // (rulebook "Testing the three outputs": Shanu's plain briefs in Rahul DP Campaign name no page)
-  const shared = {};
-  wa.forEach(r => { if (!pg.group.test(String(r[2])) && (pg.words.test(String(r[4])) || ownsLink(String(r[4]) + ' ' + String(r[5])))) shared[r[2]] = true; });
-  wa.forEach(r => { if (pg.group.test(String(r[2])) || shared[r[2]]) (groups[r[2]] = groups[r[2]] || []).push(r); });
-  Object.keys(groups).forEach(g => {
-    const own = pg.group.test(g);
-    chat.push('', '=== WHATSAPP GROUP "' + g + '"' + (own ? ' (group of this page)' : ' (shared group – all messages)') + ' ===');
-    groups[g].sort((a, b) => Number(a[6]) - Number(b[6])).forEach(r => {
-      const who = WA_NAMES[String(r[3])] || String(r[3]);
-      chat.push('[' + fmt(Number(r[6])) + '] ' + who + ': ' + String(r[4]).replace(/\s+/g, ' ').slice(0, 800));
-      lines.push([pg.page, 'WhatsApp: ' + g, fmt(Number(r[6])), who, String(r[4]).slice(0, 3000), String(r[5]), '']);
-    });
-  });
-  const facts = [];
-  chat.join('\n').replace(/instagram\.com\/(?:[^\/\s]+\/)?(?:p|reel|tv)\/([A-Za-z0-9_-]+)/g, (m, c) => { if (ig[c] && facts.indexOf(c) < 0) facts.push(c); return m; });
-  const factLines = facts.map(c => c + ' = post on @' + ig[c].user + (ig[c].epoch ? ', went live ' + fmt(ig[c].epoch) : ''));
-  return { text: chat.join('\n'), lines: lines, facts: factLines };
-}
-
-function testPrep() { return guard('testPrep', testPrep_); }
-function testPrep_() {
-  RUN_START = Date.now();
-  const ss = SpreadsheetApp.openById(TEST.SHEET_ID);
-  const E = testEpochs_();
-  const fresh = (name, header) => { let sh = ss.getSheetByName(name); if (sh) sh.clearContents(); else sh = ss.insertSheet(name); if (header) sh.getRange(1, 1, 1, header.length).setValues([header]); return sh; };
-  // chat
-  let all = [['Page', 'Where', 'Time (IST)', 'From', 'Message', 'Instagram links', 'Slack link']], n = {};
-  TEST.PAGES.forEach(pg => { const c = testChat_(pg); all = all.concat(c.lines); n[pg.page] = c.lines.length; });
-  const s0 = fresh('0 Chat (readable)'); s0.getRange(1, 1, all.length, 7).setValues(all);
-  fresh('Output 1 – Smart tracker', T_HEAD);
-  const st = fresh('Run stats', ['Output', 'Who', 'Time', 'Tokens', 'Rows', 'Note']);
-  st.getRange(2, 1, 1, 6).setValues([['Output 1', 'Smart tracker (rules)', '', '0', '', 'Chat: ' + Object.keys(n).map(k => k + ' ' + n[k] + ' messages').join(', ')]]);
-  ['Output 2 – Claude'].forEach(x => fresh(x, T_HEAD));
-  const sh1 = ss.getSheetByName('Sheet1'); if (sh1 && ss.getSheets().length > 1) ss.deleteSheet(sh1);
-  try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test started: chat written (' + Object.keys(n).map(k => k + ' ' + n[k]).join(', ') + ' messages). Output 1 is being built now – you get another message when it is done.' }); } catch (e) {}
-}
-
-// Output 1 again (after a tracker fix), leaving the chat, Output 2 and Output 3 as they are.
-function testOutput1() { return guard('testOutput1', testOutput1_); }
-// Output 1 with the OCR check: runs again every 2 minutes until every not-100%-sure link has been read
-function testOutput1Next() {
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testOutput1Next') ScriptApp.deleteTrigger(t); });
-  return guard('testOutput1Next', testOutput1Step_);
-}
-function testOutput1Step_() {
-  const p = PropertiesService.getScriptProperties();
-  const busy = backfillBusy_();
-  if (busy) { Logger.log('Test Output 1 waits: ' + busy + ' still running'); ScriptApp.newTrigger('testOutput1Next').timeBased().after(3 * 60 * 1000).create(); return; }
-  MEDIA_LEFT = 0; testOutput1_();
-  p.setProperty('TEST_MEDIA_LEFT', String(MEDIA_LEFT));
-  if (MEDIA_LEFT > 0) ScriptApp.newTrigger('testOutput1Next').timeBased().after(2 * 60 * 1000).create();
-  else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Test Output 1 rebuilt with the two-table match + OCR check.' }); } catch (e) {}
-}
-
-function testOutput1_() {
-  RUN_START = Date.now();
-  const ss = SpreadsheetApp.openById(TEST.SHEET_ID), E = testEpochs_();
-  const t1 = Date.now(), d = draftRows(true), sec = (Date.now() - t1) / 1000;
-  const pages = TEST.PAGES.map(x => x.page), ig = igCache().map;
-  const postT = o => { const c = String(o.live || '').match(/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/); if (c && ig[c[1]] && ig[c[1]].epoch) return ig[c[1]].epoch; return o.post ? istEpoch(String(o.post).replace(/^'/, '').replace(/\n/, ' ')) : 0; };
-  const inW = t => t >= E.from && t < E.to;
-  const keep = d.all.filter(o => pages.some(pg => String(o.page).split(/\s*\/\s*/).indexOf(pg) >= 0) && o.status !== 'Not a request' && (inW(o.requestTs || 0) || (o.live && inW(postT(o)))));
-  const v = keep.sort((a, b) => (a.requestTs || postT(a)) - (b.requestTs || postT(b))).map(o => [o.page, o.request || '', o.post || '', o.from || '',
-    o.source === 'WhatsApp' ? 'WhatsApp: ' + o.group : 'Slack', o.campaign || '', o.deliverable || '', o.live || '', o.status || '', String(o.why || '').slice(0, 300),
-    o.matchedBy || '', o.checks || '', o.forClaude || '']);
-  const H1 = T_HEAD.concat(['Matched by', 'Checks passed', 'For Claude']);
-  const s1 = ss.getSheetByName('Output 1 – Smart tracker'); s1.clearContents(); s1.getRange(1, 1, 1, H1.length).setValues([H1]);
-  if (v.length) s1.getRange(2, 1, v.length, H1.length).setValues(v);
-  const st = ss.getSheetByName('Run stats'); st.getRange(2, 3, 1, 3).setValues([[sec.toFixed(1) + ' s', '0', v.length]]);
-}
-
-// Output 3: Gemini, 4 calls (2 pages × 2 weeks). Each call sees the page's whole chat + the rulebook,
-// and lists only its own week. One call per run (Apps Script's 6-minute limit), the next one a minute later.
-function testGemini() {
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'testGemini') ScriptApp.deleteTrigger(t); });
-  return guard('testGemini', testGemini_);
-}
-function testGemini_() {
-  const p = PropertiesService.getScriptProperties();
-  const E = testEpochs_();
-  const weeks = [['2026-12-01', '2026-12-07'], ['2026-12-08', '2026-12-14']];
-  const jobs = []; TEST.PAGES.forEach((pg, i) => weeks.forEach((w, j) => jobs.push({ pg: i, w: w })));
-  if (!p.getProperty('TEST3_PREP')) return;   // the chat + Output 1 come first
-  // TEST3_RERUN = 'pending': run part 1 again (theindianmemes 1–7 Dec) with today's rulebook, into its own tab
-  const rerun = p.getProperty('TEST3_RERUN') === 'pending';
-  if (rerun) CacheService.getScriptCache().remove('RULEBOOK');
-  let k = rerun ? 0 : Number(p.getProperty('TEST3_GEM_K') || 0);
-  if (k >= jobs.length) return;
-  const job = jobs[k], pg = TEST.PAGES[job.pg];
-  const c = testChat_(pg);
-  const rb = rulebook();
-  const prompt = [
-    'You track campaign requests for the Instagram meme page @' + pg.page + ' (one of the "DP pages"). Below is the chat of its Slack campaign channel (thread replies are under their message, marked ↳) and the WhatsApp messages for this page, from ' + TEST.CONTEXT_FROM + ' to ' + TEST.CONTEXT_TO + '.',
-    'YOUR TASK: list (a) EVERY campaign request for @' + pg.page + ' that was MADE between ' + job.w[0] + ' and ' + job.w[1] + ' (inclusive, IST) – whatever happened to it: Live, Pending, On hold, Cancelled – and (b) EVERY live link of @' + pg.page + ' that went live between ' + job.w[0] + ' and ' + job.w[1] + ', even if its request was made earlier (then give that earlier request). One link = one row. Do not list anything outside this window.',
-    'Follow THE RULEBOOK below. It explains what is and is not a request, how to connect a link to its request, and the statuses.',
-    rb ? 'THE RULEBOOK:\n' + rb : '',
-    'Link facts (whose post a link is and when it went live): ' + (c.facts.join('; ') || 'none'),
-    'CHAT:\n' + c.text,
-    'Reply with JSON only: {"requests": [{"request_time": "dd-mm-yyyy h:mm AM/PM or empty if no request found", "post_time": "dd-mm-yyyy h:mm AM/PM or empty", "requested_by": "", "where": "Slack" or "WhatsApp: <group>", "campaign": "", "deliverable": "Post|Reel|Carousel|Story|", "live_link": "", "status": "Live|Pending|On hold|Cancelled|Rejected by client", "why": "<short>"}]}',
-  ].filter(String).join('\n\n');
-  const ss = SpreadsheetApp.openById(TEST.SHEET_ID);
-  const outName = rerun ? 'Output 3 – Gemini rerun' : 'Output 3 – Gemini';
-  const out = ss.getSheetByName(outName) || ss.insertSheet(outName);
-  if (out.getLastRow() < 1) out.getRange(1, 1, 1, T_HEAD.length).setValues([T_HEAD]);
-  const stats = ss.getSheetByName('Run stats') || ss.insertSheet('Run stats');
-  let used = '', tried = [], list = null, usage = {}, t0 = Date.now();
-  for (let m = 0; m < TEST.MODELS.length && !list; m++) {
-    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + TEST.MODELS[m] + ':generateContent?key=' + encodeURIComponent(CONFIG.GEMINI_KEY), {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 32000 } }) });
-    if (r.getResponseCode() !== 200) { tried.push(TEST.MODELS[m] + ' ' + r.getResponseCode()); continue; }
-    const j = JSON.parse(r.getContentText()), um = j.usageMetadata || {};
-    usage = { in: um.promptTokenCount || 0, out: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0) };
-    const txt = j.candidates && j.candidates[0] && j.candidates[0].content ? j.candidates[0].content.parts.map(x => x.text || '').join('') : '';
-    try { list = JSON.parse(txt.replace(/```(json)?/g, '').trim()).requests; } catch (e) { const mm = txt.match(/\{[\s\S]*\}/); try { list = mm ? JSON.parse(mm[0]).requests : null; } catch (e2) { list = null; } }
-    if (list) used = TEST.MODELS[m]; else tried.push(TEST.MODELS[m] + ' bad JSON');
-  }
-  const sec = (Date.now() - t0) / 1000;
-  if (!list) {
-    const fails = Number(p.getProperty('TEST3_GEM_FAIL') || 0) + 1;
-    p.setProperty('TEST3_GEM_FAIL', String(fails));
-    if (fails <= 6) { ScriptApp.newTrigger('testGemini').timeBased().after(5 * 60 * 1000).create(); return; }   // busy: try again in 5 min
-    stats.appendRow(['Output 3 – part ' + (k + 1), pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', '', 0, 'FAILED: ' + tried.join(', ')]);
-  } else {
-    const rows = list.map(x => [pg.page, x.request_time || '', x.post_time || '', x.requested_by || '', x.where || '', x.campaign || '', x.deliverable || '', x.live_link || '', x.status || '', x.why || '']);
-    if (rows.length) out.getRange(out.getLastRow() + 1, 1, rows.length, T_HEAD.length).setValues(rows);
-    stats.appendRow([(rerun ? 'Output 3 RERUN – part ' : 'Output 3 – part ') + (k + 1), 'Gemini ' + used + ' · ' + pg.page + ' ' + job.w.join('→'), sec.toFixed(1) + ' s', usage.in + ' in + ' + usage.out + ' out', rows.length, tried.length ? 'busy first: ' + tried.join(', ') : '']);
-  }
-  if (rerun) {
-    p.setProperty('TEST3_RERUN', 'done'); p.deleteProperty('TEST3_GEM_FAIL');
-    try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini rerun (theindianmemes 1–7 Dec) done – tab "Output 3 – Gemini rerun".' }); } catch (e) {}
-    return;
-  }
-  p.setProperty('TEST3_GEM_K', String(k + 1));
-  p.deleteProperty('TEST3_GEM_FAIL');
-  if (k + 1 < jobs.length) ScriptApp.newTrigger('testGemini').timeBased().after(70 * 1000).create();
-  else try { slack('chat.postMessage', { channel: ALERT_USER, text: ':test_tube: Gemini test done (Output 3). Tell Claude "gemini done" for the comparison.' }); } catch (e) {}
+  saveHistory(history().filter(e => e.state === 'running' || e.state === 'queued'));
+  ScriptApp.getProjectTriggers().forEach(t => { if (/^(testGemini|testOutput1Next|sampleRun|threeWay)$/.test(t.getHandlerFunction())) ScriptApp.deleteTrigger(t); });
+  p.setProperty('FRESH_START', '1');
+  try { slack('chat.postMessage', { channel: ALERT_USER, text: ':white_check_mark: *Campaign Tracker is live with a fresh start.* You can start the backfill on the website now (1 October to today).' }); } catch (e) {}
 }
 
 // ===================== MEDIA CHECK =====================
@@ -7715,9 +7021,4 @@ function readCredits_(endOfYesterday) {
   Object.keys(h).sort().slice(0, -60).forEach(k => delete h[k]);
   p.setProperty('CREDIT_HISTORY', JSON.stringify(h)); p.setProperty('SCRAPE_CREDITS', m[1]);
   return Number(m[1]);
-}
-
-// Run from the editor: lists the WhatsApp group folders in Drive (checks that the script can read Drive).
-function testDrive() {
-  try { Logger.log(JSON.stringify(WADRIVE.groups())); } catch (e) { Logger.log('Drive error: ' + e); }
 }
