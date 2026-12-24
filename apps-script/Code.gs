@@ -86,16 +86,17 @@ function doPost(e) {
 // ---------------- error alerts ----------------
 // Any crash in a bot run is sent to the user as a Slack DM (at most one per kind of run per hour).
 const ALERT_USER = 'U0BARFAHDL5';
-// PRODUCTION PAUSED (user, 23 Dec 2026): testing phase only. The bot still LOGS Slack / WhatsApp messages (raw data),
-// but the tracker rebuild, AI calls, dashboard writes and the nightly DM are stopped. Set to false to go live again.
-const PRODUCTION_PAUSED = false;
+// PAUSED (user, 25 Dec 2026): until the user says to start. The bot still LOGS Slack / WhatsApp messages and runs backfills
+// (raw data), but the Smart tracker, the doubt messages, the dashboard writes and the nightly DM are stopped.
+// To start again: set to false; the tracker then runs with the next new message.
+const PRODUCTION_PAUSED = true;
 // FLOW (user, 24 Dec): Smart tracker drafts every 10 minutes → portal check → Claude check (11 AM, 3, 7 and 11 PM) → dashboard.
 // The bot never writes a draft on the dashboard; only Claude's check does. Gemini is on hold.
 const DRAFTS_TO_DASHBOARD = false;
 const USE_GEMINI = false;
 const PAUSED_JOBS = ['runSmart', 'dailyReport'];
 function guard(name, fn) {
-  if (PRODUCTION_PAUSED && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': production paused (testing phase)'); return; }
+  if (PRODUCTION_PAUSED && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': paused by the user'); return; }
   try { return fn(); } catch (err) { alertUser(name, err); throw err; }
 }
 function alertUser(name, err) {
