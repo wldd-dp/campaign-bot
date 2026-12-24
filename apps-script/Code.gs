@@ -630,10 +630,16 @@ const PAGE_USERS = ['the.startupjourney', 'theindianmemes', 'sarcastic.ind', 'sa
 const WA_TAB = 'WhatsApp log';
 const WA_HEADERS = ['Key', 'Date & time (IST)', 'Group', 'From', 'Text', 'Instagram links', 'Epoch', 'Logged at', 'Review'];
 const WA_START = '2026-11-01';   // messages before this date are saved but not turned into requests
-// Type by group; groups not listed: requests from Sid / Pradheeksha = External, others = FOC.
-const WA_GROUP_TYPE = { 'Rahul DP Campaign': 'Internal', 'WLDD X DP Handles': 'Internal', "DP Pages x Meme'd": 'Internal',
-  'DP (all pages)': 'FOC', 'Campaign Central': 'FOC' };
-const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|pradheeksha)\b/i;
+const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|sudarshan|pradheeksha)\b/i;
+// Type of a WhatsApp request (FOC is set later by Claude's daily check, never here):
+//   Our team's own groups (Rahul DP Campaign, WLDD X DP Handles) → always Internal, whoever asks.
+//   Every other group – the page groups (The Indian Memes, The Sarcastic Indian, …) and Campaign Central →
+//   External when Sid / Pradheeksha ask, Internal for anyone else.
+const WA_INTERNAL_GROUPS = /rahul|wldd\s*x\s*dp\s*handles/i;
+function waType_(group, from) {
+  if (WA_INTERNAL_GROUPS.test(String(group || ''))) return 'Internal';
+  return WA_EXTERNAL_PEOPLE.test(String(from || '')) ? 'External' : 'Internal';
+}
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
 const WA_NAMES_BASE = { '+91 78929 62479': 'Shanu', '+91 93110 67678': 'Smayra' };
 // + names learned automatically when the same message shows a phone number in one export and a name in another
@@ -1402,7 +1408,7 @@ function buildWhatsAppRequests(words, shares, data) {
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
       o.from = from;
       // Rule: never FOC here. FOC only once a post has been live 10 days with no portal card – Claude's daily check sets that.
-      o.type = !/rahul/i.test(g) && WA_EXTERNAL_PEOPLE.test(from) ? 'External' : 'Internal';
+      o.type = waType_(g, from);
       o.source = 'WhatsApp';
       out.push(o);
     });
@@ -2118,8 +2124,7 @@ var DASH = (function () {
   function norm(x) { return String(x || '').replace(/[’']/g, "'").trim().toLowerCase(); }
   function typeOf(o) {
     if (o.source !== 'WhatsApp') return 'Internal';
-    if (/rahul/i.test(o.group || '')) return 'Internal';
-    return WA_EXTERNAL_PEOPLE.test(o.from || '') ? 'External' : 'Internal';
+    return waType_(o.group, o.from);
   }
   function okByCheck(o) {
     if (PAGE_USERS.indexOf(o.page) < 0) return false;          // page not clear yet
@@ -2945,6 +2950,7 @@ var WA = (function () {
     };
 
     // 2) live links of our pages → earliest open request of that page
+    var REF_ASK = /\b(will (this|it) work|would (this|it) work|does (this|it) work|(is|was) (this|it) (ok|okay|fine|good|right)|(this|it|ye|yeh) (chalega|chalegi|theek|thik)|kaisa (hai|laga|lag raha)|example|for ref(erence)?|reference|something like (this|it)|like this one|sample|inspo|inspiration)\b/i;
     var out = [];
     var done = {};
     msgs.forEach(function (m) {
@@ -2953,6 +2959,9 @@ var WA = (function () {
         var inf = c.kind === 'story' ? { user: c.user, at: storyTime(c.code) } : (opts.ownerOf ? opts.ownerOf(c.code, c.url) : null) || {};
         var owner = inf.user;
         if (!owner || PAGE_USERS.indexOf(owner) < 0) return;      // not one of our pages (reference, client's own page…)
+        // a link shared as an example / to ask an opinion ("will this work?", "something like this") is not a live link –
+        // leave it unpaired, so the same link posted later as live still counts
+        if (REF_ASK.test(clean(m.text))) return;
         var shared_late = inf.at && m.t - inf.at > 3 * 86400;     // link shared days after it went live (insights, a reminder…)
         done[c.code] = true;
         var wantStory = c.kind === 'story';
@@ -3149,7 +3158,7 @@ function sampleRun_() {
   const s6 = tab('5 Bot to dashboard', BH);
   const brows = fin.filter(o => o.status !== 'Not a request').sort((a, b) => (a.requestTs || 0) - (b.requestTs || 0)).map(o => {
     const c = SMART.igCode(o.live || ''), ok = PAGE_USERS.indexOf(o.page) >= 0 && (!!o.live || /^(Rules \+ AI agree|Claude|Rules \+ live link)$/.test(o.checked || ''));
-    const type = o.source !== 'WhatsApp' || /rahul/i.test(o.group || '') ? 'Internal' : (WA_EXTERNAL_PEOPLE.test(o.from || '') ? 'External' : 'Internal');
+    const type = o.source !== 'WhatsApp' ? 'Internal' : waType_(o.group, o.from);
     return [dt(o.request), dt(o.post), o.page, o.campaign || 'Not named', o.deliverable || '—', c ? c.url : (o.live || ''), '', type, o.source || 'Slack', o.status || 'Pending',
       o.likes === undefined ? '' : o.likes, o.comments === undefined ? '' : o.comments, o.views === undefined ? '' : o.views, '', ok ? 'Bot' : 'To check', o.from ? "'" + o.from : '', o.slack || '', o.group || '', o.checked || ''];
   });

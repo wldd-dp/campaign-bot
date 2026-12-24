@@ -220,6 +220,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 - **instagram.com/share/… links** are opened by the bot to get the real post or story link. If one cannot be opened, match it by post time.
 - **Story links** (instagram.com/stories/page/id): the page is in the link; the live time is read from the story id.
 - **Reference links** shared inside a brief before the post (examples to copy) are not live links.
+- **A link shared as an example or to ask an opinion** (“will this work?”, “ye chalega?”, “something like this”, “for reference”) is not a live link, even when it is a post of our page. Read the words with the link and the replies to it, not only the link.
 - **A post removed and reposted** stays one row: the new link in Live Link, the old one in Old link.
 - **A live link with no ask found** still gets a row (Source Slack or WhatsApp, campaign from the portal later).
 
@@ -246,10 +247,11 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 | Where the request came from | Type |
 | --- | --- |
 | Slack | Internal, never FOC |
-| Rahul DP Campaign (WhatsApp) | Internal, never FOC |
+| Rahul DP Campaign (WhatsApp) | Internal, never FOC (whoever shares it) |
 | Any card on the portal | Internal or External, never FOC |
-| Other WhatsApp groups, shared by Sid (Sudarshan) or Pradheeksha | External |
-| Other WhatsApp groups, anyone else | Internal |
+| WLDD X DP Handles (WhatsApp) | Internal, whoever shares it (Sid and Pradheeksha too) |
+| Page groups (The Indian Memes, The Sarcastic Indian, …) and Campaign Central, shared by Sid (Sudarshan) or Pradheeksha | External |
+| Those groups, anyone else | Internal |
 | Portal-only post (no request found) | Internal |
 
 **FOC rule (WhatsApp from other groups only):**
@@ -344,6 +346,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, stays **Pending** | Only the requester’s side sets On hold |
 | Aditi, 22 Dec, in her old sarcaxmic thread: “we will have to do another post” (1:04 PM) + “can we do another meme dump… before 7 pm” (1:07 PM) | **One new** request (Pending), time 1:04 PM | A replacement post the client asks for is a new request; the second message only adds details |
 | Vishwas, 22 Dec Slack: “This is going to be a FOC Story” (FIM, TIC) | Request, Type **Internal** | Slack is never FOC, whatever the message says |
+| Ritik, 15 Dec, The Indian Memes Internal: shares a theindianmemes post (Dg-WZ0pE\_SP) and asks Pradheeksha “will this work?” | **Not** the live link of her request | A link shared as an example is not a live link |
 | Rutvik’s 18 Dec IST ask; Aaditya’s own 19 Dec message “I’ll post this now”; Rutvik “Link ?” and the link in that message’s thread | The link fills **Rutvik’s 18 Dec** row (Live) | A page-team reply that answers an open ask joins it, so links in its thread belong to that ask |
 
 ## Testing the three outputs
