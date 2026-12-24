@@ -256,7 +256,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 1. Live for less than 15 days: stays Internal / External.
 2. At 15 days with no portal card: becomes **FOC**.
-3. Between day 15 and day 30: if a portal card appears, it goes back to Internal / External.
+3. Between day 15 and day 30: if a portal card appears, it goes back to the Type the rules give it (External when Sid or Pradheeksha asked in a page group or Campaign Central, else Internal) – never Internal by default.
 4. After 30 days: leave it as it is.
 5. A Pending request is never FOC.
 
@@ -302,6 +302,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 
 - **One row per link.** Before adding a row, check column S (Key) for the link, the Slack link, or (WhatsApp, no link) page + requester + request time within 5 minutes, whatever the group is called.
 - **The bot adds every tracked request by itself** (column O: “Bot” when rules and AI agree or there is a live link, “To check” otherwise). It only fills empty cells and never overwrites.
+- **A row added by hand gets every column from the tracker** (Smart requests): request time, Requested by, Type, group, campaign – not only the link and post time. Requests from before the bot's start date are not added by the bot, but a dashboard row with the same live link has its empty cells (and a “Not named” campaign) filled by the bot.
 - **Claude reviews every new row:** right → O = “Claude checked”; wrong detail → fixed; not a request → a Claude answer goes in Tracker words first (so the bot does not add it again), then the row is removed.
 - **Existing rows:** fill blanks only. The only values ever overwritten are Type (FOC rule) and Portal card status (latest).
 - **Merge** two rows that share a link: keep the row with the portal data, fill in the request details from the other, remove the other. Merging is one of only two allowed deletions (the other: a bot row that is not a request).

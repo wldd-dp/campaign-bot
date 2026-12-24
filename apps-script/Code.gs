@@ -2140,10 +2140,12 @@ var DASH = (function () {
 
   function sync(all) {
     var from = Date.parse(CONFIG.SYNC_FROM + 'T00:00:00+05:30') / 1000;
+    // requests before SYNC_FROM are never added, but a dashboard row with the same live link still gets its empty cells filled
     var todo = all.filter(function (o) {
       if (o.status === 'Not a request') return false;
       var t = Math.max(o.requestTs || 0, epochOf(o.post));
-      return t >= from;
+      o._old = t < from;
+      return !o._old || !!SMART.igCode(o.live || '');
     });
     if (!todo.length) return { added: 0, filled: 0 };
     var sh = sheet(), last = sh.getLastRow();
@@ -2168,6 +2170,7 @@ var DASH = (function () {
         });
         if (cands.length) idx = cands[0].i;
       }
+      if (o._old && !(code && byKey[code] === idx)) return;   // older request: only fill the row with the same link
       if (idx >= 0) {
         // existing row: fill only what is empty
         var r = data[idx], ch = false;
@@ -2178,6 +2181,7 @@ var DASH = (function () {
         if (!r[15] && o.from) { r[15] = "'" + o.from; ch = true; }
         if (!r[16] && o.slack) { r[16] = o.slack; ch = true; }
         if (!r[17] && o.group) { r[17] = o.group; ch = true; }
+        if ((!r[3] || r[3] === 'Not named') && o.campaign && o.campaign !== 'Not named') { r[3] = o.campaign; ch = true; }
         if (ch) { fills.push(idx); list.push('filled: ' + o.page + ' ' + (code || o.campaign)); }
         return;
       }
