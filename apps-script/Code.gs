@@ -28,6 +28,7 @@ const CONFIG = {
 // a full copy of the bot sheet and the dashboard. The real dashboard is never touched. Going live for real: set TEST_BOOK to ''.
 const TEST_BOOK = '1pIWxjgZUvh0QCKp2GDSRMdVjT2mfgQXL2-J-OMmKpAQ';
 if (TEST_BOOK) CONFIG.DASH_ID = TEST_BOOK;
+const MEM = TEST_BOOK ? 'T1_' : '';     // the test has its own memory of what was read (starts empty); the real one is not touched
 let BOOK_ = null;
 function book_() { return BOOK_ || (BOOK_ = TEST_BOOK ? SpreadsheetApp.openById(TEST_BOOK) : SpreadsheetApp.getActiveSpreadsheet()); }
 // Test phase: new Slack messages also go in the real Slack log, so nothing is missing there when the test ends.
@@ -461,7 +462,7 @@ function runBackfill_() {
     props.setProperty('LAST_BACKFILL', JSON.stringify({ from: state.from, finished: state.finished,
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
-    state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
+    state.chans.forEach(id => props.setProperty(MEM + 'LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
     // (24 Dec) no Smart tracker run here: a backfill only reads and saves messages; matching is the tracker's own run
     if (TEST_BOOK) try { markSmartDirty(true); } catch (e) { Logger.log('tracker after backfill: ' + e); }   // test phase: the draft is made after every backfill, also when nothing was new
     // Tell the person who started it that it's done.
@@ -543,7 +544,7 @@ function perChannelInfo(ids) {
   });
   const res = {};
   ids.forEach(id => {
-    const bf = JSON.parse(p.getProperty('LAST_BF_' + id) || 'null');
+    const bf = JSON.parse(p.getProperty(MEM + 'LAST_BF_' + id) || 'null');
     res[id] = {
       lastBackfill: bf ? `from ${bf.from.split('-').reverse().join('-')}, done ${fmt(new Date(bf.finished))}` : '',
       latestMessage: latest[id] ? fmt(new Date(latest[id] * 1000)) : '',
@@ -856,9 +857,9 @@ function waSheet() {
 // ---------- what has already been read (so it is never read twice) ----------
 function coverage(key) {
   const p = PropertiesService.getScriptProperties();
-  let c = JSON.parse(p.getProperty('COVER_' + key) || 'null');
+  let c = JSON.parse(p.getProperty(MEM + 'COVER_' + key) || 'null');
   if (!c) {   // backfills done before this was added
-    const lb = JSON.parse(p.getProperty('LAST_BF_' + key) || 'null');
+    const lb = JSON.parse(p.getProperty(MEM + 'LAST_BF_' + key) || 'null');
     c = lb ? [[Math.floor(new Date(lb.from + 'T00:00:00+05:30').getTime() / 1000), Math.floor(new Date(lb.finished).getTime() / 1000)]] : [];
   }
   return c;
@@ -873,7 +874,7 @@ function addCoverage(key, a, b) {
   const c = coverage(key).concat([[a, b]]).sort((x, y) => x[0] - y[0]);
   const m = [];
   c.forEach(iv => { const l = m[m.length - 1]; if (l && iv[0] <= l[1] + 60) l[1] = Math.max(l[1], iv[1]); else m.push(iv.slice()); });
-  PropertiesService.getScriptProperties().setProperty('COVER_' + key, JSON.stringify(m));
+  PropertiesService.getScriptProperties().setProperty(MEM + 'COVER_' + key, JSON.stringify(m));
 }
 // parts of [a, b] not in the covered list
 function gaps(cov, a, b) {
@@ -1012,7 +1013,7 @@ function clearWhatsAppGroup_(group) {
   withLock_(() => {
     const todo = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}'); delete todo[group]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
     p.setProperty('WA_QUEUE', JSON.stringify(JSON.parse(p.getProperty('WA_QUEUE') || '[]').filter(j => !(j.files || []).some(f => f.group === group))));
-    p.deleteProperty('COVER_WA_' + group); p.deleteProperty('LAST_BF_WA_' + group); p.deleteProperty('WA_EXPORT_START');
+    p.deleteProperty(MEM + 'COVER_WA_' + group); p.deleteProperty(MEM + 'LAST_BF_WA_' + group); p.deleteProperty('WA_EXPORT_START');
     saveHistory(history().filter(e => !(/^WhatsApp/.test(e.kind) && String(e.what || '').indexOf(group) >= 0)));
   });
   if (!Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length)
@@ -4663,14 +4664,6 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
-  // one-time, start of the test phase: the temporary sheet's WhatsApp log is empty, but the bot still remembered "already read" dates,
-  // so the website would refuse the upload → forget them (WhatsApp only), and make the first draft on the temporary sheet
-  if (TEST_BOOK && p.getProperty('TEST_BOOK_START') !== TEST_BOOK) {
-    const w = book_().getSheetByName(WA_TAB);
-    if (!w || w.getLastRow() < 2) { Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_WA_|LAST_BF_WA_)/.test(k)) p.deleteProperty(k); }); p.deleteProperty('WA_EXPORT_START'); }
-    p.setProperty('TEST_BOOK_START', TEST_BOOK);
-    markSmartDirty(true);
-  }
   // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
   // one-time (user, 24 Dec): clear The Indian Memes Internal so it can be uploaded and backfilled again as a clean test
   if (p.getProperty('STOP_0145') !== '1') {
