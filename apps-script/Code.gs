@@ -700,7 +700,6 @@ const PAGE_USERS = ['the.startupjourney', 'theindianmemes', 'sarcastic.ind', 'sa
 // ---------- WhatsApp settings ----------
 const WA_TAB = 'WhatsApp log';
 const WA_HEADERS = ['Key', 'Date & time (IST)', 'Group', 'From', 'Text', 'Instagram links', 'Epoch', 'Logged at', 'Review', 'Reply to (key)', 'File', 'Kind'];   // J–L only from the JSON export
-const WA_START = '2026-11-01';   // messages before this date are saved but not turned into requests
 const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|sudarshan|pradheeksha)\b/i;
 // Type of a WhatsApp request:
 //   DP (all pages) and DP Pages x Meme'd → always FOC, whoever asks (24 Dec). No other group is FOC;
@@ -1649,7 +1648,6 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
     data = sh.getRange(2, 1, sh.getLastRow() - 1, WA_HEADERS.length).getValues();
   }
   if (!data.length) return [];
-  const startT = new Date(WA_START + 'T00:00:00+05:30').getTime() / 1000;
   const byGroup = {};
   data.forEach((r, i) => {
     const m = { t: Number(r[6]), n: i, from: String(r[3]), text: applyShares(String(r[4]), shares || {}), group: String(r[2]), key: String(r[0]), reply: String(r[9] || ''), file: String(r[10] || ''), kind: String(r[11] || '') };
@@ -1660,7 +1658,6 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
   const add = [];
   let calls = 0, more = false;
   Object.keys(byGroup).forEach(g => byGroup[g].forEach(m => {
-    if (m.t < startT - 10 * 86400) return;
     WA.links(m.text).forEach(c => {
       if (c.kind === 'story' || map[c.code]) return;
       if (!timeLeft()) { more = true; LINKS_LEFT++; return; }
@@ -1682,7 +1679,6 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
     if (!rows) rows = WA.build(byGroup[g], { group: g, names: WA_NAMES, words: words, team: words.team, linkNames: LINK_NAMES, ownerOf: code => map[code] ? { user: map[code].user, at: map[code].epoch || 0 } : null,
       captionOf: code => captionFor(csh, map, code) });
     rows.forEach(o => {
-      if ((o.requestTs || 0) < startT) return;
       const from = String(o.from || '').replace(/\s*WLDD\s*$/i, '');
       o.from = from;
       o.type = waType_(g, from);
@@ -2063,14 +2059,12 @@ function resolveShare(url) {
   return '';
 }
 
-// Look up (once) the posts linked in the last 45 days, so the tracker knows which page each live link is on.
+// Look up (once) every linked post, however old (user, 25 Dec: no date limit – every fetched month makes requests), so the tracker knows which page each live link is on.
 function prefetchOwners(rows) {
   if (!CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return;
-  const since = Date.now() / 1000 - 45 * 86400;
   const { map } = igCache();
   const codes = {};
   rows.forEach(r => {
-    if (Number(String(r[0]).split('|')[1]) < since) return;
     String(r[5] + '\n' + r[6]).replace(/https?:\/\/(?:www\.)?instagram\.com\/[^\s|>]+/g, u => { const c = SMART.igCode(u); if (c && c.kind !== 'story' && !map[c.code]) codes[c.code] = c.url; return u; });
   });
   const add = [];
