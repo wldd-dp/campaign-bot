@@ -172,7 +172,7 @@ async function handleCommand(body, env, ctx) {
   const sub = (args[0] || "help").toLowerCase();
   const responseUrl = p.get("response_url");
 
-  // Two commands only: /ctrack backfill (form arrives in the bot DM) and /ctrack status.
+  // /ctrack backfill (form arrives in the bot DM), /ctrack tracker (one Smart tracker run) and /ctrack status.
   if (sub === "backfill") {
     const uid = p.get("user_id");
     ctx.waitUntil(postForm(env, uid, (t) => slackApi(env, "chat.postMessage", { channel: uid, text: t })));
@@ -185,7 +185,11 @@ async function handleCommand(body, env, ctx) {
     })());
     return reply("Checking…");
   }
-  return reply("Use `/ctrack backfill` or `/ctrack status`.");
+  if (sub === "tracker") {
+    ctx.waitUntil(runTracker(env, p.get("user_id"), (t) => later(responseUrl, t)));
+    return reply("Starting…");
+  }
+  return reply("Use `/ctrack backfill`, `/ctrack tracker` or `/ctrack status`.");
 }
 
 async function later(responseUrl, text, replace) {
@@ -485,13 +489,21 @@ async function handleUpload(ev, env) {
   if (!r.ok) return say("Could not show the options (Slack said: " + r.error + ").");
 }
 
-// The DM understands two words: "backfill" (opens the form) and "status".
+// The DM understands three words: "backfill" (opens the form), "tracker" (one Smart tracker run) and "status".
 async function handleDm(ev, env) {
   const low = ev.text.trim().toLowerCase();
   const say = (t) => slackApi(env, "chat.postMessage", { channel: ev.channel, text: t });
   if (/\bstatus\b/.test(low)) return status(env, say);
   if (/\bbackfill\b|\bback fill\b/.test(low)) return postForm(env, ev.channel, say);
-  return say("Type *backfill* or *status*.");
+  if (/\btracker\b/.test(low)) return runTracker(env, ev.user, say);
+  return say("Type *backfill*, *tracker* or *status*.");
+}
+
+// One Smart tracker run, started by hand (also works while the bot is paused).
+async function runTracker(env, user, say) {
+  const r = await sendToSheet(env, { action: "runTracker", user });
+  if (!r || !r.ok) return say("Could not start the Smart tracker: " + ((r && r.error) || "the sheet did not answer"));
+  return say(r.waits ? `The Smart tracker starts when this is finished: ${r.waits}. I'll message you when it's done.` : "Smart tracker started. I'll message you when it's done.");
 }
 
 // Tick-box form in the DM.

@@ -10,3 +10,5 @@ portal cards, and the Claude check writes the final rows on the dashboard ("Inst
 - `slack-manifest.json` – Slack app manifest.
 
 The bot only reads the campaign channels; it never posts in them.
+
+**Paused (user, 25 Dec 2026):** nothing runs by itself (`PRODUCTION_PAUSED = true` in `Code.gs`; both scheduled checks are off). By hand: backfill on the website or in Slack; one Smart tracker run = DM the bot `tracker`.

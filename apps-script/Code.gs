@@ -86,17 +86,28 @@ function doPost(e) {
 // ---------------- error alerts ----------------
 // Any crash in a bot run is sent to the user as a Slack DM (at most one per kind of run per hour).
 const ALERT_USER = 'U0BARFAHDL5';
-// PAUSED (user, 25 Dec 2026): until the user says to start. The bot still LOGS Slack / WhatsApp messages and runs backfills
-// (raw data), but the Smart tracker, the doubt messages, the dashboard writes and the nightly DM are stopped.
-// To start again: set to false; the tracker then runs with the next new message.
+// PAUSED (user, 25 Dec 2026, "pause everything, I will run it myself"): NOTHING runs by itself – no logging of new Slack
+// messages, no Smart tracker, no doubt messages, no nightly DM, no nightly second reading, no daily clean-up.
+// Still working, only when the user starts it: a backfill (website or Slack) and one Smart tracker run (DM the bot "tracker").
+// The hourly look for new code also stays, or the bot could never be started again.
+// To start again: set to false. Messages sent during the pause come in with a backfill.
 const PRODUCTION_PAUSED = true;
 // FLOW (user, 24 Dec): Smart tracker drafts every 10 minutes → portal check → Claude check (11 AM, 3, 7 and 11 PM) → dashboard.
 // The bot never writes a draft on the dashboard; only Claude's check does. Gemini is on hold.
 const DRAFTS_TO_DASHBOARD = false;
 const USE_GEMINI = false;
 const PAUSED_JOBS = ['runSmart', 'dailyReport'];
+// One Smart tracker run started by hand: it may use several runs in a row (Google stops a run after 6 minutes), 3 hours at most.
+function manualRun_() { const t = Number(String(PropertiesService.getScriptProperties().getProperty('SMART_MANUAL') || '').split('|')[0] || 0); return !!t && Date.now() - t < 3 * 3600 * 1000; }
+function paused_() { return PRODUCTION_PAUSED && !manualRun_(); }
+function startTracker_(user) {
+  PropertiesService.getScriptProperties().setProperty('SMART_MANUAL', Date.now() + '|' + String(user || ''));
+  const busy = backfillBusy_();
+  scheduleSmart_(5 * 1000);
+  return { ok: true, waits: busy };
+}
 function guard(name, fn) {
-  if (PRODUCTION_PAUSED && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': paused by the user'); return; }
+  if ((name === 'runSmart' ? paused_() : PRODUCTION_PAUSED) && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': paused by the user'); return; }
   try { return fn(); } catch (err) { alertUser(name, err); throw err; }
 }
 function alertUser(name, err) {
@@ -115,6 +126,7 @@ function doPost_(e) {
   if (body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
 
   if (body.action === 'append') {
+    if (PRODUCTION_PAUSED) return out({ ok: true, added: 0, paused: true });
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
@@ -124,6 +136,7 @@ function doPost_(e) {
     PropertiesService.getScriptProperties().setProperty('WA_PENDING_' + body.user, (body.from || '') + '|' + (body.to || ''));
     return out({ ok: true });
   }
+  if (body.action === 'runTracker') return out(startTracker_(body.user));
   if (body.action === 'jobs') return out({ ok: true, jobs: jobsInfo() });
   if (body.action === 'cancel') return out(cancelJob_(body.hid));
   if (body.action === 'waGroups') return out({ ok: true, groups: WADRIVE.groups() });
@@ -645,13 +658,13 @@ function syncPages() {
   sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
   CacheService.getScriptCache().remove('PAGES_TAB');
   // New page = catch up on its last 40 days of Slack messages right away (the daily check then reviews them).
-  try {
+  if (!PRODUCTION_PAUSED) try {
     const from = Utilities.formatDate(new Date(Date.now() - 40 * 86400000), CONFIG.TZ, 'yyyy-MM-dd');
     startBackfill(from, add.map(r => r[2]), ALERT_USER);
   } catch (e) { Logger.log('new page backfill: ' + e); }
   const lines = add.map(r => r[0] ? `• ${r[1]} → page *${r[0]}* (from the channel name)` : `• ${r[1]} → page not known yet`);
   slack('chat.postMessage', { channel: ALERT_USER, text: ':new: I was added to a new channel:\n' + lines.join('\n') +
-    '\nIt is now tracked for Slack, WhatsApp and the portal. I am backfilling its last 40 days of Slack now; the next daily check adds its last 40 days of campaigns (Slack, WhatsApp, portal) to the dashboard and websites. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).' });
+    (PRODUCTION_PAUSED ? '\nThe bot is paused, so nothing was read. Start a backfill for it when you want.' : '\nIt is now tracked for Slack, WhatsApp and the portal. I am backfilling its last 40 days of Slack now; the next daily check adds its last 40 days of campaigns (Slack, WhatsApp, portal) to the dashboard and websites. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).') });
 }
 
 function setupCheck() {
@@ -784,7 +797,7 @@ function draftRows(keepClock) {
   // pictures sent with Slack requests: read now, link or no link, so their text is ready when the link comes
   SLACK_ROWS_BY_TS = {}; rows.forEach(r => { SLACK_ROWS_BY_TS[r[0]] = r; });
   NEW_MEDIA_LEFT = 0;
-  if (!PRODUCTION_PAUSED) try { NEW_MEDIA_LEFT = MEDIA.readNew(all).left; } catch (e) { Logger.log('new media: ' + e); }
+  if (!paused_()) try { NEW_MEDIA_LEFT = MEDIA.readNew(all).left; } catch (e) { Logger.log('new media: ' + e); }
   // OCR for every link we are not 100% sure about (rulebook Step C) – not only leftovers
   try { resolveWithMedia(all, PORTAL); } catch (e) { Logger.log('media check: ' + e); }
   try { verifyWithOCR(all); } catch (e) { Logger.log('OCR verify: ' + e); }
@@ -2172,6 +2185,7 @@ var LEARN = (function () {
 // 10 minutes, later ones do not push it back. soon = true (chat or photos just read, or links left over): in 1 minute.
 const SMART_EVERY_MIN = 10;
 function markSmartDirty(soon) {
+  if (paused_()) return;
   const p = PropertiesService.getScriptProperties(), now = Date.now();
   let due = Number(p.getProperty('SMART_DUE') || 0);
   if (now - due > 5 * 60 * 1000) due = 0;                                  // an old one that never ran
@@ -2209,6 +2223,11 @@ function runSmart_() {
   sendDoubts_();
   if (DOUBT_LEFT || NEW_MEDIA_LEFT) markSmartDirty(true);
   const p = PropertiesService.getScriptProperties();
+  const by = p.getProperty('SMART_MANUAL');
+  if (by && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runSmart')) {   // started by hand, and nothing left to do
+    p.deleteProperty('SMART_MANUAL');
+    try { slack('chat.postMessage', { channel: by.split('|')[1] || ALERT_USER, text: ':white_check_mark: Smart tracker is done. The list is in the *Smart requests* tab.' }); } catch (e) {}
+  }
   const ch = p.getProperty('NOTIFY_WHEN_CHECKED');
   if (ch && LINKS_LEFT === 0) {
     p.deleteProperty('NOTIFY_WHEN_CHECKED');
@@ -4052,7 +4071,7 @@ var DOUBTS = (function () {
       if (m.thread) hit = mine.filter(y => y.s[2] === m.thread)[0];
       else {
         const open = mine.filter(y => y.x.r[C['Status']] === 'Sent' || y.x.r[C['Status']] === 'Sending'), num = /^\d{1,2}\s*[.)]?$/.test(t);
-        if (!open.length || (!num && /\b(status|back ?fill)\b/i.test(t)) || (!num && m.user === DOUBT_ALWAYS)) return { handled: false };          // Ritik also types commands here
+        if (!open.length || (!num && /\b(status|back ?fill)\b|^(run )?(smart )?tracker$/i.test(t)) || (!num && m.user === DOUBT_ALWAYS)) return { handled: false };          // Ritik also types commands here
         if (open.length > 1) { post(m.channel, 'You have ' + open.length + ' open questions. Please reply in the thread of the one you mean.'); return { handled: true }; }
         hit = open[0];
       }
@@ -4202,7 +4221,7 @@ function afterUpdate() {
 function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
-  try { dailyHousekeeping_(); } catch (e) {}
+  if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) {}
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
   // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
@@ -4211,8 +4230,6 @@ function hourlyJobs_() {
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
     if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && !trig.some(h => /^runWaMedia/.test(h))) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
   } catch (e) { Logger.log('restart waiting work: ' + e); }
-  // new Slack channel the bot was added to → Pages tab + its 40-day catch-up (also while production is paused; that is only logging)
-  if (PRODUCTION_PAUSED) try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
 }
 // One time (user, 25 Dec 2026, "fresh start"): forget what was read before and the leftovers of the old tests.
 // Keys, link look-ups (IG cache tab) and the credit history stay. Finished entries of the backfill history go, running ones stay.
