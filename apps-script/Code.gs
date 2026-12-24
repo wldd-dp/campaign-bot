@@ -1210,6 +1210,9 @@ var WADRIVE = (function () {
   // once a group's newer export is read (and its photos copied), the older ones in Done are deleted – everything
   // from them is already in the bot's data, and the newest export holds the whole chat (user, 24 Dec)
   function keepLatest(groupName) {
+    // (24 Dec) switched off: the website now uploads only the chosen days' photos, so a newer export can hold the whole
+    // chat text but far fewer photos than an older one – deleting the older one lost photos. Exports go after 45 days (cleanup).
+    return 0;
     const p = PropertiesService.getScriptProperties();
     if (JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')[groupName]) return 0;   // photos still being copied from them
     const g = folders().filter(x => x.name === groupName)[0]; if (!g) return 0;
@@ -3454,6 +3457,12 @@ function testHook_() {
   if (p.getProperty('STOP_0341') !== '1') {
     try { history().filter(e => (e.state === 'running' || e.state === 'queued') && new Date(e.started).getTime() < Date.UTC(2026, 11, 23, 22, 15)).forEach(e => cancelJob_(e.id)); } catch (e) { Logger.log('stop: ' + e); }
     p.setProperty('STOP_0341', '1');
+  }
+  // one-time: December's photos of The Indian Memes Internal were lost (photo bug + the full export deleted as 'older'):
+  // forget what was read for this group so the website lets December be uploaded again (messages already saved are skipped)
+  if (p.getProperty('WA_TIM_COVER1') !== '1') {
+    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) p.deleteProperty('COVER_WA_The Indian Memes Internal');
+    p.setProperty('WA_TIM_COVER1', '1');
   }
   if (p.getProperty('WA_TIM_PHOTOS1') !== '1') {
     if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) try {   // until 24 Dec 8 PM IST
