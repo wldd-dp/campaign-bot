@@ -463,6 +463,7 @@ function runBackfill_() {
     state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
     state.chans.forEach(id => props.setProperty('LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
     // (24 Dec) no Smart tracker run here: a backfill only reads and saves messages; matching is the tracker's own run
+    if (TEST_BOOK) try { markSmartDirty(true); } catch (e) { Logger.log('tracker after backfill: ' + e); }   // test phase: the draft is made after every backfill, also when nothing was new
     // Tell the person who started it that it's done.
     if (state.notify) {
       try {
@@ -4662,6 +4663,14 @@ const T_HEAD = ['Page', 'Request date & time', 'Post date & time', 'Requested by
 
 function testHook_() {
   const p = PropertiesService.getScriptProperties();
+  // one-time, start of the test phase: the temporary sheet's WhatsApp log is empty, but the bot still remembered "already read" dates,
+  // so the website would refuse the upload → forget them (WhatsApp only), and make the first draft on the temporary sheet
+  if (TEST_BOOK && p.getProperty('TEST_BOOK_START') !== TEST_BOOK) {
+    const w = book_().getSheetByName(WA_TAB);
+    if (!w || w.getLastRow() < 2) { Object.keys(p.getProperties()).forEach(k => { if (/^(COVER_WA_|LAST_BF_WA_)/.test(k)) p.deleteProperty(k); }); p.deleteProperty('WA_EXPORT_START'); }
+    p.setProperty('TEST_BOOK_START', TEST_BOOK);
+    markSmartDirty(true);
+  }
   // one-time (23 Dec): the Slack and WhatsApp logs were emptied for a fresh test → forget the old "backfilled till" dates too
   // one-time (user, 24 Dec): clear The Indian Memes Internal so it can be uploaded and backfilled again as a clean test
   if (p.getProperty('STOP_0145') !== '1') {
