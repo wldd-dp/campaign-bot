@@ -3461,9 +3461,15 @@ function testHook_() {
   // one-time: December's photos of The Indian Memes Internal were lost (photo bug + the full export deleted as 'older'):
   // forget what was read for this group so the website lets December be uploaded again (messages already saved are skipped)
   if (p.getProperty('WA_TIM_COVER1') !== '1') {
-    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) p.deleteProperty('COVER_WA_The Indian Memes Internal');
+    if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) {
+      // the waiting re-reads of this group would mark December as read again → stop them first
+      history().filter(e => e.kind === 'WhatsApp' && e.what === 'The Indian Memes Internal' && (e.state === 'queued' || e.state === 'running'))
+        .forEach(e => { try { cancelJob_(e.id); } catch (x) { Logger.log('cancel: ' + x); } });
+      p.deleteProperty('COVER_WA_The Indian Memes Internal'); p.deleteProperty('LAST_BF_WA_The Indian Memes Internal');
+    }
     p.setProperty('WA_TIM_COVER1', '1');
   }
+  p.setProperty('WA_TIM_PHOTOS1', '1');   // (the full export is gone – December's photos come from a new upload instead)
   if (p.getProperty('WA_TIM_PHOTOS1') !== '1') {
     if (Date.now() < Date.UTC(2026, 11, 24, 14, 30)) try {   // until 24 Dec 8 PM IST
       const r = WADRIVE.queue(['The Indian Memes Internal'], '2026-12-01', '2026-12-24', '', '', '');
