@@ -356,7 +356,7 @@ function runBackfill_() {
     }
     const it = state.items[state.i];
     const ch = it.ch;
-    const j = slack('conversations.history', { channel: ch, oldest: it.a, latest: it.b, limit: 100, cursor: state.cursor });
+    const j = slack('conversations.history', { channel: ch, oldest: it.a, latest: it.b, limit: 25, cursor: state.cursor });
     // progress: Slack gives newest first, so how far back this page reached = how much of this part is done
     const msgs0 = j.messages || [];
     if (msgs0.length) { const oldestSeen = Number(msgs0[msgs0.length - 1].ts) || it.b; state.frac = Math.max(state.frac || 0, Math.min(1, (it.b - oldestSeen) / Math.max(1, it.b - it.a))); }
