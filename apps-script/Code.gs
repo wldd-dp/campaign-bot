@@ -3287,7 +3287,7 @@ var SLACK2 = (function () {
       return f ? f.file.split(',')[0].replace(/\.(pdf|docx?)$|\(\d\)/gi, '').trim() : '';
     }
     function quote(x) { var t = clean(x.text.replace(/:[a-z_\-]+(?:::[a-z\-0-9]+)?:/g, '')).replace(/\s+/g, ' ').replace(/^[ .@]+|[ .@]+$/g, ''); return first(x.who) + ': "' + (t.length > 118 ? t.slice(0, 117).replace(/\s\S*$/, '') + '…' : t) + '"'; }
-    var A1 = /\bgtg\b|good to go|\bgo live\b|take (this|it) live|\bapproved\b/i, NOSLOT = /not possible|no slots?\b|too many|can.?t guarantee|slot issue|nopes/i;
+    var A1 = /\bgtg\b|good to go|\bgo live\b|take (this|it) live|\bapproved\b|\bany ?one (?:in|of|from|works|is fine|will do)\b|\b(?:either|both) (?:works?|is fine|are fine)\b/i, NOSLOT = /not possible|no slots?\b|too many|can.?t guarantee|slot issue|nopes/i;
     var STILL = /cancelled right|still active|is (it|this) cancelled/i, FWD = /shar(ing|ed) (it )?ahead|awaiting feedback|getting back|^checking|^sharing/i, REFUSE = /won.?t work|not relevant|can.?t take this/i;
     function whyPending(q, th) {
       var st = '';
@@ -3331,6 +3331,17 @@ var SLACK2 = (function () {
       if (q.links.length && !q.fromPortal && q.last - q.t > 5 * DAY) a.push('Link came ' + Math.floor((q.last - q.t) / DAY) + ' days after the request');
       return a.join('; ');
     }
+    // HARD RULE 2 (user, 25 Dec 2026): a new main message is never read alone. The 5 main messages above it are looked at too:
+    // is one of them an open request it could belong to? It is never joined on this alone – the row only goes to Claude.
+    function above(q) {
+      if (!q.m || q.m.reply || q.fromPortal === 'insight-only' || (q.links.length && q.how === 'Same thread')) return null;   // a link in its own thread is 100% sure
+      var up = rows.filter(function (x) { return !x.reply && !bot(x.who) && x.t < q.t && canon[x.id] !== q.th; }).slice(-5).map(function (x) { return x.th; });
+      var nm = String(q.name || '').toLowerCase(), words = !q.asset && clean(q.full).length <= 250;
+      return R.filter(function (a) {
+        if (a === q || up.indexOf(a.th) < 0 || a.page !== q.page || a.story !== q.story || a.t >= q.t || stopped(a, q.t) || a.links.some(function (l) { return l.t < q.t; })) return false;
+        return (words && a.who === q.who) || (nm && nm !== 'not named' && nm === String(a.name || '').toLowerCase());
+      }).pop() || null;
+    }
     var usedKey = {};
     R.sort(function (a, b) { return a.t - b.t || a.id - b.id; }).forEach(function (q) {
       if (q.links.length && q.links[0].kind !== 'story') q.story = false;         // the live link decides: a post is no story
@@ -3346,10 +3357,11 @@ var SLACK2 = (function () {
       else why.push(q.status === 'Pending' ? 'no live link yet' : q.status.toLowerCase());
       if (q.maybe) why.push('maybe live: ' + q.maybe + ' is in ' + first(q.who) + "'s insight request – Claude to check");
       if (q.away) why.push('page named in another page\'s thread');
+      var up = above(q); if (up) why.push('may belong to the request just above (' + H.fmt(up.t) + ', ' + first(up.who) + ') – Claude to check');
       ctx.out.push({
         requestTs: io ? l.t : q.t, request: io ? '' : H.fmt(q.t), post: l ? H.fmt(l.t) : '', page: q.page, campaign: q.name || 'Not named',
         deliverable: H.deliverable(q.story ? 'story' : '', ctxt, l, files), live: l ? urlOf(l) : '', status: q.status, from: q.who, slack: H.slackLink(opts.workspace, q.m.r) + (q.m.reply ? '?thread_ts=' + String(q.m.r[9]).replace(/^'/, '') + '&cid=' + chan : ''),
-        key: key, why: why.filter(Boolean).join('; '), sure: l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
+        key: key, why: why.filter(Boolean).join('; '), sure: up ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
         msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '), capText: texts.concat(thr.map(function (x) { return x.text; }), q.also ? [].concat.apply([], q.also.map(function (h) { return (byth[h] || []).map(function (x) { return x.text; }); })) : []).join('\n').slice(0, 12000),
         thread: thr.slice(0, 25).map(function (x) { return x.who + ': ' + x.text.slice(0, 200); }).join('\n'),
       });
