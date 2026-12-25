@@ -52,6 +52,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
 - A request and a link: always exactly "Check if these two are the same campaign" (that wording puts it under "Links to check"; every other question goes under "Questions"), options "Yes, same campaign", "No, different campaigns" (never an "I don't know" option). Yes = the request and the link become one row; No = they stay two rows. Either way "To check" goes and the rows count in the totals.
 - Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
 - Status "New". Leave the last three columns empty. Answers come from the website. The bot tells the page manager and always Ritik only the count and the link on Slack (10 AM to 9 PM); you never send a DM.
+- A campaign name typed on the website (Decisions, Decided by "Website", Question "Campaign name") stays: never put "Not named" back. Only a portal card's own name replaces it, unless the portal name is a shared one (TBD x DP Amplification …).
 - Never ask the same thing twice: look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 
 STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)

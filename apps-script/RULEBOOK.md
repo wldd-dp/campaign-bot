@@ -334,6 +334,8 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 * **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
 
+**“Not named” on the website (user, 25 Dec 2026):** in the All campaigns table a name that is still “Not named” can be typed in by anyone; it goes straight into the dashboard and is noted in Decisions. The portal’s own name still wins when a card comes later.
+
 ## Learned from the first full run (25 Dec 2026)
 
 Mistakes the Smart tracker made on October to December data, and the rule now in its code.

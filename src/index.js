@@ -52,7 +52,7 @@ async function handleControl(request, env, ctx) {
     }
     if (request.method === "GET" && new URL(request.url).searchParams.get("doubts")) {   // the questions under All campaigns ("To check")
       const r = await sendToSheet(env, { action: "doubts" });
-      return send({ ok: !!(r && r.ok), doubts: (r && r.doubts) || [] });
+      return send({ ok: !!(r && r.ok), doubts: (r && r.doubts) || [], names: !!(r && r.names) });
     }
     if (request.method === "GET") {
       const list = await botPages(env);
@@ -85,6 +85,12 @@ async function handleControl(request, env, ctx) {
     if (b.kind === "doubtAnswer") {
       const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
       return send(r && r.ok ? { ok: true, answers: r.answers || [], open: !!r.open } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    // a campaign name typed into a "Not named" cell of the All campaigns table → straight into the dashboard row
+    if (b.kind === "campaignName") {
+      const s = (v, n) => String(v || "").slice(0, n);
+      const r = await sendToSheet(env, { action: "campaignName", key: s(b.key, 60), request: s(b.request, 60), post: s(b.post, 60), page: s(b.page, 80), by: s(b.by, 100), slack: s(b.slack, 300), name: s(b.name, 120) });
+      return send(r && r.ok ? { ok: true, name: r.name } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     // ✕ in Status: stop a waiting or running backfill / upload
     if (b.kind === "cancel") {

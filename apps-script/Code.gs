@@ -145,7 +145,8 @@ function doPost_(e) {
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
   if (body.action === 'doubtReply') return out(Object.assign({ ok: true }, DOUBTS.reply({ user: String(body.user || ''), channel: String(body.channel || ''), thread: String(body.thread || ''), text: String(body.text || '') })));
-  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list() });
+  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list(), names: true });
+  if (body.action === 'campaignName') return out(campaignName_(body));
   if (body.action === 'doubtWeb') return out(DOUBTS.web({ id: String(body.id || ''), choice: body.choice, text: body.text }));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
@@ -4216,6 +4217,28 @@ var DOUBTS = (function () {
   }
   return { send: send, reply: reply, text: text, people: people, list: list, web: web };
 })();
+// The website lets people fill in a campaign name that is still "Not named" (user, 25 Dec 2026). It goes straight into the dashboard row.
+// Only "Not named" can be filled; a name typed on the website can be corrected there too. Every change is noted in Decisions ("Website"),
+// so the Claude check keeps it. m: { key, request, post, page, by, slack, name }
+function campaignName_(m) {
+  const one = (v, n) => String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n), name = one(m.name, 80).replace(/^[=+\-@']+/, '').trim();
+  if (name.length < 2 || /^not named$/i.test(name)) return { ok: false, error: 'Please write the campaign name.' };
+  const l = LockService.getScriptLock(); l.waitLock(30000);
+  try {
+    const sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), last = sh.getLastRow(), key = one(m.key, 60);
+    const rows = last > 1 ? sh.getRange(2, 1, last - 1, 19).getDisplayValues() : [], id = [one(m.request, 40), one(m.post, 40), one(m.page, 60), one(m.by, 80), one(m.slack, 200)];
+    if (!key && !id[0]) return { ok: false, error: 'This row was not found. Please reload the page.' };
+    const hit = rows.map((r, i) => ({ r: r, n: i + 2 })).filter(x => key ? one(x.r[18], 60) === key : !one(x.r[18], 60) && [0, 1, 2, 15, 16].every((c, i) => one(x.r[c], 200) === id[i]));
+    if (!hit.length) return { ok: false, error: 'This row was not found. Please reload the page.' };
+    const isOpen = v => !one(v, 80) || /^not named$/i.test(one(v, 80)), dec = book_().getSheetByName('Decisions'), ref = key || [id[2], id[0], id[3]].filter(String).join(' | ');
+    const typed = dec && dec.getLastRow() > 1 ? dec.getRange(2, 2, dec.getLastRow() - 1, 5).getDisplayValues().filter(d => d[4] === 'Website' && d[0] === ref).map(d => d[2]) : [];
+    const x = hit.filter(h => isOpen(h.r[3]))[0] || hit.filter(h => typed.indexOf(h.r[3]) >= 0)[0];
+    if (!x) return { ok: false, error: 'This campaign already has a name: ' + hit[0].r[3] };
+    sh.getRange(x.n, 4).setNumberFormat('@').setValue(name); SpreadsheetApp.flush();
+    if (dec) dec.appendRow([Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy'), ref, 'Campaign name', name, 'Typed on the website', 'Website']);
+    return { ok: true, name: name };
+  } finally { l.releaseLock(); }
+}
 function sendDoubts_() { try { return DOUBTS.send(); } catch (e) { Logger.log('doubts: ' + e); alertUser('doubt DMs', e); return 0; } }
 
 
