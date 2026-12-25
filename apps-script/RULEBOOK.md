@@ -35,7 +35,7 @@ Examples, both 25 Dec, theindianmemes: Krishna approved Prabhleen’s brief (“
 
 **A link can be sent by mistake.** (user, 25 Dec 2026) The bot does these checks by itself for every link, so they cost no Claude usage: which account posted it, the caption and hashtags, the text on the slides or the video cover, the portal card, and the thread it is in.
 
-1. **All fine, or the caption is only general (“Random meme dump”):** the link is joined. Missing words are no sign of a wrong link.
+1. **All fine, or the caption is only general (“Random meme dump”):** the link is joined. Missing words are no sign of a wrong link. **A post with only a picture and no text:** in the request’s own thread it is 100% sure and joined; anywhere else, or when something looks wrong, it is a question for the page manager.
 2. **The link is from another page, or it clearly belongs to another campaign** (a hashtag of the other request, or its name on the portal card): it is **not joined**. The request stays **Pending**, and the link gets **no row of its own**, also not for the other page.
 3. **Ask the page manager** through the Doubts tab, for example “This link is from sarcastic.ind, not theindianmemes. Is it the right link?” or “This link does not look like this campaign. Is it the right link?”, with the options “Yes, it is the right link” and “No, wrong link”.
 4. **Yes:** the link goes into the request’s row, and the row takes the page of the link. **No:** the request stays Pending until the right link comes. The same link is never asked about twice.
