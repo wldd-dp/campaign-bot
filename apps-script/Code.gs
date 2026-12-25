@@ -808,8 +808,37 @@ function draftRows(keepClock) {
   markMatchedBy(all);
   try { addChecks(all, PORTAL); } catch (e) { Logger.log('checks: ' + e); }
   hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
+  wrongCampaign_(all, PORTAL);
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
+}
+
+// (user, 25 Dec 2026) every link gets the free checks – account, caption, portal name, picture text – also in the right thread.
+// When they clearly point to ANOTHER request of the page, the link is not kept: the request goes back to Pending, the link gets no
+// row of its own, and the question "is this link right or wrong?" goes to the page manager. Words that are only missing are no
+// sign of a wrong link (captions are often general: "Random meme dump"). Clear = a hashtag of the other request, or its name on the portal card:
+// plain words gave 14 false alarms on the October to December data.
+function wrongCampaign_(all, PORTAL) {
+  const { sh, map } = igCache();
+  const txt = r => String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, '');
+  all.forEach(o => {
+    if (!o.live || !o.request || o.status !== 'Live') return;
+    const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story' || /Same caption|Image check/.test(String(o.matchedBy || '') + String(o.why || ''))) return;
+    let hint = (/OCR MISMATCH: the meme matches the (.*?) request \((.*?)\)/.exec(String(o.why || '').replace(/\n/g, ' ')) || []).slice(1);
+    if (!hint.length) {
+      const card = (PORTAL[c.code] && PORTAL[c.code].name) || '', post = linkText(sh, map, c.code) + ' ' + (SHARED_PORTAL_NAME.test(card) ? '' : card);
+      if (!post.trim() || mediaScore(String(o.text || '') + ' ' + String(o.thread || ''), post).score) return;
+      const pt = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs, back = pt - LOOKBACK_DAYS * 86400;
+      const v = all.filter(r => r !== o && r.request && !r.live && String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= pt + 3600 && (r.requestTs || 0) >= back)
+        .map(r => ({ r: r, s: mediaScore(txt(r), post) })).filter(x => x.s.tags.length || (card && !SHARED_PORTAL_NAME.test(card) && strong_(mediaScore(txt(x.r), card), x.r) && mediaScore(txt(x.r), card).score >= 2)).sort((a, b) => b.s.score - a.s.score)[0];
+      if (!v) return;
+      hint = [String(v.r.request).replace(/\n/g, ' '), v.r.from || '?'];
+    }
+    o.notes = 'Link in the thread looks like another campaign (request of ' + hint[1] + ', ' + hint[0] + '): ' + o.live + ' – right or wrong?';
+    o.why = String(o.why || '') + '; link not kept, it looks like another campaign – Claude to ask';
+    o.live = ''; o.post = ''; o.status = 'Pending'; o.sure = false; o.forClaude = 'To check'; o.matchedBy = 'No link yet';
+    ['likes', 'comments', 'views'].forEach(k => { delete o[k]; });
+  });
 }
 
 function writeSmartTab(all, slackReqs, waReqs) {
@@ -3219,6 +3248,14 @@ var SLACK2 = (function () {
       if (l.page) pick.page = l.page;
     });
 
+    // (user, 25 Dec 2026) a link of ANOTHER page of ours in the request's own thread: not joined and no row of its own here.
+    // The request stays Pending and the question goes to the page manager: is this link right or wrong?
+    L.forEach(function (l) {
+      if (l.req || !l.page || !l.m.reply || isFim) return;
+      var q = R.filter(function (x) { return x.th === l.th && x.t <= l.t + 1 && !x.until && !x.away && (l.kind === 'story') === !!x.story && ours(x.page) && x.page !== l.page; }).sort(function (x, y) { return y.links.length - x.links.length; }).pop();   // the one with no link yet first
+      if (!q) return;
+      l.req = q; (q.wrong = q.wrong || []).push(l); delete ctx.used[l.code];         // that page's own channel may still use the link
+    });
     // ---- 5) status, only from the requester's side ----
     R.forEach(function (q) {
       if (q.links.length) { q.status = 'Live'; return; }
@@ -3372,12 +3409,14 @@ var SLACK2 = (function () {
       else why.push(q.status === 'Pending' ? 'no live link yet' : q.status.toLowerCase());
       if (q.maybe) why.push('maybe live: ' + q.maybe + ' is in ' + first(q.who) + "'s insight request – Claude to check");
       if (q.away) why.push('page named in another page\'s thread');
+      var bad = q.wrong && q.wrong[q.wrong.length - 1];
+      if (bad) why.push((l ? 'another' : 'the') + ' link in the thread is from ' + bad.page + ' – Claude to ask');
       if (q.slotThen) why.push('content came in a new message (' + H.fmt(q.slotThen) + ') after the slot ask – Claude to check');
       var up = above(q); if (up) why.push('may belong to the request just above (' + H.fmt(up.t) + ', ' + first(up.who) + ') – Claude to check');
       ctx.out.push({
         requestTs: io ? l.t : q.t, request: io ? '' : H.fmt(q.t), post: l ? H.fmt(l.t) : '', page: q.page, campaign: q.name || 'Not named',
         deliverable: H.deliverable(q.story ? 'story' : '', ctxt, l, files), live: l ? urlOf(l) : '', status: q.status, from: q.who, slack: H.slackLink(opts.workspace, q.m.r) + (q.m.reply ? '?thread_ts=' + String(q.m.r[9]).replace(/^'/, '') + '&cid=' + chan : ''),
-        key: key, why: why.filter(Boolean).join('; '), sure: up || q.slotThen ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
+        key: key, why: why.filter(Boolean).join('; '), sure: up || q.slotThen || bad ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: bad ? (l ? 'Another link in the thread is from ' : 'Link in the thread is from ') + bad.page + ', not ' + q.page + ': ' + urlOf(bad) + ' – right or wrong?' : notes(q), old: (q.old || []).map(urlOf).join('\n'),
         msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '), capText: texts.concat(thr.map(function (x) { return x.text; }), q.also ? [].concat.apply([], q.also.map(function (h) { return (byth[h] || []).map(function (x) { return x.text; }); })) : []).join('\n').slice(0, 12000),
         thread: thr.slice(0, 25).map(function (x) { return x.who + ': ' + x.text.slice(0, 200); }).join('\n'),
       });

@@ -31,6 +31,17 @@ These 4 to 5 messages are only for context. the first HARD RULE still decides wh
 
 Examples, both 25 Dec, theindianmemes: Krishna approved Prabhleen’s brief (“Any one in meme dump”), but the note still said “waiting for approval”. The Diet Coke link came as a reply, and a second row was added although the request already had a Pending row.
 
+## HARD RULE 3 – EVERY LINK IS CHECKED, ALSO IN THE RIGHT THREAD
+
+**A link can be sent by mistake.** (user, 25 Dec 2026) The bot does these checks by itself for every link, so they cost no Claude usage: which account posted it, the caption and hashtags, the text on the slides or the video cover, the portal card, and the thread it is in.
+
+1. **All fine, or the caption is only general (“Random meme dump”):** the link is joined. Missing words are no sign of a wrong link.
+2. **The link is from another page, or it clearly belongs to another campaign** (a hashtag of the other request, or its name on the portal card): it is **not joined**. The request stays **Pending**, and the link gets **no row of its own**, also not for the other page.
+3. **Ask the page manager** through the Doubts tab, for example “This link is from sarcastic.ind, not theindianmemes. Is it the right link?” or “This link does not look like this campaign. Is it the right link?”, with the options “Yes, it is the right link” and “No, wrong link”.
+4. **Yes:** the link goes into the request’s row, and the row takes the page of the link. **No:** the request stays Pending until the right link comes. The same link is never asked about twice.
+
+This rule is for a link sent in answer to a request. A link with no request near it still follows the first HARD RULE.
+
 ## How to use this rulebook
 
 **Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the 20 days before it by itself (fetch from 1 Dec → reads from 11 Nov), because links and follow-ups can belong to earlier requests. Nobody has to fetch the older part by hand. **WhatsApp exports go in Drive** (“Campaign bot – WhatsApp exports”, one folder per group – the folder name is the group). Exports can also be uploaded on the campaigns website (Backfill → WhatsApp groups → Upload): the file goes straight into the group’s folder (made automatically if it does not exist – the group name is taken from the export’s file name), with a progress bar. The bot reads them from the backfill form (WhatsApp groups) or by itself every hour, saves only messages it does not have yet, and moves the file to “Done” (deleted after 45 days). Big zips are fine: only the chat text and the images needed are read. The same message exported from two phones is recognised by group + minute + text (sender names differ per phone); before adding, the overlap with the saved chat must match, else nothing is added and the user gets a DM.
