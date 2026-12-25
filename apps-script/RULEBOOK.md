@@ -22,7 +22,7 @@ Example: Rajdeep’s Udta Teer request (21 Oct). The link was taken from his ins
 
 **EVERY TIME THERE IS A NEW MESSAGE, READ WHAT IT BELONGS TO BEFORE DOING ANYTHING.** (user, 25 Dec 2026)
 
-1. **New message in a thread:** read the whole thread again, from the main message to the last reply, even if it was read before. There may be a conversation going on. Then check the dashboard row of that main message: status, link and Notes must fit the newest replies.
+1. **New message in a thread:** read the whole thread again, from the main message to the last reply, even if it was read before. There may be a conversation going on. **One request can be several messages (brief, sample caption, audio), and the reply can sit under any of them: read the thread of each one.** (Gautami’s Avengers mandates, 22 Dec: “This on hold” was under her second message.) Then check the dashboard row of that main message: status, link and Notes must fit the newest replies.
 2. **New main message:** read the 4 to 5 messages above it in the channel or group too, with their threads, to see if it belongs to one of them.
 3. **Before adding a row:** look for the live link, then for the main message (its Slack link), in the dashboard. If the request already has a row, fill that row. Never add a second one.
 4. **An older checked list is never reused** without reading its open threads again.

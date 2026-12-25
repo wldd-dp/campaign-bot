@@ -3310,7 +3310,9 @@ var SLACK2 = (function () {
     }
     function notes(q) {
       if (q.fromPortal === 'insight-only') { var d = new Date((q.asked.t + 19800) * 1000), z = function (x) { return ('0' + x).slice(-2); }; return 'Added from the insight request of ' + first(q.asked.who) + ' (' + z(d.getUTCDate()) + '-' + z(d.getUTCMonth() + 1) + '); no request found on Slack or WhatsApp'; }
-      var a = [], th = byth[q.th].filter(function (x) { return x.t >= q.t && !(q.until && x.t >= q.until); });
+      // one request can be several messages (brief, then the sample caption some minutes later): a reply can sit under any of them
+      var more = q.m.reply || q.links.length ? [] : rows.filter(function (x) { return !x.reply && x.who === q.who && x.t > q.t && x.t - q.t <= 900 && x.th !== q.th && !insight(x.text) && !(byreq[x.th] || []).length; }).map(function (x) { return x.th; });
+      var a = [], th = byth[q.th].concat(more.filter(function (x, i) { return more.indexOf(x) === i; }).reduce(function (o, x) { return o.concat(byth[x]); }, [])).sort(function (x, y) { return x.t - y.t; }).filter(function (x) { return x.t >= q.t && !(q.until && x.t >= q.until); });
       if (q.fromPortal === 'only') a.push('Link found on portal, not on Slack'); else if (q.fromPortal === 'insight') a.push('Link found on portal; on Slack only in the insight request');
       if (q.status === 'Pending') a.push(whyPending(q, th));
       else if (q.status !== 'Live') {
