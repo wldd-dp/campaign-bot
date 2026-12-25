@@ -5,11 +5,11 @@ UNLESS YOU ARE 100% SURE, YOU DO NOT MAKE THE DECISION. NO MATTER WHAT. NEVER FO
 Not sure → cross-check with everything: caption, hashtags, OCR, same picture, portal card, open the post. Still not sure → do NOT join: request and link stay two rows, Match = "To check", and the question goes to the page manager through the Doubts tab (step 4B). An insight message on Slack only helps you find a link; it is never the proof.
 
 WHAT THIS CHECK DOES (user's flow, 24 Dec 2026)
-Smart tracker drafts every 10 minutes (bot sheet, tab "Smart requests") → portal check on the laptop fills "Portal cards" → YOU read the real messages, compare with the draft and the portal cards, and write the FINAL rows on the dashboard. Nothing reaches the dashboard except through you. A draft is never copied unread.
+Smart tracker drafts every 10 minutes (bot sheet, tab "Smart requests") → YOU read the real messages, compare with the draft, and write the rows on the dashboard sheet → portal check on the laptop (the last step) completes them and marks them as final. The websites show a row only after that: leave column U "Final sync (IST)" EMPTY on every row you add, and never fill it. A draft is never copied unread.
 
 SHEETS
 - Bot sheet: "DP Campaign Tracker – Slack log", ID 1IlPhDDjnxtJ9ZIjPXeVMtq7m14sfTg9lbFCU-QJFGDQ. Tabs: Slack log, WhatsApp log, Smart requests, Portal cards, Doubts, IG cache, Media text, Tracker words, Decisions, Daily check, Pages.
-- Dashboard: "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU. Tabs: Requests (columns A–S, T = Notes; S "Key" is a formula, never write it), Sync log, Accounts.
+- Dashboard: "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU. Tabs: Requests (columns A–S, T = Notes, U = Final sync (portal check only); S "Key" is a formula, never write it), Sync log, Accounts.
 
 STEP 0 – GATE (saves the user's limit; do this before anything else)
 Read "Daily check" (Date covered | Checked on | Status | What was done | Still pending), only the last rows. If it has no Done row yet, the first full check (1 October 2026 on) is being done with the user in chat: write nothing and STOP. Ignore rows starting with "PORTAL". Period = from the "Checked on" of the last Done row until now.
@@ -37,9 +37,8 @@ Every other link needs PROOF, written in Notes as "Proof: …": portal card name
 Not 100% sure → check in this order and stop when it is settled: (1) the link: which account, when it went live, is it after the request; (2) the caption: post caption, slide captions, hashtags, brand and names (IG cache columns J, L); (3) the text on the slides or the video cover, against the text on the request's images (IG cache "Slide text", Media text "Text read"); (4) is it the same picture. Everyday words ("music", "share") prove nothing: a hashtag, a brand, a name or the same picture must match. Still not sure → Match = "To check", leave the link on its own row, say why in Notes and ask in Doubts (step 4B). Never guess. Stories have no text to read: use thread, time and page.
 Link list check (mechanical, every run): every Instagram code in the period's new messages, also in "Skip" rows, thread replies and insight requests → is it in Requests column S? If not, it needs a row or a reason (brand's own post, reference, wrong link).
 
-STEP 4 – PORTAL
-Read "Portal cards" rows with "Read at" in the period. Approved card: its name is the campaign name; fill Portal card status; Source "Slack" → "Portal + Slack", "WhatsApp" → "Portal + WhatsApp". A request with no link takes the card's link (same page, live within 20 days after the ask, brand matches, only one card fits), Notes "Link found on portal, not on Slack". A card with no request → its own row, Source Portal, Type Internal, in the month it went live. Rejected card: ignore, unless the request exists and it is the only card of that link; "[AUTO REJECTED]" always ignored.
-If the last PORTAL row in Daily check is older than this run's slot, go on without it; the dashboard line "Portal last checked on" shows the old time.
+STEP 4 – PORTAL COMES AFTER YOU
+The portal check is the last step and runs after this check: it fills names, card status and missing links, and marks the rows as final. Cards already in "Portal cards" may help you as proof (HARD RULE), but do not wait for new ones.
 
 STEP 4B – DOUBTS (page managers)
 First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". The manager's answer settles it. If the answers of two people disagree, or an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
@@ -64,7 +63,7 @@ STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
 - Never add: the 4 ACKO stories of 30 Nov, Shark Ninja sarcastic.ind DgfS3LETRzr, Bluestone sarcastic.ind DgiCFNczeZv.
 
 STEP 6 – TIME ON THE DASHBOARD
-Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Name "ok", Synced at = now, IST, "yyyy-mm-dd hh:mm". The websites show it as "Last checked on".
+Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Name "ok", Synced at = now, IST, "yyyy-mm-dd hh:mm". This time is not shown on the website; "Last sync" there is the portal check's time.
 
 STEP 7 – TEACH AND REPORT
 - Every mistake of the tracker, every time: fix the data now, add a Decisions row "RCA – Error: … | Why missed: … | Fix: …", and teach what can be taught in Tracker words (check / example / request / not a request / team).

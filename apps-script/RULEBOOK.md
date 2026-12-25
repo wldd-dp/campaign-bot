@@ -53,9 +53,9 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 
 1. **Log.** The bot saves every Slack message and thread reply at once. **Every night it reads the last 2 days of Slack again** (and new replies in threads of the last 20 days) and adds only what was missed. An edited message counts with its newest text. WhatsApp comes in when a chat export is uploaded.
 2. **Draft.** The Smart tracker makes a draft every **10 minutes** when there are new messages. The draft stays in the bot sheet; it is never shown on the dashboard.
-3. **Portal check.** About 30 minutes before each Claude check, on the laptop: new portal cards are saved in the bot sheet (tab “Portal cards”).
-4. **Claude check.** At **11 AM, 3 PM, 7 PM and 11 PM**. Claude reads the **real new messages first**, then the draft, then the portal cards, and decides the final rows.
-5. **Dashboard.** Only Claude’s final rows appear, with the lines “Last checked on” and “Portal last checked on”.
+3. **Claude check.** Claude reads the **real new messages first**, then the draft, and decides the rows.
+4. **Portal check = the last step.** After the Claude check, on the laptop: new portal cards complete the rows, and each finished row gets its time in “Final sync (IST)”.
+5. **Dashboard.** A row appears only after **all** steps are done for it, portal included. “Last sync” on the website is the time of the portal check (user, 25 Dec 2026).
 6. **Learn.** Every tracker mistake is written down: what was wrong, why, and the fix. Small things are taught at once. A code change goes live only when the user says “push”.
 
 **Who does what:**
@@ -65,14 +65,14 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 | Log every Slack message and reply | Bot | Instantly | Free |
 | Log WhatsApp | Bot | When a chat export is uploaded | Free |
 | Draft requests, links, status, notes; caption check and OCR | Smart tracker | Every 10 minutes, if there are new messages | Free |
-| Portal cards | Claude, on the laptop | Before each Claude check | Claude limit |
-| Read the messages, check the draft, write the final rows, RCA, teach | Claude | 11 AM, 3 PM, 7 PM, 11 PM | Claude limit |
+| Read the messages, check the draft, write the rows, RCA, teach | Claude | After the tracker | Claude limit |
+| Portal cards, complete the rows, mark them final | Claude, on the laptop | After each Claude check (last step) | Claude limit |
 | Missing-row check and report | Bot | 11:45 PM | Free |
 
 - **The messages come before the draft.** If Claude looked only at the draft, a request the tracker missed would be missed twice.
 - **A draft row is never dropped silently.** If it is not a request, the reason goes in the Decisions tab.
 - **Nothing new = no work.** Claude looks for new messages first and stops if there are none. It reads only the threads with something new.
-- **Laptop off:** the dashboard is still updated; “Portal last checked on” shows the older time, and the next portal check covers the missed period.
+- **Laptop off:** new rows wait and are not shown; “Last sync” keeps the older time, and the next portal check covers the missed period.
 - **Gemini is on hold.** Its rules stay in the code, switched off.
 - **The rulebook has one master: this doc.** A copy lives in GitHub (apps-script/RULEBOOK.md). Every change goes into both.
 
