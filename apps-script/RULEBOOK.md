@@ -434,6 +434,7 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 
 The dashboard sheet’s **Requests** tab is the final data. The dashboard and the 3 websites read only that tab.
 
+- **Totals count only rows that are 100% sure** (user, 25 Dec 2026). A row with Match “To check” is in no total, table or chart on the website until it is resolved; it shows only in the All campaigns list, with a “To check” tag and Status filter.
 - **One row per link.** Before adding a row, check column S (Key) for the link, the Slack link, or (WhatsApp, no link) page + requester + request time within 5 minutes, whatever the group is called.
 - **Only the Claude check writes rows.** The bot’s draft never goes on the dashboard by itself. Column O: “Claude checked”, or “To check” when even Claude is not sure.
 - **A row added by hand gets every column from the tracker** (Smart requests): request time, Requested by, Type, group, campaign – not only the link and post time. Requests from before the bot's start date are not added by the bot, but a dashboard row with the same live link has its empty cells (and a “Not named” campaign) filled by the bot.
