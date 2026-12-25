@@ -73,6 +73,11 @@ async function handleControl(request, env, ctx) {
       const r = await sendToSheet(env, { action: "waUploadProgress", hid: String(b.hid || "").slice(0, 40), pct: Number(b.pct) || 0, failed: !!b.failed });
       return send({ ok: !!(r && r.ok), cancelled: !!(r && r.cancelled) });
     }
+    // one Smart tracker run started by hand (the same as "tracker" in the bot's DM); a second press while one runs only restarts its wait
+    if (b.kind === "tracker") {
+      const r = await sendToSheet(env, { action: "runTracker", user: "" });
+      return send(r && r.ok ? { ok: true, waits: r.waits || "" } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
     // ✕ in Status: stop a waiting or running backfill / upload
     if (b.kind === "cancel") {
       const r = await sendToSheet(env, { action: "cancel", hid: String(b.hid || "").slice(0, 40) });
