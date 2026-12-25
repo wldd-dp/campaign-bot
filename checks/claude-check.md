@@ -4,6 +4,9 @@ HARD RULE – READ THIS FIRST, CHECK IT ON EVERY ROW
 UNLESS YOU ARE 100% SURE, YOU DO NOT MAKE THE DECISION. NO MATTER WHAT. NEVER FORCE A REQUEST AND A LINK TOGETHER. A GUESS THAT TURNS OUT RIGHT IS STILL A MISTAKE.
 Not sure → cross-check with everything: caption, hashtags, OCR, same picture, portal card, open the post. Still not sure → do NOT join: request and link stay two rows, Match = "To check", and the question goes to the page manager through the Doubts tab (step 4B). An insight message on Slack only helps you find a link; it is never the proof.
 
+HARD RULE 2 – A NEW MESSAGE IS NEVER READ ALONE (user, 25 Dec 2026)
+New message in a thread → read the WHOLE thread again, main message to last reply, even if it was read before; then check that request's dashboard row: status, link and Notes must fit the newest replies. New main message → also read the 4 to 5 messages above it in the channel or group, with their threads, to see if it belongs to one of them (context only: the first HARD RULE still decides a join). Before adding a row look for the link, then the main message's Slack link: if the request has a row already, fill that row, never add a second one. Never reuse an older checked list without reading its open threads again.
+
 WHAT THIS CHECK DOES (user's flow, 24 Dec 2026)
 Smart tracker drafts every 10 minutes (bot sheet, tab "Smart requests") → YOU read the real messages, compare with the draft, and write the rows on the dashboard sheet → portal check on the laptop (the last step) completes them and marks them as final. The websites show a row only after that: leave column U "Final sync (IST)" EMPTY on every row you add, and never fill it. A draft is never copied unread.
 
@@ -19,7 +22,7 @@ STEP 1 – RULES
 Read apps-script/RULEBOOK.md in GitHub wldd-dp/campaign-bot (attach the repo with add_repo). It wins over anything here. Read "Decisions" and never re-decide something decided; rows "Open - ask user" stay untouched.
 
 STEP 2 – READ THE REAL MESSAGES FIRST (before looking at the draft)
-Take the new rows of the period from Slack log and WhatsApp log. For every new message read its whole thread; for every new reply read its parent and the rest of its thread (a reply's "Thread" = the time code after "|" in the parent's Key). Only these threads – never the whole old log.
+Take the new rows of the period from Slack log and WhatsApp log. For every new message read its whole thread; for every new reply read its parent and the rest of its thread (a reply's "Thread" = the time code after "|" in the parent's Key). For every new main message also read the 4 to 5 messages above it, with their threads (HARD RULE 2). Only these – never the whole old log.
 Write down for yourself: every request (page, person, time, story / post), its live link, its status. Every ask is a row, whatever happened later. If a message has a picture, read its text in Media text (same Message key): the brand is sometimes only in the picture. Use it for "Not named" campaigns. An "edited" row is the newest text of that message. A "deleted" row: keep the request, write "To check" and say it in Notes. Then:
 
 WHATSAPP: the chat is in WhatsApp log (uploaded exports). Read it like Slack, by the rulebook part "WhatsApp: reading a chat": column "Reply to (key)" says which message a message replies to, so a reply stands in for a thread. Read the new messages, the messages they reply to, and the 20 days before in the same group. The final decision counts: a first post that was replaced goes to Old link. Is the same request already on Slack or the dashboard (link, else page + person + time within 5 minutes)? Then no second row. 
@@ -56,7 +59,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
 - Never ask the same thing twice: look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 
 STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
-- One link = one row. Look in column S for the link, then the Slack link, then (WhatsApp, no link) page + person + time within 5 minutes, before adding a row.
+- One link = one row. Look in column S for the link, then the Slack link of the MAIN message of its thread, then (WhatsApp, no link) page + person + time within 5 minutes, before adding a row.
 - Row: Request date & time, Post date & time ("dd-mm-yyyy" newline "h:mm AM/PM"; post time = Instagram's live time), Page, Campaign, Deliverable, Live Link, Old link, Type, Source, Request status, (counts), Portal card status, Match = "Claude checked" or "To check", Requested by, Slack link, WhatsApp group; T = Notes.
 - Type: FOC only for the WhatsApp groups DP (all pages) and DP Pages x Meme'd, and for a Slack request when someone answers "FOC" to the Ops bot's "Paid or FOC?" in its thread. Rahul DP Campaign and WLDD X DP Handles = Internal. Sid or Pradheeksha in a page group or Campaign Central = External. Everything else Internal. No 15-day rule.
 - Existing rows: fill empty cells. You may CHANGE only: Request status (Pending → Live, Cancelled, On hold, Rejected by client; a stop that comes later must reach the dashboard), Live Link when the post was reposted (old one goes to Old link), Type by the rule above, Portal card status, "Not named" → a real name, Notes, Match.

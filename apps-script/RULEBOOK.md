@@ -18,6 +18,19 @@ This is the first thing to check, for every row, on every run, by the Smart trac
 
 Example: Rajdeep’s Udta Teer request (21 Oct). The link was taken from his insight message and joined without opening the post. It was right by luck. The post had to be opened first: slide 7 says “Udta teer… Advance Bookings Are Now Open”.
 
+## HARD RULE 2 – A NEW MESSAGE IS NEVER READ ALONE
+
+**EVERY TIME THERE IS A NEW MESSAGE, READ WHAT IT BELONGS TO BEFORE DOING ANYTHING.** (user, 25 Dec 2026)
+
+1. **New message in a thread:** read the whole thread again, from the main message to the last reply, even if it was read before. There may be a conversation going on. Then check the dashboard row of that main message: status, link and Notes must fit the newest replies.
+2. **New main message:** read the 4 to 5 messages above it in the channel or group too, with their threads, to see if it belongs to one of them.
+3. **Before adding a row:** look for the live link, then for the main message (its Slack link), in the dashboard. If the request already has a row, fill that row. Never add a second one.
+4. **An older checked list is never reused** without reading its open threads again.
+
+These 4 to 5 messages are only for context. the first HARD RULE still decides whether a link and a request are joined.
+
+Examples, both 25 Dec, theindianmemes: Krishna approved Prabhleen’s brief (“Any one in meme dump”), but the note still said “waiting for approval”. The Diet Coke link came as a reply, and a second row was added although the request already had a Pending row.
+
 ## How to use this rulebook
 
 **Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the 20 days before it by itself (fetch from 1 Dec → reads from 11 Nov), because links and follow-ups can belong to earlier requests. Nobody has to fetch the older part by hand. **WhatsApp exports go in Drive** (“Campaign bot – WhatsApp exports”, one folder per group – the folder name is the group). Exports can also be uploaded on the campaigns website (Backfill → WhatsApp groups → Upload): the file goes straight into the group’s folder (made automatically if it does not exist – the group name is taken from the export’s file name), with a progress bar. The bot reads them from the backfill form (WhatsApp groups) or by itself every hour, saves only messages it does not have yet, and moves the file to “Done” (deleted after 45 days). Big zips are fine: only the chat text and the images needed are read. The same message exported from two phones is recognised by group + minute + text (sender names differ per phone); before adding, the overlap with the saved chat must match, else nothing is added and the user gets a DM.
