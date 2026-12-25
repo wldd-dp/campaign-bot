@@ -145,6 +145,8 @@ function doPost_(e) {
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
   if (body.action === 'doubtReply') return out(Object.assign({ ok: true }, DOUBTS.reply({ user: String(body.user || ''), channel: String(body.channel || ''), thread: String(body.thread || ''), text: String(body.text || '') })));
+  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list() });
+  if (body.action === 'doubtWeb') return out(DOUBTS.web({ id: String(body.id || ''), name: body.name, choice: body.choice, text: body.text }));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
   return out({ ok: false, error: 'unknown action' });
 }
@@ -4087,7 +4089,31 @@ var DOUBTS = (function () {
       return { handled: true };
     });
   }
-  return { send: send, reply: reply, text: text, people: people };
+  // The website shows the same questions under All campaigns ("To check") and takes the answer there (user, 25 Dec 2026).
+  // Shown until Claude has used the answer ("Used on" is filled).
+  function list() {
+    return rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && !x.r[C['Used on']].trim()).map(x => ({ id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
+      timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: /^answered$/i.test(x.r[C['Status']].trim()) }));
+  }
+  // an answer from the website: { id, name, choice (1..n), text } → { ok, answers }
+  function web(m) {
+    if (!tab()) return { ok: false, error: 'No questions found.' };
+    return locked(() => {
+      const sh = tab(), hit = rows(sh).filter(x => x.r[C['ID']].trim() === m.id)[0], one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
+      if (!hit) return { ok: false, error: 'This question was not found. Please reload the page.' };
+      if (hit.r[C['Used on']].trim()) return { ok: false, error: 'This one is already resolved. Please reload the page.' };
+      const o = lines(hit.r[C['Options']]), k = Number(m.choice) || 0, name = one(m.name, 40).replace(/^[=+\-@]+/, ''), txt = one(m.text, 500);
+      if (!name) return { ok: false, error: 'Please write your name.' };
+      if (k && !(k >= 1 && k <= o.length)) return { ok: false, error: 'Please pick one of the answers.' };
+      if (!k && !txt) return { ok: false, error: 'Please pick an answer.' };
+      const line = name + ' (' + stamp() + ', website): ' + [k ? k + ' = ' + o[k - 1] : '', txt].filter(Boolean).join(' – '), old = hit.r[C['Answers']];
+      const all = (old ? old + '\n' : '') + line;
+      sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
+      sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not sent as a DM any more
+      return { ok: true, answers: lines(all) };
+    });
+  }
+  return { send: send, reply: reply, text: text, people: people, list: list, web: web };
 })();
 function sendDoubts_() { try { return DOUBTS.send(); } catch (e) { Logger.log('doubts: ' + e); alertUser('doubt DMs', e); return 0; } }
 

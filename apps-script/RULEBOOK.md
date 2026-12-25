@@ -340,6 +340,7 @@ When Claude has read the chat, the post and the portal and is still not sure, th
 
 - **Who gets it:** the page’s manager, and **Ritik always, for every page**.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.
+- **On the website too** (user, 25 Dec 2026): every open question is shown under All campaigns (“To check”), with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there with their name; an answered question is not sent as a DM.
 - **The answer** is used at the next Claude check and noted in Decisions. Until then the row stays “To check”. No answer = it stays “To check”.
 - **Two different answers:** nobody’s answer is picked; the user decides.
 

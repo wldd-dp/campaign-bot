@@ -44,9 +44,13 @@ STEP 4B – DOUBTS (page managers)
 First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". The manager's answer settles it. If the answers of two people disagree, or an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
 Then new doubts: only when chat, caption, slides and portal card do not settle it. One row in Doubts (add the tab with this header once if missing: ID | Written at (IST) | Page | Campaign | Dashboard key | Timeline | Question | Options | Status | Sent to | Answers | Used on (IST)):
 - ID = "D-" + date + number. Page = our username. Dashboard key = the row's key, or page + request time if it has no link.
-- Timeline: every message that matters, in order, one per line, in English: date, time, name, what happened; the exact words in quotes when they matter, and the full link. A person who has not read the chat must understand it.
+- The same row is shown on the website under All campaigns ("To check"), where people also answer it (user, 25 Dec 2026). So the Timeline has a fixed form, one line each, in English:
+  "Request: <date, time>, by <name> (Slack / WhatsApp, group …)", then the exact words in quotes, the post to share, and "Open in Slack: <message link>";
+  "Live link: <full link>" (two links: "Live link 1: …", "Live link 2: …"), then "Posted on <date, time>, by <name> (…)" and "Open in Slack: <message link>";
+  "Why not sure: <one short reason>". WhatsApp has no message link: write the group, date and time. A person who has not read the chat must understand it.
+- Normal question for a request and a link: "Check if these two are the same campaign", options "Yes, same campaign", "No, different campaigns", "I don't know".
 - Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
-- Status "New". Leave the last three columns empty. The bot sends it (page manager + always Ritik, 10 AM to 9 PM); you never send a DM.
+- Status "New". Leave the last three columns empty. An answer can come from the website or from the DM; both land in "Answers". The bot sends it (page manager + always Ritik, 10 AM to 9 PM); you never send a DM.
 - Never ask the same thing twice: look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 
 STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)

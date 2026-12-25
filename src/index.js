@@ -50,6 +50,10 @@ async function handleControl(request, env, ctx) {
       const r = await sendToSheet(env, { action: "jobs" });
       return send({ ok: !!(r && r.ok), jobs: (r && r.jobs) || [] });
     }
+    if (request.method === "GET" && new URL(request.url).searchParams.get("doubts")) {   // the questions under All campaigns ("To check")
+      const r = await sendToSheet(env, { action: "doubts" });
+      return send({ ok: !!(r && r.ok), doubts: (r && r.doubts) || [] });
+    }
     if (request.method === "GET") {
       const list = await botPages(env);
       const [st, wa] = await Promise.all([sendToSheet(env, { action: "status", channels: list.map(([, id]) => id) }), sendToSheet(env, { action: "waGroups" })]);
@@ -77,6 +81,10 @@ async function handleControl(request, env, ctx) {
     if (b.kind === "tracker") {
       const r = await sendToSheet(env, { action: "runTracker", user: "" });
       return send(r && r.ok ? { ok: true, waits: r.waits || "" } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    if (b.kind === "doubtAnswer") {
+      const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), name: String(b.name || "").slice(0, 60), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
+      return send(r && r.ok ? { ok: true, answers: r.answers || [] } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     // ✕ in Status: stop a waiting or running backfill / upload
     if (b.kind === "cancel") {
