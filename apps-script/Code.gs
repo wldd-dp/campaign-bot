@@ -2882,6 +2882,7 @@ var SLACK2 = (function () {
   var POINTER = /(?:go through|check|see|look at) (?:the|this|above) brief/i;          // points at a brief already sent
   var RESEND = /shared (?:this |it )?earlier|got missed|sharing (?:this |it )?again|re-?sending/i;
   var APPROVED = /\bgtg\b|good to go|\bapproved\b|take (?:this|it) live/i;
+  var MORE_OF = /^\W*(?:(?:and|also|plus)\s+)?(?:(?:the|this is the|here(?:[’';]?s| is| are)(?: the)?|sharing(?: the)?)\s+)?(?:sample|suggested|mandatory|reference|ref|final)?\s*(?:captions?|cop(?:y|ies)|audio|song|music|mandates?|hashtags?|assets?|creatives?)\b/i;
   var NOSLOTS = /\bno slots?\b|slots? (?:are |is )?(?:full|filled|over|nahi|nhi)/i, SLOT = /\bslots?\b/i, NEWBRIEF = /\bnew bri?ei?f\b|docs\.google/i, NEWBRIEF0 = /\bnew bri?ei?f\b/i;
   var PROMISE = /\b(?:bhej(?:ta|ti|unga|ungi|dunga|dungi)|will (?:send|share)|(?:i.?ll|let me) (?:send|share))\b/i;   // "updated brief bhejta hu" = still to come
   var REPOST = /revised|re-?post|re-?upload|taken? (this |it )?down|delete/i, AGAIN = /\b(need|make|one more|ek aur|another post)\b/i;
@@ -2971,7 +2972,14 @@ var SLACK2 = (function () {
     rows.forEach(function (m) {
       if (m.reply) return;
       var run = runs[runs.length - 1], p = run && run[run.length - 1];
-      if (p && p.who === m.who && m.t - p.t <= GAP && !insight(m.text) && (!run.some(function (x) { return insight(x.text); }) || tagonly(m))) run.push(m); else runs.push([m]);
+      if (p && p.who === m.who && m.t - p.t <= GAP && !insight(m.text) && (!run.some(function (x) { return insight(x.text); }) || tagonly(m))) { run.push(m); return; }
+      // (user, 25 Dec 2026) "sample caption…", "mandatory audio…", "here's the asset" from the SAME person belongs to that person's message
+      // above it, also some minutes or messages later: one request. From anybody else it is not joined.
+      if (MORE_OF.test(clean(m.text)) && !insight(m.text) && !ASK.test(m.text) && !full(m) && !NEWBRIEF0.test(m.text)) {
+        var up = runs.slice(-5).filter(function (r) { var l = r[r.length - 1]; return r[0].who === m.who && m.t - l.t <= DAY && !r.some(function (x) { return insight(x.text); }); }).pop();
+        if (up) { up.push(m); return; }
+      }
+      runs.push([m]);
     });
     var batches = [];
     runs.forEach(function (run) {
