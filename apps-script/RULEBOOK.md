@@ -153,7 +153,7 @@ Same three steps as Slack: links, requests, match. A chat has no threads, so the
 
 - A brief (in the message, a doc, a PDF or a Drive link) shared with the page team.
 - An asset or creative with “take it live”, “please post”, “kar dena live”, “ye live karado”, “ye kar dena”, “schedule kar dena”, “possible to post?”, “this too on TIM”, “slot abhi?” + asset.
-- **A slot question counts only with an asset or a brief**, in the same batch or later in its thread. Alone it is just a question.
+- **A slot ask is always a request** (user, 25 Dec 2026: “a req is a req”), with or without a brief, creative or link: “keep one slot”, “need a slot”, and also only asking, “slot available for today?”. Its own row, Pending, at the time of that message. A link in its thread goes into that row. If the same person sends the brief or creative later, read the talk: the same campaign = the same row, not sure = two rows and “To check”. The page team’s own slot messages and “no slots today” are not requests.
 - A story or extra post asked **inside a thread**, even an old thread or an insight-request thread (“reshare this in story”, “on story also”, “upload this on a story”, “repost that on your story again”). It has its **own row, with the time and the person of that ask**. A story asked again after the first story went live is one more row.
 - **A second post asked in the same thread** is its own row, with the time it was asked, not the time its link came. Two posts asked in one brief = two rows. (Example: Rahul’s Gowardhan Ghee, asked again 26 Oct 12:08 PM, live 6:30 PM: request time 12:08.)
 - Every page named in one brief is its own request (“Pages: theindianmemes, sarcaxmic, indiansavagetexts” = 3 requests).
@@ -371,7 +371,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 
 - **“Need creative”, “share the draft”, “new campaign”, “isme … katna hai”, “possible?”** with an asset, link or tag is a request.
 - **“Approved / GTG / take this live” with the final picture** is the answer to the earlier request: same brand first, else the newest one the page team sent a draft for. Not a new request.
-- **Words only** (slot question, reminder, “can you share the creatives?”, “one small change”, “take this down”) belong to what is already asked.
+- **Words only** (reminder, “can you share the creatives?”, “one small change”, “take this down”) belong to what is already asked.
 - **“One for sarcastic.ind”, “Sarcaxmic too”:** one more request for that page.
 - **A person who keeps asking the page team is a requester,** whatever links he shares himself.
 - **A direct reply with the live link stays joined,** even when the meme’s caption does not name the campaign, unless the caption clearly names another open request.
@@ -526,7 +526,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Pradheeksha, 4 Dec “we can do 2 slide carousel” inside the Goldi Solar discussion | **Not** a new request | Part of the existing request |
 | Smayra, 1 Dec: Wild Stone story asked for 9 pages | One request **per page named** (8 of ours) | Every page named is its own request |
 | Palak, 3 Dec “take live on tim” in the theindianmemes channel | Request for theindianmemes | TIM = theindianmemes |
-| Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask with an asset is a request |
+| Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask is a request |
 | Pradheeksha, 22 Dec, Masters’ Union thread: first live link 8:20 PM, then “revised live link” 9:38 PM after a logo fix. Also Ridhima’s OfBusiness thread (sarcaxmic): post DhHrNnYkq\_x on 19 Dec, “pls take this down, client ne bola”, then reposted as a reel DhNa6-ZSpEi on 21 Dec | **One** row: new link in Live Link, first link in Old link | A post removed (or taken down) and reposted is the same campaign |
 | Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, stays **Pending** | Only the requester’s side sets On hold |
 | Aditi, 22 Dec, in her old sarcaxmic thread: “we will have to do another post” (1:04 PM) + “can we do another meme dump… before 7 pm” (1:07 PM) | **One new** request (Pending), time 1:04 PM | A replacement post the client asks for is a new request; the second message only adds details |
@@ -541,7 +541,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Muskan, 14 Nov: video, page team “At 7:30”; the link came only in her 25 Nov insight request | Live, DfuXOhHzez6 | Live 7:25 PM the same day and on the portal |
 | Aniket, 17 Nov: Forest Essentials brief, no reply on Slack | Live, link from the portal card | Same page, date and brand; Notes say the link is not on Slack |
 | Prakruthi, 20 Dec: OfBusiness reel; “please replace Indian Memes with Newsline” | Request, **Cancelled** | Page changed; the note says where it went |
-| Rahul, 25 Nov: “need one slot for indianmemes for today”, nothing after it | **Not** a request | A slot question without an asset |
+| Rahul, 25 Nov: “need one slot for indianmemes for today”, nothing after it | Request, Pending | A slot ask is a request, also with nothing after it |
 
 ## Live since 25 Dec 2026
 

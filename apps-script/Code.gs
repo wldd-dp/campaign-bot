@@ -2882,7 +2882,7 @@ var SLACK2 = (function () {
   var POINTER = /(?:go through|check|see|look at) (?:the|this|above) brief/i;          // points at a brief already sent
   var RESEND = /shared (?:this |it )?earlier|got missed|sharing (?:this |it )?again|re-?sending/i;
   var APPROVED = /\bgtg\b|good to go|\bapproved\b|take (?:this|it) live/i;
-  var SLOT = /\bslot\b/i, NEWBRIEF = /\bnew bri?ei?f\b|docs\.google/i, NEWBRIEF0 = /\bnew bri?ei?f\b/i;
+  var NOSLOTS = /\bno slots?\b|slots? (?:are |is )?(?:full|filled|over|nahi|nhi)/i, SLOT = /\bslots?\b/i, NEWBRIEF = /\bnew bri?ei?f\b|docs\.google/i, NEWBRIEF0 = /\bnew bri?ei?f\b/i;
   var PROMISE = /\b(?:bhej(?:ta|ti|unga|ungi|dunga|dungi)|will (?:send|share)|(?:i.?ll|let me) (?:send|share))\b/i;   // "updated brief bhejta hu" = still to come
   var REPOST = /revised|re-?post|re-?upload|taken? (this |it )?down|delete/i, AGAIN = /\b(need|make|one more|ek aur|another post)\b/i;
   var INS = /insight|creator\.wldd\.in/i, INS_NOT = /\bnew bri?ei?f\b|content direction|key narratives?/i;
@@ -3005,6 +3005,7 @@ var SLACK2 = (function () {
 
     // ---- 3) Table 2: requests ----
     function nearAsset(m) { return (batchOf[m.th] || []).some(function (x) { return x.who === m.who && asset(x); }) || byth[m.th].some(function (x) { return x !== m && x.who === m.who && x.t >= m.t && asset(x); }); }
+    function slotOnly(m) { return SLOT.test(m.text) && !ASK.test(m.text.replace(/\bslots?\b/gi, ' ')) && !asset(m) && !nearAsset(m) && !NOSLOTS.test(m.text); }
     function tagsTeam(t) { return (String(t).match(/@[A-Z][\w.]*(?: [A-Z][\w.]*)?/g) || []).some(function (x) { return H.isTeamTag(x.slice(1), opts); }); }
     function asky(m) {
       var t = m.text, c = clean(t);
@@ -3018,7 +3019,7 @@ var SLACK2 = (function () {
       if (POINTER.test(t) && !asset(m) && c.length < 120) return false;
       var long = c.length > 250 && BRIEF.test(t);
       if (CHASER.test(c) && !(STORY.test(c) && ASK.test(c)) && !asset(m) && !long && c.length < 80) return false;
-      if (SLOT.test(t) && !ASK.test(t.replace(/\bslot\b/gi, ' ')) && !asset(m) && !nearAsset(m)) return false;   // a slot question counts only with an asset
+      if (slotOnly(m)) return true;                                     // (user, 25 Dec 2026) asking for a slot, or asking if there is one, is a request too
       if (m.reply && EDIT.test(c) && !STORY.test(c)) return false;     // approval / edit of the thread's request
       return ASK.test(t) || long || hasPhrase(t, W.req) || (asset(m) && !m.reply && tagsTeam(t));
     }
@@ -3130,10 +3131,13 @@ var SLACK2 = (function () {
       if (q.dead) return;
       R.some(function (a) {
         if (a === q || a.dead || a.who !== q.who || !(q.t - a.t > 0 && q.t - a.t <= 20 * DAY)) return false;
+        // a slot ask is its own request (user, 25 Dec 2026). Only what the same person sends within a day after it can be its content, and Claude looks at that
+        if (slotOnly(q.m) || (slotOnly(a.m) && q.t - a.t > DAY)) return false;
         var bare = !q.asset && q.t - a.t <= 3 * DAY && !links(q.full).length && !/https?:/.test(q.full) && R.filter(function (x) { return x !== q && !x.dead && x.who === q.who && !x.story && x.t < q.t && q.t - x.t <= 3 * DAY && !closed(x, q.t) && !stopped(x, q.t); }).length === 1;
         if (!bare && (a.asset || byth[a.th].some(function (x) { return x.who === a.who && x.t < q.t && asset(x); }))) return false;
         if (closed(a, q.t) || stopped(a, q.t)) return false;
         if (NEWBRIEF.test(q.full) || (bare ? clean(q.full).length >= 110 : q.text.length >= 60) || BRIEF.test(q.text) || q.story || links(q.text).length) return false;
+        if (slotOnly(a.m)) a.slotThen = q.t;
         q.dead = true; a.followup = { th: q.th }; a.notes.push('follow-up'); return true;
       });
     });
@@ -3339,7 +3343,7 @@ var SLACK2 = (function () {
       var nm = String(q.name || '').toLowerCase(), words = !q.asset && clean(q.full).length <= 250;
       return R.filter(function (a) {
         if (a === q || up.indexOf(a.th) < 0 || a.page !== q.page || a.story !== q.story || a.t >= q.t || stopped(a, q.t) || a.links.some(function (l) { return l.t < q.t; })) return false;
-        return (words && a.who === q.who) || (nm && nm !== 'not named' && nm === String(a.name || '').toLowerCase());
+        return ((words || slotOnly(a.m)) && a.who === q.who) || (nm && nm !== 'not named' && nm === String(a.name || '').toLowerCase());
       }).pop() || null;
     }
     var usedKey = {};
@@ -3353,15 +3357,17 @@ var SLACK2 = (function () {
       var key = io ? chan + '|insight' + l.code : String(q.m.r[0]); while (usedKey[key]) key += '|' + (usedKey[key.split('|').slice(0, 2).join('|')]++);
       usedKey[key] = 1;
       var why = [io ? 'link only in an insight request' : q.m.reply ? 'asked in a thread' : b.length > 1 ? b.length + ' messages in one batch' : q.asset ? 'asset shared' : 'brief / ask words'];
+      if (q.m && slotOnly(q.m)) why[0] = 'slot asked, no brief yet';
       if (l) why.push(q.how === 'Same thread' ? 'live link in thread' : q.how === 'Portal name' ? 'link taken from the portal card' : io ? '' : (q.notes.indexOf('link as a new message') >= 0 ? 'live link posted as a new message' : 'live link under a later message of the same person') + (q.doubt ? ' (not certain – Claude to check)' : ''));
       else why.push(q.status === 'Pending' ? 'no live link yet' : q.status.toLowerCase());
       if (q.maybe) why.push('maybe live: ' + q.maybe + ' is in ' + first(q.who) + "'s insight request – Claude to check");
       if (q.away) why.push('page named in another page\'s thread');
+      if (q.slotThen) why.push('content came in a new message (' + H.fmt(q.slotThen) + ') after the slot ask – Claude to check');
       var up = above(q); if (up) why.push('may belong to the request just above (' + H.fmt(up.t) + ', ' + first(up.who) + ') – Claude to check');
       ctx.out.push({
         requestTs: io ? l.t : q.t, request: io ? '' : H.fmt(q.t), post: l ? H.fmt(l.t) : '', page: q.page, campaign: q.name || 'Not named',
         deliverable: H.deliverable(q.story ? 'story' : '', ctxt, l, files), live: l ? urlOf(l) : '', status: q.status, from: q.who, slack: H.slackLink(opts.workspace, q.m.r) + (q.m.reply ? '?thread_ts=' + String(q.m.r[9]).replace(/^'/, '') + '&cid=' + chan : ''),
-        key: key, why: why.filter(Boolean).join('; '), sure: up ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
+        key: key, why: why.filter(Boolean).join('; '), sure: up || q.slotThen ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
         msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '), capText: texts.concat(thr.map(function (x) { return x.text; }), q.also ? [].concat.apply([], q.also.map(function (h) { return (byth[h] || []).map(function (x) { return x.text; }); })) : []).join('\n').slice(0, 12000),
         thread: thr.slice(0, 25).map(function (x) { return x.who + ': ' + x.text.slice(0, 200); }).join('\n'),
       });
@@ -3762,7 +3768,7 @@ var WACHAT = (function () {
   var ASKH = /\bneed (?:a |the |\d |some )?(?:suitable |new )?(?:creatives?|contents?|static|reel|post|meme)\b|share (?:the |your |me )?(?:creatives?|contents?|drafts?|options)|sharing drafts|\bnew (?:brief|campaign)\b|here'?s the brief|bana(?:ke|kar)? ?(?:do|dena|wake)|\bkatna hai|karna hai\b|possible ?\?|\btweak\b|\bamplify\b|can (?:you|we) (?:make|do)\b.{0,60}(?:creative|sample|brief|post|reel)|\bdeliverables?\s*:/i;
   // "approved / gtg / take this live" with the final picture = the answer to an earlier request, not a new one
   var FINAL = /\bapproved\b|\bgtg\b|good to go|take (?:this|it|these) live|pls go live|please go live|live le ?l/i;
-  var SLOTQ = /\bslots?\b/i;
+  var SLOTQ = /\bslots?\b/i, NOSLOTQ = /\bno slots?\b|slots? (?:are |is |have been )?(?:full|filled|over|nahi|nhi)|next slot/i;
   var COPIES = /every ?day|daily|per day|roz\b|\btotally \d+|\b\d+ posts\b/i;                      // one ask, several posts
   var ALLP = /@all\b|@everyone|all pages|align (?:the |your )?pages|relevant pages|your pages|suitable pages|pages available/i;   // asked for whichever pages fit
   var CHASE = /updates?\b|\b(is|are) (this|it|these) (done|live)|live link|link (share|bhej|bhi)|share link|ye live hua|kab tak|live jayega|jaldi|follow(ing)? up|please share|pls share|bhej ?do|bhej dena/i;
@@ -3939,6 +3945,9 @@ var WACHAT = (function () {
         if (!b.asset && !urls && others.length === 1 && lastQ && c.length < 160 && !SLOTQ.test(txt) && /\b(?:one for|too|also|bhi|format)\b/i.test(c) && !R.some(function (q) { return q.who === who && has(q.cand, others[0]) && b.t - q.t <= 3 * DAY && b.t >= q.t; })) {
           newReq(others, b.t, { brand: or(lastQ.brand, lastQ.more), tagset: new Set(lastQ.tagset), named: true, story: lastQ.story }); return; }
         if (!b.asset && !urls && !/\bstor(y|ies)\b/i.test(txt) && (SLOTQ.test(txt) || !(others.length && !mineO.length))) {               // words only: a slot question, a reminder or a change – about what is already asked
+          if (SLOTQ.test(txt) && !NOSLOTQ.test(txt) && !parents.length && !mineO.length && !also(who)) {      // (user, 25 Dec 2026) asking for a slot, or asking if there is one, is a request too
+            (b.pages.length ? b.pages : home).forEach(function (p) { newReq([p], b.t, { slotAsk: true, sure: false }); }); return;
+          }
           if (SLOTQ.test(txt) || !(ASKH.test(txt) || (ask && newWord)) || (mineO.length && !newWord)) {
             var shared = mineO.filter(function (q) { return and(or(q.brand, q.more), b.brand).length; }), on = parents.length ? parents : shared.length ? shared.slice(-1) : mineO.slice(-1); on.forEach(function (q) { if (!has(q.msgs, b)) q.msgs.push(b); q.more = or(q.more, b.brand); q.tagset = or(q.tagset, tagsOf(txt)); }); b.reqs = on.slice(); return; }
         }
