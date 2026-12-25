@@ -4093,8 +4093,9 @@ var DOUBTS = (function () {
       const line = 'Website (' + stamp() + '): ' + [k ? k + ' = ' + o[k - 1] : '', txt].filter(Boolean).join(' – '), old = hit.r[C['Answers']];
       const all = (old ? old + '\n' : '') + line;
       sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
-      sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not sent as a DM any more
-      return { ok: true, answers: lines(all) };
+      const dunno = k && !txt && /don.?t know/i.test(o[k - 1]);            // "I don't know" settles nothing: the question stays open for somebody else
+      if (!dunno) sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not counted in the Slack message any more
+      return { ok: true, answers: lines(all), open: !!dunno };
     });
   }
   return { send: send, reply: reply, text: text, people: people, list: list, web: web };
