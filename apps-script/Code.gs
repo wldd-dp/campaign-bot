@@ -3817,7 +3817,7 @@ var WACHAT = (function () {
   var ASKH = /\bneed (?:a |the |\d |some )?(?:suitable |new )?(?:creatives?|contents?|static|reel|post|meme)\b|share (?:the |your |me )?(?:creatives?|contents?|drafts?|options)|sharing drafts|\bnew (?:brief|campaign)\b|here'?s the brief|bana(?:ke|kar)? ?(?:do|dena|wake)|\bkatna hai|karna hai\b|possible ?\?|\btweak\b|\bamplify\b|can (?:you|we) (?:make|do)\b.{0,60}(?:creative|sample|brief|post|reel)|\bdeliverables?\s*:/i;
   // "approved / gtg / take this live" with the final picture = the answer to an earlier request, not a new one
   var FINAL = /\bapproved\b|\bgtg\b|good to go|take (?:this|it|these) live|pls go live|please go live|live le ?l/i;
-  var SLOTQ = /\bslots?\b/i, NOSLOTQ = /\bno slots?\b|slots? (?:are |is |have been )?(?:full|filled|over|nahi|nhi)|next slot/i;
+  var NOSLOTW = /\bno slots?\b|\bnot possible\b|can'?t (?:go ahead|take|do)|\bnopes?\b/i, SLOTQ = /\bslots?\b/i, NOSLOTQ = /\bno slots?\b|slots? (?:are |is |have been )?(?:full|filled|over|nahi|nhi)|next slot/i;
   var COPIES = /every ?day|daily|per day|roz\b|\btotally \d+|\b\d+ posts\b/i;                      // one ask, several posts
   var ALLP = /@all\b|@everyone|all pages|align (?:the |your )?pages|relevant pages|your pages|suitable pages|pages available/i;   // asked for whichever pages fit
   var CHASE = /updates?\b|\b(is|are) (this|it|these) (done|live)|live link|link (share|bhej|bhi)|share link|ye live hua|kab tak|live jayega|jaldi|follow(ing)? up|please share|pls share|bhej ?do|bhej dena/i;
@@ -3991,6 +3991,15 @@ var WACHAT = (function () {
         if (FINAL.test(txt) && !parents.length && !mineO.length && ups.some(function (u) { return team(u.who) && u.media; })) { newReq(b.pages.length === 1 ? b.pages : home, b.t); return; }
         // the same thing for one more page: "one for sarcastic.ind", "Sarcaxmic too"
         var others = b.pages.filter(function (p) { return p !== home[0]; }), lastQ = R.filter(function (q) { return q.who === who && b.t - q.t >= 0 && b.t - q.t <= 3 * DAY; }).slice(-1)[0];
+        // moved to another page (Swiggy, 25 Dec 2026): no slot here, then "take it live on Sarcaxmic", "change the handle to Sarcaxmic" = a request
+        // for the new page, and this page's request is Cancelled: page changed. Without "no slot" / "instead" / "change the handle" both stay.
+        var homeQ = others.length === 1 && b.pages.length === 1 && ask && !/\bif\b|whether|i.?ll (?:see|check|ask)/i.test(txt) && !newWord && !SLOTQ.test(txt) && !b.asset && !urls ? openr(who, b.t, 2 * DAY).filter(function (q) { return has(q.cand, home[0]) && !q.story && !q.stop; }).slice(-1)[0] : null;
+        if (homeQ && !R.some(function (q) { return q.who === who && has(q.cand, others[0]) && b.t - q.t <= 2 * DAY; })) {
+          var gone = /\binstead\b|change (?:the )?(?:handle|page) to/i.test(txt) || B.slice(homeQ.b.k + 1, k).some(function (x) { return team(x.who) && NOSLOTW.test(x.text); });
+          newReq(others, b.t, { brand: or(homeQ.brand, homeQ.more), tagset: new Set(homeQ.tagset), named: true });
+          if (gone) { homeQ.stop = 'Cancelled'; homeQ.moved = others[0]; homeQ.notes.push('Page changed: shifted to ' + others[0]); }
+          return;
+        }
         if (!b.asset && !urls && others.length === 1 && lastQ && c.length < 160 && !SLOTQ.test(txt) && /\b(?:one for|too|also|bhi|format)\b/i.test(c) && !R.some(function (q) { return q.who === who && has(q.cand, others[0]) && b.t - q.t <= 3 * DAY && b.t >= q.t; })) {
           newReq(others, b.t, { brand: or(lastQ.brand, lastQ.more), tagset: new Set(lastQ.tagset), named: true, story: lastQ.story }); return; }
         if (!b.asset && !urls && !/\bstor(y|ies)\b/i.test(txt) && (SLOTQ.test(txt) || !(others.length && !mineO.length))) {               // words only: a slot question, a reminder or a change – about what is already asked

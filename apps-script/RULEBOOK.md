@@ -353,7 +353,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 - Only the **requester’s side** changes a status to On hold or Cancelled. A page-team question (“is it cancelled?”) with no answer changes nothing.
 - A later live link turns On hold or Pending into Live.
 - A later “take it live” from the requester’s side lifts a hold: back to Pending.
-- **Page changed** (“replace Indian Memes with Newsline”) = Cancelled here, with the new page in Notes. A row for the new page only if it is one of our pages.
+- **Page changed** (“replace Indian Memes with Newsline”) = Cancelled here, with the new page in Notes. A row for the new page only if it is one of our pages. **The words “replace” or “cancel” are not needed:** no slot here, and then the requester sends the same campaign to another page (“take it live on Sarcaxmic”, “change the handle to Sarcaxmic”, “any other pages available?” and it goes there) is a page change too. If the note says it was shifted, the status must be Cancelled, never Pending. (Swiggy Meetha Paan, 25 Dec; Roadies x Swiggy, 17 Oct.) “If they agree” or “I’ll see whether” is not a change yet.
 - Only Claude can mark a row “Not a request” (and then removes it from the dashboard, with a reason in the Decisions tab).
 
 * **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
