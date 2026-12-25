@@ -2254,7 +2254,7 @@ function runSmart_() {
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
   const res = buildSmartTab();
   sendDoubts_();
-  if (DOUBT_LEFT || NEW_MEDIA_LEFT) markSmartDirty(true);
+  if (DOUBT_LEFT || NEW_MEDIA_LEFT || VERIFY_LEFT) markSmartDirty(true);
   const p = PropertiesService.getScriptProperties();
   const by = p.getProperty('SMART_MANUAL');
   if (by && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runSmart')) {   // started by hand, and nothing left to do
@@ -6879,7 +6879,7 @@ var MEDIA = (function () {
     return out;
   }
   // text of the live post: caption + each slide's caption + the text on every slide (fresh lookup: image links expire)
-  function postText(code, url) {
+  function postText(code, url, savedOnly) {
     // read before → the text is in IG cache
     try { const ci = igCache().map[code]; if (ci && ci.slideText) return { text: [ci.caption, ci.slideCaps, ci.slideText].join(' '), caption: ci.caption, slides: ci.slideText }; } catch (e) {}
     // saved at the first lookup → read those (no Instagram call); caption + slide captions from IG cache
@@ -6887,12 +6887,14 @@ var MEDIA = (function () {
       const saved = savedImages(code);
       if (saved.length) {
         const c0 = igCache(), ci = c0.map[code] || {};
-        const slideText = [];
-        saved.forEach((f, i) => { if (!timeLeft()) return; try { const t = ocrFile(f.id, f.mimeType); if (t) slideText.push('slide ' + (i + 1) + ': ' + t); } catch (e) {} });
+        const slideText = []; let cut = false;
+        saved.forEach((f, i) => { if (!timeLeft()) { cut = true; return; } try { const t = ocrFile(f.id, f.mimeType); if (t) slideText.push('slide ' + (i + 1) + ': ' + t); } catch (e) {} });
+        if (cut && savedOnly) return { text: '', caption: '', cut: true };
         if (ci.row) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000)); } catch (e) {}
         return { text: [ci.caption || '', ci.slideCaps || '', slideText.join(' ')].join(' '), caption: ci.caption || '', slides: slideText.join(' ') };
       }
-    } catch (e) {}
+    } catch (e) { if (savedOnly) return { text: '', caption: '', cut: true }; }
+    if (savedOnly) return { text: '', caption: '', none: true };
     const info = igLookup(url);
     if (!info || !info.media) return { text: '', caption: '' };
     const sl = info.media.slides || [], dir = folder('Campaign bot media/Posts');
@@ -7059,20 +7061,29 @@ function markMatchedBy(all) {
 // Extra check for links we ARE sure about (same thread, hashtag…): OCR their saved images too and note whether the
 // request and the meme share words. Never moves a sure link – it only adds evidence (or a note for Claude). Doubtful
 // links always go first (resolveWithMedia); this uses what time is left, a few links per run.
-const OCR_VERIFY_PER_RUN = 2;
+// (user, 25 Dec 2026) every link, newest first, as many as fit in one run (about 5 minutes). Links of the last 3 days that did not
+// fit get one more run right after it; older ones wait for the next run. Only pictures saved at the first lookup are read: no
+// second ScrapeCreators call for the same link.
+const OCR_VERIFY_PER_RUN = 12;
+let VERIFY_LEFT = 0;
 function verifyWithOCR(all) {
   const mem = ocrMemory_(), done = mem.done;
   let budget = OCR_VERIFY_PER_RUN, have = null, sh = null;
-  all.forEach(o => {
+  VERIFY_LEFT = 0;
+  const when = o => istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
+  const later = o => { MEDIA_LEFT++; if (Date.now() / 1000 - when(o) < 3 * 86400) VERIFY_LEFT++; };
+  all.slice().sort((a, b) => when(b) - when(a)).forEach(o => {
     if (!o.live || !o.request || o.status !== 'Live') return;
     const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story') return;
     if (/OCR check/.test(String(o.why || ''))) return;                 // already read by the doubt check
     const k = 'v:' + c.code;
     if (done[k]) { o.why = String(o.why || '') + '; ' + done[k]; return; }
-    if (budget <= 0 || !timeLeft()) { MEDIA_LEFT++; return; }
+    if (budget <= 0 || !timeLeft()) { later(o); return; }
     budget--;
     if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
-    let post; try { post = MEDIA.postText(c.code, o.live); } catch (e) { return; }
+    let post; try { post = MEDIA.postText(c.code, o.live, true); } catch (e) { return; }
+    if (post.none) { budget++; done[k] = 'picture text not read: no saved pictures'; mem.save(k); o.why = String(o.why || '') + '; ' + done[k]; return; }
+    if (post.cut) { later(o); return; }                                // Google's time ran out in the middle: read again next run
     let t = String(o.text || '') + ' ' + String(o.campaign || '').replace(/^Not named$/, '');
     const fps = [];
     try { t += ' ' + MEDIA.requestText(o, have, sh, fps); } catch (e) {}
@@ -7088,8 +7099,10 @@ function verifyWithOCR(all) {
     const others = all.filter(r => r !== o && r.request && String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= postT + 3600 && (r.requestTs || 0) >= back)
       .map(r => ({ r: r, s: mediaScore(String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, ''), post.text) })).sort((a, b) => b.s.score - a.s.score);
     const rival = others[0];
-    if (rival && rival.s.score >= 3 && rival.s.score >= 2 * Math.max(1, sc.score)) {
-      const why = 'OCR MISMATCH: the meme matches the ' + (rival.r.request || '') + ' request (' + (rival.r.from || '') + ') better – words "' + rival.s.tags.concat(rival.s.words).slice(0, 5).join(', ') + '" – link kept, Claude to check';
+    // plain words gave many false alarms: only a hashtag, or three names of the other request with nothing of its own, is a clear sign
+    const rn = rival ? requestNames_(rival.r) : {};
+    if (rival && rival.s.score >= 3 && rival.s.score >= 2 * Math.max(1, sc.score) && (rival.s.tags.length || (!sc.score && rival.s.words.filter(w => rn[w]).length >= 3))) {
+      const why = 'OCR MISMATCH: the meme matches the ' + (rival.r.request || '') + ' request (' + (rival.r.from || '') + ') better – words "' + rival.s.tags.concat(rival.s.words).slice(0, 5).join(', ') + '" – Claude to check';
       done[k] = why; mem.save(k); o.why = String(o.why || '') + '; ' + why; return;
     }
     const why = sc.score >= 2 ? 'OCR check: ' + (sc.tags.length ? 'hashtags ' + sc.tags.slice(0, 3).join(' ') + (sc.words.length ? ' + ' : '') : '') + (sc.words.length ? 'words "' + sc.words.slice(0, 5).join(', ') + '"' : '') + ' in the request and the meme'
