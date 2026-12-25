@@ -131,12 +131,12 @@ async function handleEvent(body, request, env, ctx) {
       ctx.waitUntil(handleUpload(ev, env));
       return new Response("ok");
     }
-    // an answer to a doubt (its thread, or the only open one) goes to the sheet; anything else is a command
+    // a reply to the "questions waiting" message gets the website link again (the sheet knows whose it is); anything else is a command
     if (!ev.bot_id && !ev.subtype && ev.text) ctx.waitUntil((async () => {
       const thread = ev.thread_ts && ev.thread_ts !== ev.ts ? ev.thread_ts : "";
       const r = await sendToSheet(env, { action: "doubtReply", user: ev.user, channel: ev.channel, thread, text: ev.text });
       if (r && r.ok && r.handled) return;
-      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Your reply could not be saved. Please send it again in a few minutes." });
+      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Answers are taken on the website: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All" });
       return handleDm(ev, env);
     })());
     return new Response("ok");

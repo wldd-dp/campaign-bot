@@ -4000,8 +4000,8 @@ var WACHAT = (function () {
 
 
 // ===================== DOUBTS → PAGE MANAGERS (24 Dec 2026) =====================
-// Claude's check writes a row in the "Doubts" tab when chat, portal and post do not settle something. The bot sends it as a DM
-// (English, message by message) to the page's manager and always to Ritik. They answer in that message's thread: a number or their own words.
+// Claude's check writes a row in the "Doubts" tab when chat, portal and post do not settle something. The website shows it under All campaigns
+// ("To check") and takes the answer there. On Slack the page's manager and always Ritik only get the count and the link (user, 25 Dec 2026).
 // Claude uses the answer in its next check. No answer = the row stays "To check". Managers chosen by the user, 24 Dec.
 const DOUBT_TAB = 'Doubts';
 const DOUBT_HEADERS = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'];
@@ -4028,11 +4028,13 @@ var DOUBTS = (function () {
     if (out.indexOf(DOUBT_ALWAYS) < 0) out.push(DOUBT_ALWAYS); return out;
   }
   const lines = t => String(t || '').split('\n').map(x => x.trim().replace(/^(?:[•*-]|\d+[.)])\s+/, '')).filter(Boolean);
-  const safe = t => t.replace(/<!(channel|here|everyone)[^>]*>/gi, '@$1').replace(/@(channel|here|everyone)\b/gi, '$1');      // quoted chat text never pings anybody
-  function text(r) {
-    const o = lines(r[C['Options']]);
-    return safe(['*Doubt: ' + (r[C['Campaign']] || 'Not named') + '* (' + r[C['Page']] + ')', '', lines(r[C['Timeline']]).map(x => '• ' + x).join('\n'), '', '*Question:* ' + r[C['Question']].trim()]
-      .concat(o.map((x, i) => (i + 1) + '. ' + x)).join('\n')).slice(0, 3700) + '\n\n_Please reply in this thread' + (o.length ? ' with the number, or in your own words' : ' in your own words') + '._';
+  const SITE = 'https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All';
+  const isLink = r => /same campaign/i.test(r[C['Question']]);                 // "Check if these two are the same campaign" = a link to check, anything else = a question
+  const pagesOf = u => u === DOUBT_ALWAYS ? [] : Object.keys(PAGE_MANAGERS).filter(p => PAGE_MANAGERS[p].indexOf(u) >= 0);
+  const url = u => { const p = pagesOf(u); return SITE + (p.length ? '&check=' + encodeURIComponent(p.join(',')) : ''); };        // opens on this person's pages
+  function text(u, open) {
+    const l = open.filter(isLink).length, q = open.length - l, a = q ? q + (q === 1 ? ' question' : ' questions') + ' waiting for you' : '', b = l ? l + (l === 1 ? ' link' : ' links') + (q ? '' : ' waiting for you') + ' to check' : '';
+    return 'There ' + ((q || l) === 1 ? 'is ' : 'are ') + [a, b].filter(Boolean).join(' and ') + '.\nPlease answer here: ' + url(u);
   }
   // long texts do not fit in a web address, so this one is sent as a body
   function post(channel, t, thread) {
@@ -4049,45 +4051,28 @@ var DOUBTS = (function () {
     const hour = Number(Utilities.formatDate(new Date(), CONFIG.TZ, 'H')); if (hour < 10 || hour >= 21) return 0;            // no DM to people at night: goes out from 10 AM
     if (!tab()) return 0;
     return locked(() => {
-      const sh = tab(); let n = 0;
-      rows(sh).forEach(x => {
-        const r = x.r, st = r[C['Status']].trim(); if (!/^(new|sending)$/i.test(st) || !r[C['Question']].trim()) return;
-        const done = sentOf(r), who = people(r[C['Page']]); let bad = 0;
-        who.forEach(u => {
-          if (done.some(d => d[0] === u)) return;
-          try { const j = post(u, text(r)); done.push([u, j.channel, j.ts]); n++;
-            sh.getRange(x.n, C['Sent to'] + 1).setValue(done.map(d => d.join('|')).join('\n')); SpreadsheetApp.flush();     // saved after every person: a crash never sends it twice
-          } catch (e) { bad++; Logger.log('doubt to ' + u + ': ' + e); alertUser('doubt DM to ' + u, e); }
-        });
-        sh.getRange(x.n, C['Status'] + 1).setValue(bad ? 'Sending' : 'Sent');
+      const sh = tab(), all = rows(sh).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && !/^answered$/i.test(x.r[C['Status']].trim()) && !x.r[C['Used on']].trim());
+      const fresh = all.filter(x => /^(new|sending)$/i.test(x.r[C['Status']].trim())).map(x => ({ x: x, done: sentOf(x.r), who: people(x.r[C['Page']]), bad: 0 }));
+      const users = []; fresh.forEach(f => f.who.forEach(u => { if (users.indexOf(u) < 0 && !f.done.some(d => d[0] === u)) users.push(u); }));
+      let n = 0;
+      users.forEach(u => {                                                     // one message per person, however many are new
+        const his = fresh.filter(f => f.who.indexOf(u) >= 0 && !f.done.some(d => d[0] === u));
+        try {
+          const j = post(u, text(u, all.filter(x => people(x.r[C['Page']]).indexOf(u) >= 0).map(x => x.r))); n++;
+          his.forEach(f => { f.done.push([u, j.channel, j.ts]); sh.getRange(f.x.n, C['Sent to'] + 1).setValue(f.done.map(d => d.join('|')).join('\n')); }); SpreadsheetApp.flush();     // saved after every person: a crash never sends it twice
+        } catch (e) { his.forEach(f => { f.bad++; }); Logger.log('doubt to ' + u + ': ' + e); alertUser('doubt DM to ' + u, e); }
       });
+      fresh.forEach(f => sh.getRange(f.x.n, C['Status'] + 1).setValue(f.bad ? 'Sending' : 'Sent'));
       return n;
     });
   }
-  // a DM to the bot: is it an answer? { user, channel, ts, thread, text } → { handled }
+  // a DM to the bot: is it a reply to that message? Answers are taken on the website only, so it just gets the link again. { user, channel, thread, text } → { handled }
   function reply(m) {
     if (!tab()) return { handled: false };
-    return locked(() => {
-      const sh = tab(), t = String(m.text || '').trim(), mine = rows(sh).map(x => ({ x: x, s: sentOf(x.r).filter(d => d[0] === m.user && d[1] === m.channel)[0] })).filter(y => y.s);
-      let hit = null;
-      if (m.thread) hit = mine.filter(y => y.s[2] === m.thread)[0];
-      else {
-        const open = mine.filter(y => y.x.r[C['Status']] === 'Sent' || y.x.r[C['Status']] === 'Sending'), num = /^\d{1,2}\s*[.)]?$/.test(t);
-        if (!open.length || (!num && /\b(status|back ?fill)\b|^(run )?(smart )?tracker$/i.test(t)) || (!num && m.user === DOUBT_ALWAYS)) return { handled: false };          // Ritik also types commands here
-        if (open.length > 1) { post(m.channel, 'You have ' + open.length + ' open questions. Please reply in the thread of the one you mean.'); return { handled: true }; }
-        hit = open[0];
-      }
-      if (!hit) return { handled: false };
-      if (!t) return { handled: true };
-      const r = hit.x.r, o = lines(r[C['Options']]), num = /^(?:option\s*)?(\d{1,2})\s*[.)]?$/i.exec(t), k = num ? Number(num[1]) : 0;
-      if (num && o.length && !(k >= 1 && k <= o.length)) { post(m.channel, 'Please reply with a number from 1 to ' + o.length + ', or in your own words.', hit.s[2]); return { handled: true }; }
-      const line = userName(m.user) + ' (' + stamp() + '): ' + (k && o.length ? k + ' = ' + o[k - 1] : t.replace(/\s*\n\s*/g, ' / ')).slice(0, 1500);
-      const old = r[C['Answers']]; 
-      sh.getRange(hit.x.n, C['Answers'] + 1).setValue((old ? old + '\n' : '') + line);
-      sh.getRange(hit.x.n, C['Status'] + 1).setValue('Answered'); sh.getRange(hit.x.n, C['Used on'] + 1).setValue('');        // a later answer is looked at again
-      post(m.channel, 'Thanks, noted.', hit.s[2]);
-      return { handled: true };
-    });
+    const t = String(m.text || '').trim(), mine = rows(tab()).map(x => ({ r: x.r, s: sentOf(x.r).filter(d => d[0] === m.user && d[1] === m.channel)[0] })).filter(y => y.s);
+    if (m.thread ? !mine.some(y => y.s[2] === m.thread) : (m.user === DOUBT_ALWAYS || !mine.some(y => /^(sent|sending)$/i.test(y.r[C['Status']].trim())) || /\b(status|back ?fill)\b|^(run )?(smart )?tracker$/i.test(t))) return { handled: false };
+    post(m.channel, 'Please answer on the website, so it is saved: ' + url(m.user), m.thread);
+    return { handled: true };
   }
   // The website shows the same questions under All campaigns ("To check") and takes the answer there (user, 25 Dec 2026).
   // Shown until Claude has used the answer ("Used on" is filled).

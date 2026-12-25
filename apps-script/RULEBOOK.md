@@ -336,11 +336,11 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 ## Doubts: asking the page managers (24 Dec)
 
-When Claude has read the chat, the post and the portal and is still not sure, the bot sends a DM in English with the whole story, message by message, and one question. The person answers in that thread with a number or in their own words.
+When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there with their name.
 
 - **Who gets it:** the page’s manager, and **Ritik always, for every page**.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.
-- **On the website too** (user, 25 Dec 2026): every open question is shown under All campaigns (“To check”), with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there with their name; an answered question is not sent as a DM.
+- **On Slack** (user, 25 Dec 2026): only one short message per person, “There are 2 questions waiting for you and 3 links to check”, with the link to the website. The questions themselves are not sent on Slack, and answers are taken on the website only.
 - **The answer** is used at the next Claude check and noted in Decisions. Until then the row stays “To check”. No answer = it stays “To check”.
 - **Two different answers:** nobody’s answer is picked; the user decides.
 
