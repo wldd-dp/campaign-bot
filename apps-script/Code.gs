@@ -794,6 +794,7 @@ function draftRows(keepClock) {
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
   });
+  try { sameCaption_(all, PORTAL); } catch (e) { Logger.log('same caption: ' + e); }
   try { reconcileTables(all, PORTAL); } catch (e) { Logger.log('two-table match: ' + e); }
   markMatchedBy(all);
   // pictures sent with Slack requests: read now, link or no link, so their text is ready when the link comes
@@ -1551,7 +1552,7 @@ function waChatRows_(g, list, map, csh, PORTAL, used) {
   const deliv = (story, l, t) => (l ? l.kind === 'story' : story) ? 'Story' : l && l.kind === 'reel' ? 'Reel' : /carousel|meme ?dump/i.test(t) ? 'Carousel' : l ? 'Post' : /\breel|video\b/i.test(t) ? 'Reel' : '';
   const rows = res.requests.map(q => ({ requestTs: q.t, request: WA.fmt(q.t), post: q.link ? WA.fmt(q.link.lt) : '', page: q.page, campaign: q.campaign, deliverable: deliv(q.story, q.link, q.text), live: q.link ? url(q.link) : '', status: q.status, from: q.from, group: g,
     key: q.key, why: q.link ? (q.how === 'Reply to the request' ? 'live link is a reply to the request' : q.how === 'Portal + caption' ? 'link taken from the portal card' : 'live link matched: ' + q.how.toLowerCase()) + (q.sure ? '' : ' (not certain – Claude to check)') : q.status === 'Pending' ? 'no live link yet' : q.status.toLowerCase(),
-    sure: q.sure, weak: q.link && !q.sure, matchedBy: q.link ? q.how : 'No link yet', notes: q.notes.join('; '), old: q.old.map(url).join('\n'), sourceHint: q.portal ? 'Portal + WhatsApp' : '', text: (q.msgKeys.map(k => raw[k] || '').join('\n') || q.text).slice(0, 1500), thread: q.thread }));
+    sure: q.sure, weak: q.link && !q.sure, matchedBy: q.link ? q.how : 'No link yet', notes: q.notes.join('; '), old: q.old.map(url).join('\n'), sourceHint: q.portal ? 'Portal + WhatsApp' : '', text: (q.msgKeys.map(k => raw[k] || '').join('\n') || q.text).slice(0, 1500), capText: (q.msgKeys.map(k => raw[k] || '').join('\n') || q.text).slice(0, 12000), thread: q.thread }));
   res.left.forEach(l => { if (l.page) rows.push({ requestTs: l.lt, request: '', post: WA.fmt(l.lt), page: l.page, campaign: 'Not named', deliverable: deliv(false, l, ''), live: url(l), status: 'Live', from: '', group: g, key: l.m.key + '|live' + l.code,
     why: 'live link posted by ' + l.by + '; no request it surely belongs to', sure: false, matchedBy: 'No request found', notes: 'No request found for this link yet', old: '', text: String(l.m.text).slice(0, 500), thread: '' }); });
   return rows;
@@ -2862,17 +2863,21 @@ var SLACK2 = (function () {
     'sarcastic.ind': ['chanda', 'yash'], 'reelyflix': ['ritik'], 'the.startupjourney': ['pratiksha'] };
   var ALIAS = { tim: 'theindianmemes', indianmemes: 'theindianmemes', tsi: 'sarcastic.ind', sarcastic: 'sarcastic.ind', fim: 'freshindianmemes', relatablegram: '_relatablegram_' };
 
-  var ASK = /take (this|it|these)? ?live|take live|go live|kar dena live|live (le ?jaana|lejaana|kardo|krdo|kar do|kara ?do|karwa ?do|kra ?do)|ye kar dena|schedule kar dena|possible to post|post this|please post|pls post|put this on story|on (?:a |the |your |ur )?story|in (?:a |the |your )?story|as a story|upload (?:this|it)\b|repost (?:this|it|that)\b.{0,15}story|story also|reshare|meme dump|new brief|\bbrief\b|\bslot\b|isko bhi|this (?:one )?too|this also|please take|pls take|as reel|post (this|it) as|mandates?|how we can cover|make a post|cut this/i;
+  var ASK = /take (this|it|these)? ?live|take live|go live|kar dena live|live (le ?jaana|lejaana|kardo|krdo|kar do|kara ?do|karwa ?do|kra ?do)|ye kar dena|schedule kar dena|possible to post|post this|please post|pls post|put this on story|on (?:a |the |your |ur )?story|in (?:a |the |your )?story|as a story|upload (?:this|it)\b|repost (?:this|it|that)\b.{0,15}story|story also|reshare|meme dump|new brief|\bbrief\b|\bslot\b|isko bhi|this (?:one )?too|this also|please take|pls take|as reel|post (this|it) as|mandates?|how we can cover|make a post|cut this|align (?:this|it|these|the post)\b|sharing (?:you |the |u )*contents? below|need (?:this|it) live|share (?:the )?creatives|(?:get|need|do|activate|have) (?:a|an|the|one)? ?(?:foc )?story/i;
   var BRIEF = /content direction|about the campaign|do.?s\b|don.?ts\b|mandatory|objective|narrative|key direction|campaign\s*[:\-–]|brand\s*[-:]/i;
   var STORY = /\bstor(y|ies)\b/i;
   var STORYPOST = /\b(?:on|as|in|to) (?:a |the |your |ur |insta(?:gram)? |ig )*stor(?:y|ies)\b|\bstor(?:y|ies) (?:also|too|bhi|pe|par)\b|\b(?:1|2|one|two|ig|insta(?:gram)?) stor(?:y|ies)\b|(?:reel|post|static|carousel) ?(?:\+|&|and) ?stor(?:y|ies)\b/i;
   var CHASER = /(any )?updates?\b|is (this|it) (done|live)|live link\??|did this go live|is it live/i;
   var EDIT = /slide \d|slide pe|first slide|aage laao|last slide|caption|tag |hashtags?|approved|gtg|good to go|option \d|works\b|spelling/i;
   var MOVED = /\breplace\b.*\bwith\b/i;
-  var STATUS = [[/\bdrop (it|this)\b|lets drop|let's drop|\bcancel(led)?\b(?!.*\?)|not needed|other direction/i, 'Cancelled'], [MOVED, 'Cancelled'],
-    [/(?:don.?t|do not) (?:take|post)\b(?!\s+(?:(?:this|it)\s+)?(?:live\s+)?(?:after|before|till|until|at|as|with|without|in (?:any|a|the))\b)/i, 'Cancelled'],
+  var STATUS = [[/\bdrop (it|this)\b(?!\s+(?:in|into|below|here|on)\b)|lets drop|let's drop|\bcancel(led)?\b(?!.*\?)|not needed|other direction/i, 'Cancelled'], [MOVED, 'Cancelled'],
+    [/(?:don.?t|do not) (?:take|post)\b(?!\s+(?:(?:this|it)\s+)?down\b)(?!\s+(?:(?:this|it)\s+)?(?:live\s+)?(?:after|before|till|until|at|as|with|without|in (?:any|a|the))\b)/i, 'Cancelled'],
     [/\bpause\b|\bon hold\b|please hold|pls hold|skip for now/i, 'On hold'], [/client (has )?reject/i, 'Rejected by client']];
   var DONT = /\b(?:don.?t|do not) (?:take|post)\b[^.\n]*/i;                          // "dont take live after 8" is a timing note, never an ask
+  var INVITE = /\b(?:you can|please|pls|kindly|can you)\s+(?:now\s+)?(?:share (?:the )?)?brief\b.{0,40}\bhere\b|\bbrief (?:for .{1,40} )?here\b|use this channel|going forward/i;   // Pradheeksha opens a channel for somebody: not a request
+  var SAMPLE = /\b(?:for ex(?:ample)?|e\.?g\.?|example|reference|like this|something like)\b/i;                            // a link shown as a sample is not a live link
+  var MORE = /\b(?:today|tomorrow|kal|aaj)\b.{0,12}\b(?:as well|also|too|bhi)\b|\b(?:another|one more|ek aur) (?:post|meme ?dump|content|reel)\b/i;       // the same campaign asked once more for another day
+  var ANOTHER = /\b(?:do|need|want|make|have to do|chahiye) (?:another|one more|ek aur) (?:post|meme ?dump|reel)\b/i;
   var POINTER = /(?:go through|check|see|look at) (?:the|this|above) brief/i;          // points at a brief already sent
   var RESEND = /shared (?:this |it )?earlier|got missed|sharing (?:this |it )?again|re-?sending/i;
   var APPROVED = /\bgtg\b|good to go|\bapproved\b|take (?:this|it) live/i;
@@ -2985,13 +2990,15 @@ var SLACK2 = (function () {
     // ---- 2) Table 1: live links (only from the people who post) ----
     var L = [], seen = {};
     rows.forEach(function (m) {
+      if (SAMPLE.test(m.text) && poster(m.who)) return;
       m.links.forEach(function (l) {
-        if (seen[l.code] || ctx.used[l.code]) return;
+        if (seen[l.code]) { var z = seen[l.code]; if (z !== 1 && m.reply && z.th !== m.th && poster(m.who)) z.again = m.th; return; }
+        if (ctx.used[l.code]) return;
         var o = owner(l);
         if (!poster(m.who) && !(POSTERS[o] && named(POSTERS[o], m.who))) return;      // or the manager of the link's own page, in another page's channel
         if (o && !ours(o)) return;                                    // a brand's or client's own post
-        seen[l.code] = 1; ctx.used[l.code] = 1;
-        L.push({ code: l.code, kind: l.kind, user: l.user, t: m.t, th: m.th, page: o, by: m.who, m: m });
+        ctx.used[l.code] = 1;
+        L.push(seen[l.code] = { code: l.code, kind: l.kind, user: l.user, t: m.t, th: m.th, page: o, by: m.who, m: m });
       });
     });
 
@@ -3002,6 +3009,8 @@ var SLACK2 = (function () {
       var t = m.text, c = clean(t);
       if (team(m.who) || bot(m.who) || (posters && poster(m.who) && lc(m.who) !== ALSO_POSTS)) return false;
       if (insight(t)) return false;
+      if (lc(m.who) === ALSO_POSTS && INVITE.test(t) && !asset(m)) return false;
+      if (m.reply && !asset(m) && !STORY.test(t) && byth[m.th][0] && !byth[m.th][0].reply && insight(byth[m.th][0].text)) return false;      // "please upload it asap" under an insight request
       if (H.repostOnly(t)) return false;                              // Instagram repost / comment asks are not posts
       if (hasPhrase(t, W.not) && !hasPhrase(t, W.req) && !ASK.test(t)) return false;
       if (DONT.test(t) && !ASK.test(t.replace(new RegExp(DONT.source, 'gi'), ' ')) && !asset(m)) return false;
@@ -3032,7 +3041,11 @@ var SLACK2 = (function () {
         again.forEach(function (x) { x.until = m.t; });
         ex.push(make(m, { notes: ['asked again after it was stopped'] })); return;
       }
-      if (!asky(m)) {
+      if (!m.reply && batchOf[m.id] && asset(m) && /\bslide ?\d/i.test(m.text) && !ASK.test(m.text) && clean(m.text).length < 80 && !NEWBRIEF.test(m.text)) {      // "slide 2 yeh video hain" some minutes later = more of the same request
+        var last = R.filter(function (x) { return x.who === m.who && !x.story && m.t - x.t > 0 && m.t - x.t <= 900; }).pop();
+        if (last) { (last.also = last.also || []).push(m.th); ex.push(last); return; }
+      }
+      if (!asky(m) && !(m.reply && ex.length && !side(m.who) && ANOTHER.test(m.text))) {
         if (!m.reply && !side(m.who) && !insight(m.text) && !tagonly(m) && batchOf[m.id]) skip(m);
         return;
       }
@@ -3041,6 +3054,7 @@ var SLACK2 = (function () {
         var named = (m.text.toLowerCase().match(/[a-z.]+/g) || []).map(function (w) { return PAGEWORD[w]; }).filter(function (p) { return p && homeOf.indexOf(p) < 0 && !(isFim && chanPages[p]); });
         var nStory = ex.filter(function (x) { return x.story; }).length, nLive = 0;
         byth[m.th].forEach(function (x) { if (poster(x.who) && x.t < m.t) x.links.forEach(function (l) { if (l.kind === 'story') nLive++; }); });
+        if (!STORY.test(m.text) && MORE.test(m.text) && !team(m.who) && ex.every(function (x) { return m.t - x.t > DAY / 2; })) { ex.push(make(m, { group: base.group, page: base.page, notes: ['one more post asked in thread'] })); return; }
         if (STORY.test(m.text) && nStory <= nLive) ex.push(make(m, { story: true, group: base.group, page: base.page, notes: ['extra story ask in thread'] }));
         named.filter(function (p, i) { return named.indexOf(p) === i; }).forEach(function (p) { if (!ex.some(function (x) { return x.page === p; })) ex.push(make(m, { page: p, away: true, group: base.group, notes: ['page named in thread'] })); });
         return;
@@ -3050,12 +3064,34 @@ var SLACK2 = (function () {
         var op = R.filter(function (a) { return a.who === m.who && !a.story && m.t - a.t > 0 && m.t - a.t <= 3 * DAY && !stopped(a, m.t) && !closed(a, m.t); });
         if (op.length === 1 && !op[0].followup) { op[0].followup = { th: m.th }; op[0].notes.push('asked again'); ex.push(op[0]); return; }
       }
+      // the ask came in a reply, but the brief or the asset is above it in the same thread: that message is the request
+      if (m.reply && !STORY.test(m.text)) {
+        var up = byth[m.th].filter(function (x) { return x.t < m.t && !side(x.who) && !(posters && poster(x.who)) && !insight(x.text) && !tagonly(x) && (asset(x) || clean(x.text).length > 250); })[0];
+        if (up && (up.who === m.who || !up.reply) && !hasStop(up.text)) { ex.push(make(up, { page: m.page })); return; }
+        if (top && !top.reply && side(top.who)) {                      // "@Aditi taking this live, is it okay?" from the page team = about her open request
+          var mineOpen = R.filter(function (a) { return a.who === m.who && !a.story && m.t - a.t > 0 && m.t - a.t <= 3 * DAY && !stopped(a, m.t) && !closed(a, m.t); });
+          if (mineOpen.length === 1) { (mineOpen[0].also = mineOpen[0].also || []).push(m.th); ex.push(mineOpen[0]); return; }
+        }
+      }
       var q = make(m); ex.push(q);
+      if (!m.reply && !q.asset && !batchOf[m.th].some(asset) && clean(m.text).length < 80) {
+        var k0 = batches.indexOf(batchOf[m.th]), pb = null;
+        for (var kk = k0 - 1; kk >= 0 && m.t - batches[kk][batches[kk].length - 1].t <= 900; kk--) if (batches[kk][0].who === m.who) { pb = batches[kk]; break; }
+        if (pb && pb.some(asset) && !(byreq[pb[0].id] || []).length && !pb.some(function (x) { return insight(x.text); })) { q.also = [m.th]; q.th = pb[0].id; (byreq[q.th] = byreq[q.th] || []).push(q); }
+      }
       if (!m.reply) {
-        var b = batchOf[m.th].filter(function (x) { return !tagonly(x); }); if (!b.length) b = [m];
+        var b = batchOf[q.th].filter(function (x) { return !tagonly(x); }); if (!b.length) b = [m];
         q.m = b[0]; q.t = b[0].t;                                      // time = the first real message of the batch
         q.asset = b.some(asset); q.full = b.map(function (x) { return x.text; }).join('\n'); q.text = b.map(function (x) { return clean(x.text); }).join(' ').slice(0, 60);
       }
+    });
+    // page said only in the file name (freshindianmemes.jpeg), or another page of ours: "take it live on sarcaxmind" in this channel
+    R.forEach(function (q) {
+      var b = batchOf[q.th] || [q.m], hit = function (t) { var o = []; (String(t).toLowerCase().match(/[a-z._]+/g) || []).forEach(function (w) { var p = PAGEWORD[w.replace(/\.(jpe?g|png|mp4|mov|pdf)$/, '').replace(/[.]+$/, '')]; if (p && o.indexOf(p) < 0) o.push(p); }); return o; };
+      if (/page not mentioned/i.test(q.page)) { var f = hit(b.map(function (x) { return x.file; }).join(' ')).filter(function (p) { return fim.indexOf(p) >= 0; }); if (f.length === 1) q.page = f[0]; return; }
+      if (q.m.reply || q.away || isFim) return;
+      var o = /\b(?:live|post|this)\s+(?:it\s+|this\s+)?(?:on|for)\s+@?([a-z._]+)/i.exec(q.full), p = o && PAGEWORD[o[1].toLowerCase().replace(/[.]+$/, '')];
+      if (p && !chanPages[p]) q.page = p;
     });
     function skip(m) {
       var b = batchOf[m.id]; if (b[0] !== m && !(tagonly(b[0]) && b.filter(function (x) { return !tagonly(x); })[0] === m)) return;
@@ -3093,8 +3129,10 @@ var SLACK2 = (function () {
       if (q.dead) return;
       R.some(function (a) {
         if (a === q || a.dead || a.who !== q.who || !(q.t - a.t > 0 && q.t - a.t <= 20 * DAY)) return false;
-        if (a.asset || byth[a.th].some(function (x) { return x.who === a.who && x.t < q.t && asset(x); }) || closed(a, q.t) || stopped(a, q.t)) return false;
-        if (NEWBRIEF.test(q.full) || q.text.length >= 60 || BRIEF.test(q.text) || q.story || links(q.text).length) return false;
+        var bare = !q.asset && q.t - a.t <= 3 * DAY && !links(q.full).length && !/https?:/.test(q.full) && R.filter(function (x) { return x !== q && !x.dead && x.who === q.who && !x.story && x.t < q.t && q.t - x.t <= 3 * DAY && !closed(x, q.t) && !stopped(x, q.t); }).length === 1;
+        if (!bare && (a.asset || byth[a.th].some(function (x) { return x.who === a.who && x.t < q.t && asset(x); }))) return false;
+        if (closed(a, q.t) || stopped(a, q.t)) return false;
+        if (NEWBRIEF.test(q.full) || (bare ? clean(q.full).length >= 110 : q.text.length >= 60) || BRIEF.test(q.text) || q.story || links(q.text).length) return false;
         q.dead = true; a.followup = { th: q.th }; a.notes.push('follow-up'); return true;
       });
     });
@@ -3106,6 +3144,10 @@ var SLACK2 = (function () {
       pg.slice(1).forEach(function (p) { var c = {}; Object.keys(q).forEach(function (k) { c[k] = q[k]; }); c.id = ++n; c.page = p; c.links = []; c.notes = q.notes.slice(); R.push(c); });
     });
 
+    L.forEach(function (l) {                                          // sent under the wrong request first, then again under the right one (same person asked both)
+      if (!l.again) return; var a = R.filter(function (q) { return q.th === l.th; })[0], b = R.filter(function (q) { return q.th === l.again; })[0];
+      if (a && b && a !== b && a.who === b.who && b.t < l.t && !L.some(function (x) { return x !== l && x.th === l.again; })) l.th = l.again;
+    });
     // ---- 4) match every link to its request ----
     function pageOk(q, l) {
       if (!l.page) return !q.away;
@@ -3118,9 +3160,20 @@ var SLACK2 = (function () {
       var q = own.filter(function (q) { return (String(q.full).toLowerCase().match(/[a-z.]+/g) || []).some(function (w) { return PAGEWORD[w.replace(/\.+$/, '')] === l.page; }); })[0];
       if (q && !L.some(function (x) { return x.th === q.th && pageOk(q, x); })) q.page = l.page;
     });
+    L.forEach(function (l) {
+      if (!l.m.reply || R.some(function (q) { return (q.th === l.th || (q.followup && q.followup.th === l.th) || (q.also && q.also.indexOf(l.th) >= 0)) && q.t <= l.t; })) return;
+      var root = byth[l.th][0]; if (!root || root.reply || side(root.who) || (posters && poster(root.who)) || insight(root.text)) return;
+      var own = (batchOf[root.id] || [root]), as = own.concat(byth[l.th].filter(function (x) { return x.who === root.who && x.t < l.t; }));
+      if (!as.some(function (x) { return asset(x) || ASK.test(x.text) || /\blive\b/i.test(x.text); }) || own.some(function (x) { return CHASER.test(clean(x.text)); })) return;
+      if (R.some(function (q) { return q.who === root.who && !q.story && root.t - q.t > 0 && root.t - q.t <= DAY && !closed(q, l.t); })) return;      // more pictures for the request just before
+      make(own[0], { asset: true, notes: ['asked with a picture only'] });
+    });
     L.sort(function (a, b) { return a.t - b.t; }).forEach(function (l) {
       var st = l.kind === 'story';
-      var cand = R.filter(function (q) { return (q.th === l.th || (q.followup && q.followup.th === l.th)) && q.t <= l.t + 1 && !q.until && pageOk(q, l); });
+      var cand = R.filter(function (q) { return (q.th === l.th || (q.followup && q.followup.th === l.th) || (q.also && q.also.indexOf(l.th) >= 0)) && q.t <= l.t + 1 && !q.until && pageOk(q, l); });
+      if (!cand.length && isFim && l.page && l.m.reply) {                // four pages in one channel: the link in the request's own thread belongs to it, even if another of the four posted it
+        cand = R.filter(function (q) { return q.th === l.th && q.t <= l.t + 1 && !q.until && !q.links.length && !q.away && fim.indexOf(q.page) >= 0; }); if (cand.length !== 1) cand = [];
+      }
       if (cand.some(function (x) { return x.story === st; })) cand = cand.filter(function (q) { return q.story === st; });
       var how = 'Same thread';
       if (!cand.length && !st) {                                       // the link sits under a later message of the same person
@@ -3296,7 +3349,7 @@ var SLACK2 = (function () {
         requestTs: io ? l.t : q.t, request: io ? '' : H.fmt(q.t), post: l ? H.fmt(l.t) : '', page: q.page, campaign: q.name || 'Not named',
         deliverable: H.deliverable(q.story ? 'story' : '', ctxt, l, files), live: l ? urlOf(l) : '', status: q.status, from: q.who, slack: H.slackLink(opts.workspace, q.m.r) + (q.m.reply ? '?thread_ts=' + String(q.m.r[9]).replace(/^'/, '') + '&cid=' + chan : ''),
         key: key, why: why.filter(Boolean).join('; '), sure: l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: notes(q), old: (q.old || []).map(urlOf).join('\n'),
-        msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '),
+        msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '), capText: texts.concat(thr.map(function (x) { return x.text; }), q.also ? [].concat.apply([], q.also.map(function (h) { return (byth[h] || []).map(function (x) { return x.text; }); })) : []).join('\n').slice(0, 12000),
         thread: thr.slice(0, 25).map(function (x) { return x.who + ': ' + x.text.slice(0, 200); }).join('\n'),
       });
     });
@@ -3689,13 +3742,20 @@ var WACHAT = (function () {
     ['unemployed.graduate_', /\bunemployed[. ]?\s*graduate/i], ['news.parody', /\bnews[. ]?\s*parody/i], ['jhalla.wallah', /\bjhalla/i], ['theinternet.club', /\binternet[. ]?\s*club/i], ['_relatablegram_', /\brelat[ae]+blegram/i], ['reelyflix', /\breelyflix/i], ['the.startupjourney', /\bstart\s*-?up\s*journey|\btsj\b/i]];
   // pages the same people post for that we do not track: a request only for these is not ours
   var OTHERS = /\binfo?r?mance\b|\bnews?line\b|\bnewline\b|\bgrowth\s*media\b|\bsin\b|\btsv\b|\bsocial\s*village\b|\bgls\b|\bgirls[. ]?life[. ]?stories\b|\bmarketing\s*stories\b|\bnews\s*(and|&)\s*media\s*pages\b/i;
-  var ASK = /take (this|it|these)? ?live|go live|kar ?dena live|live (le ?jaana|lejaana|kar ?do|kr ?do|kara ?do|lena|le ?lo|lelo)|ye kar dena|schedule kar|possible to post|(please|pls|plz) (post|upload)|\bpost (this|it|kar|kr)\b|story pe|on (the |your )?story|reshare|re-share|new brief|\bbrief\b|\bslot\b|dal dena|daal dena|\bpage\s*:/i;
+  var ASK = /take (this|it|these)? ?live|go live|kar ?dena live|live (le ?jaana|lejaana|kar ?do|kr ?do|kara ?do|lena|le ?lo|lelo)|ye kar dena|schedule kar|possible to post|(please|pls|plz) (post|upload)|\bpost (this|it|kar|kr)\b|story pe|on (the |your )?story|reshare|re-share|\bas (?:a )?story|pages for story|story (?:bhi|too|also)\b|story (?:laga|dal|daal)|new brief|\bbrief\b|\bslot\b|dal dena|daal dena|\bpage\s*:/i;
   var BRIEF = /content direction|about the campaign|do.?s\b|don.?ts\b|mandator|mandate|objective|narrative|key (direction|messag|points)|campaign\s*[:\-–]|brand\s*[-:]|\bgoal\s*:|\bbrief\b|\btone\s*:/i;
   var REALBRIEF = /narrative|key (messag|points|direction)|objective|\bbrief\b|deliverable/i;
+  // asks inside a page's own group: there "need creative", "share the draft", "new campaign", "isme … katna hai" is a request too (first run, 25 Dec)
+  var ASKH = /\bneed (?:a |the |\d |some )?(?:suitable |new )?(?:creatives?|contents?|static|reel|post|meme)\b|share (?:the |your |me )?(?:creatives?|contents?|drafts?|options)|sharing drafts|\bnew (?:brief|campaign)\b|here'?s the brief|bana(?:ke|kar)? ?(?:do|dena|wake)|\bkatna hai|karna hai\b|possible ?\?|\btweak\b|\bamplify\b|can (?:you|we) (?:make|do)\b.{0,60}(?:creative|sample|brief|post|reel)|\bdeliverables?\s*:/i;
+  // "approved / gtg / take this live" with the final picture = the answer to an earlier request, not a new one
+  var FINAL = /\bapproved\b|\bgtg\b|good to go|take (?:this|it|these) live|pls go live|please go live|live le ?l/i;
+  var SLOTQ = /\bslots?\b/i;
+  var COPIES = /every ?day|daily|per day|roz\b|\btotally \d+|\b\d+ posts\b/i;                      // one ask, several posts
+  var ALLP = /@all\b|@everyone|all pages|align (?:the |your )?pages|relevant pages|your pages|suitable pages|pages available/i;   // asked for whichever pages fit
   var CHASE = /updates?\b|\b(is|are) (this|it|these) (done|live)|live link|link (share|bhej|bhi)|share link|ye live hua|kab tak|live jayega|jaldi|follow(ing)? up|please share|pls share|bhej ?do|bhej dena/i;
   var EDIT = /revise|slide|tags? dal|caption (change|me)|mandates? dal|add (the )?(tag|caption|hashtag)|chang(e|ed)|remove|mention/i;
   var OKD = /approved|\bgtg\b|good to go|take (this|it|these) live|please take|pls take/i;
-  var STOP = [[/\bdrop (it|this)\b|\bcancel(led)?\b(?!.*\?)|not needed|don.?t (take|post)/i, 'Cancelled'], [/\bpause\b|\bon hold\b|(pls|please) hold|skip for now/i, 'On hold'], [/client (has )?reject/i, 'Rejected by client']];
+  var STOP = [[/\bdrop (it|this)\b(?!\s+(?:in|into|below|here|on)\b)|\bcancel(led)?\b(?!.*\?)|not needed|don.?t (take|post)/i, 'Cancelled'], [/\bpause\b|\bon hold\b|(pls|please) hold|skip for now/i, 'On hold'], [/client (has )?reject/i, 'Rejected by client']];
   var NOTYET = /\bdedicated\b|client .{0,20}(nai|nahi|nhi|not)|(nai|nahi|nhi) (manega|manenge|agree)/i;     // the first post was not what was asked
   var IASK = /\b(shall|should|can) (i|we) (take|post)\b/i;                       // the posting side asks for the go-ahead
   var REPOST = /revised|re-?post|re-?upload|taken? (this |it )?down|delete/i;
@@ -3728,6 +3788,8 @@ var WACHAT = (function () {
   function and(a, b) { return Array.from(a).filter(function (x) { return b.has(x); }); }
   function or(a, b) { var o = new Set(a); b.forEach(function (x) { o.add(x); }); return o; }
   function uniq(a) { return a.filter(function (x, i) { return a.indexOf(x) === i; }); }
+  // the campaign's name when it is said in words: "new campaign for Call me Bae", "quick brief for the District Weekend Drops"
+  function saidName(t) { var m = /\b(?:campaign|brief|release of the movie|launch) (?:for |of |is )?(?:the )?([A-Z][^\n.,:|]{4,40})/.exec(nourl(t)); return m && !pagesIn(m[1]).length ? m[1].replace(/\s+(?:here|on|please|pls|carousel|post|reel)\b.*$/i, '').trim().toLowerCase() : ''; }
   function links(t) { return SLACK2.links(t); }
   function liveTime(c) { return SLACK2.liveTime(c); }
 
@@ -3775,7 +3837,9 @@ var WACHAT = (function () {
     function pagesof(n) { return team(n) && !dual(n) ? TEAM[first(n)] : []; }
     // ---- 1) links ----
     var L = [], seen = {}, notours = [];
-    M.forEach(function (m) { if (!poster(m.who)) return; m.links.forEach(function (l) {
+    // "Will this work?" / "for example" beside a link = shown as a sample, not a live link
+    function sample(m) { return M.slice(Math.max(0, m.i - 2), m.i + 3).some(function (x) { return x.who === m.who && Math.abs(x.t - m.t) <= 180 && /will this work|like this|for ex(ample)?\b|\breference\b|already posted/i.test(x.text); }); }
+    M.forEach(function (m) { if (!poster(m.who) || (m.links.length && sample(m))) return; m.links.forEach(function (l) {
       if (seen[l.code]) return; var o = owner(l); 
       if (SLACK2.POSTERS[o] && !SLACK2.POSTERS[o].some(function (n) { return n.split(' ')[0] === first(m.who); })) return;      // not one of the people who post for that page
       seen[l.code] = 1;
@@ -3783,7 +3847,8 @@ var WACHAT = (function () {
       L.push({ code: l.code, kind: l.kind, user: l.user, t: m.t, page: o, by: m.who, m: m, lt: liveTime(l.code) }); }); });
     // people who post for pages that are not ours answer briefs, they never ask
     M.forEach(function (m) { m.links.forEach(function (l) { var o = owner(l); if (o && !ours(o)) inc(oc, m.who); if (l.kind !== 'story' && !o) inc(uk, m.who); }); });
-    var otherteam = {}; Object.keys(oc).concat(Object.keys(uk)).forEach(function (n) { if (!poster(n) && !briefs[n] && (oc[n] || uk[n] >= 2)) otherteam[n] = 1; });
+    var asks = {}; M.forEach(function (m) { if (m.tags.some(function (n) { return team(n); }) || home.length === 1) if (ASKH.test(m.text) || FINAL.test(m.text)) inc(asks, m.who); });       // somebody who keeps asking the page team is a requester, whatever links he shares
+    var otherteam = {}; Object.keys(oc).concat(Object.keys(uk)).forEach(function (n) { if (!poster(n) && !briefs[n] && !(asks[n] >= 3) && (oc[n] || uk[n] >= 2)) otherteam[n] = 1; });
     // ---- 2) blocks: one person's messages in a row ----
     var B = [], of = {}, usual = {};
     M.forEach(function (m) {
@@ -3817,7 +3882,7 @@ var WACHAT = (function () {
     function has(a, x) { return a.indexOf(x) >= 0; }
     function linkedby(q, t) {                                                     // its live link is already in the chat at time t
       return L.some(function (l) {
-        if (l.t >= t || l.t < q.t || (l.page && !has(q.cand, l.page))) return false;
+        if (l.t >= t || l.t < q.t || l.lt < q.t - 3600 || (l.page && !has(q.cand, l.page))) return false;
         var u = l.m.up; if (u && of[u.i] && has(of[u.i].reqs, q)) return true;
         return q.brand.size && l.page && and(or(brand(caption(l)), tagsOf(caption(l))), q.brand).length >= 2;
       });
@@ -3835,9 +3900,38 @@ var WACHAT = (function () {
       if ((poster(who) && !also(who) && !dual(who)) || otherteam[who]) { b.reqs = parents; return; }                                       // the page team never asks
       b.m.forEach(function (m) { var pb = m.up && of[m.up.i]; if (!pb || pb === b || team(who)) return;
         STOP.forEach(function (s) { if (!s[0].test(m.text)) return; var pg = pagesIn(m.up.text); pb.reqs.forEach(function (q) { if (!pg.length || pg.some(function (p) { return has(q.cand, p); })) q.stop = s[1]; }); }); });
-      var long = c.length > 250 && BRIEF.test(txt), okd = OKD.test(txt), ask = ASK.test(txt) || okd, chase = CHASE.test(c) && c.length < 120, edit = EDIT.test(c) && !b.asset && c.length < 120;
+      var long = c.length > 250 && (BRIEF.test(txt) || (home.length === 1 && c.length > 300 && /\bidea\b|campaign|conversation|overall|launch|offer|\bfocus|copy zone/i.test(txt) && !/caption/i.test(txt.slice(0, 60)))), okd = OKD.test(txt), ask = ASK.test(txt) || okd, chase = CHASE.test(c) && c.length < 120, edit = EDIT.test(c) && !b.asset && c.length < 120;
       var tagPages = uniq([].concat.apply([], b.tags.map(pagesof)));
-      if (!(b.asset || long || (ask && (b.pages.length || b.tags.length || home.length === 1) && !chase && !edit))) {
+      var inHome = home.length === 1, urls = /https?:\/\//.test(txt), newWord = /\bnew (?:brief|campaign)\b|one more|another/i.test(txt), multi = !inHome && !b.pages.length && ALLP.test(txt) && (ask || long);
+      function newReq(cand, t0, o) {
+        var q = { who: who, t: t0, cand: cand.slice(), page: cand.length === 1 ? cand[0] : '', named: !!b.pages.length, brand: new Set(b.brand), more: new Set(), tagset: tagsOf(txt), b: b, msgs: [b], links: [], story: /\bstor(y|ies)\b/i.test(txt), stop: '', notes: [], text: txt, how: '', sure: true, old: [], many: COPIES.test(txt) };
+        Object.keys(o || {}).forEach(function (x) { q[x] = o[x]; }); R.push(q); b.reqs = b.reqs.concat([q]); return q;
+      }
+      if (inHome && !long) {
+        var mineO = openr(who, b.t).filter(function (q) { return !b.pages.length || q.cand.some(function (p) { return has(b.pages, p); }); });
+        // the final answer to an earlier request: the one with the same brand, else the newest one the page team has sent a draft for
+        if (!parents.length && !newWord && ((!b.asset && /\btake (?:it |this )?(?:post )?down\b|\btaken down\b|\bdelete\b/i.test(txt)) || (EDIT.test(c) && !FINAL.test(txt) && ups.some(function (u) { return team(u.who) && (u.media || u.links.length); })))) {      // a change to a draft or to the live post, not a new request
+          var ch = mineO.filter(function (q) { return and(or(q.brand, q.more), b.brand).length; }); ch = ch.length ? ch.slice(-1) : mineO.slice(-1); ch.forEach(function (q) { q.msgs.push(b); }); b.reqs = ch; return;
+        }
+        if (FINAL.test(txt) && !newWord && !parents.length && mineO.length) {
+          var sb = mineO.filter(function (q) { return and(or(q.brand, q.more), b.brand).length; }), dr = mineO.filter(function (q) { return B.slice(q.b.k + 1, k).some(function (x) { return team(x.who) && x.m.some(function (m) { return m.media; }); }); });
+          var tg = sb.length ? sb.slice(-1)[0] : dr.length ? dr.slice(-1)[0] : mineO.length === 1 ? mineO[0] : null;
+          if (tg && !sb.length && b.t - tg.t > 2 * DAY) tg = null;                    // too long ago to be sure
+          if (tg && !(b.brand.size && tg.brand.size && !sb.length && b.asset && b.tagsin.size)) { tg.msgs.push(b); tg.more = or(tg.more, b.brand); tg.tagset = or(tg.tagset, tagsOf(txt)); b.reqs = b.reqs.concat([tg]); return; }
+        }
+        // "GTG" under the page team's draft, and the request itself never came in this chat: this is the first message on it
+        if (FINAL.test(txt) && !parents.length && !mineO.length && ups.some(function (u) { return team(u.who) && u.media; })) { newReq(b.pages.length === 1 ? b.pages : home, b.t); return; }
+        // the same thing for one more page: "one for sarcastic.ind", "Sarcaxmic too"
+        var others = b.pages.filter(function (p) { return p !== home[0]; }), lastQ = R.filter(function (q) { return q.who === who && b.t - q.t >= 0 && b.t - q.t <= 3 * DAY; }).slice(-1)[0];
+        if (!b.asset && !urls && others.length === 1 && lastQ && c.length < 160 && !SLOTQ.test(txt) && /\b(?:one for|too|also|bhi|format)\b/i.test(c) && !R.some(function (q) { return q.who === who && has(q.cand, others[0]) && b.t - q.t <= 3 * DAY && b.t >= q.t; })) {
+          newReq(others, b.t, { brand: or(lastQ.brand, lastQ.more), tagset: new Set(lastQ.tagset), named: true, story: lastQ.story }); return; }
+        if (!b.asset && !urls && !/\bstor(y|ies)\b/i.test(txt) && (SLOTQ.test(txt) || !(others.length && !mineO.length))) {               // words only: a slot question, a reminder or a change – about what is already asked
+          if (SLOTQ.test(txt) || !(ASKH.test(txt) || (ask && newWord)) || (mineO.length && !newWord)) {
+            var shared = mineO.filter(function (q) { return and(or(q.brand, q.more), b.brand).length; }), on = parents.length ? parents : shared.length ? shared.slice(-1) : mineO.slice(-1); on.forEach(function (q) { if (!has(q.msgs, b)) q.msgs.push(b); q.more = or(q.more, b.brand); q.tagset = or(q.tagset, tagsOf(txt)); }); b.reqs = on.slice(); return; }
+        }
+        if (ASKH.test(txt) && (b.asset || urls || b.tags.length)) ask = true;
+      }
+      if (!(b.asset || long || (ask && inHome && urls) || multi || (ask && (b.pages.length || b.tags.length || home.length === 1) && !chase && !edit))) {
         if (b.pages.length && !parents.length) {
           b.pages.forEach(function (p) { parents = parents.concat(R.filter(function (x) { return x.who === who && has(x.cand, p) && b.t - x.t > 0 && b.t - x.t <= BACK; }).slice(-1)); });
           parents.forEach(function (q) { q.msgs.push(b); });
@@ -3849,7 +3943,8 @@ var WACHAT = (function () {
           if (o.length === 1 && b.brand.size) { o[0].more = or(o[0].more, b.brand); o[0].tagset = or(o[0].tagset, tagsOf(txt)); b.reqs = b.reqs.concat(o); o[0].msgs.push(b); } });
         return;
       }
-      if (also(who) && !(ask && (b.pages.length || tagPages.length || home.length === 1))) { b.reqs = parents; return; }
+      if (multi) { newReq([], b.t, { multi: true }); return; }
+      if (also(who) && !((ask || (long && inHome)) && (b.pages.length || tagPages.length || home.length === 1))) { b.reqs = parents; return; }
       if (IASK.test(txt) && !b.pages.length) { b.reqs = parents; return; }
       if (!b.pages.length && (uniq(b.tags).filter(function (n) { return otherteam[n]; }).length >= 2 || (b.tags.length && !tagPages.length && b.tags.some(function (n) { return otherteam[n]; })))) { b.reqs = parents; skipped.push([b, 'for other pages (person tagged)']); return; }
       if (!b.pages.length && !long && EDIT.test(c) && c.length < 160 && !b.tagsin.size) { b.reqs = parents; return; }                       // feedback with a picture
@@ -3878,7 +3973,8 @@ var WACHAT = (function () {
       if (home.length === 1 && !b.pages.length && !ask && !long) { b.loose = true; b.reqs = parents; skipped.push([b, 'asset without ask / page']); return; }
       groups.forEach(function (cand) {
         var o = openr(who, b.t).filter(function (q) { return !cand.length || q.cand.some(function (p) { return has(cand, p); }); }), join = [];
-        if (o.length && !long) {
+        var fresh = inHome && (newWord && /\bnew (?:brief|campaign)/i.test(txt) || /\bbrief\b/i.test(txt) && urls && b.asset) || (inHome && c.length > 250 && b.asset && !FINAL.test(txt));      // a new brief of its own never joins an older open request
+        if (o.length && !long && !fresh) {
           var same = o.filter(function (q) { var x = and(or(q.brand, q.more), b.brand); if (x.length >= 2) return true;
             var hw = new Set(); (txt + ' ' + q.text).replace(new RegExp('#(' + W + '+)', 'gu'), function (m, h) { brand('#' + h).forEach(function (w) { hw.add(w); }); return m; }); return x.some(function (w) { return hw.has(w); }); });
           if (same.length) join = cand.length === 1 ? same.slice(-1) : same;
@@ -3889,8 +3985,7 @@ var WACHAT = (function () {
         if (!long && b.pages.length > 1 && cand.length === 1) {                   // several pages in one block: each page's part starts at its own first picture
           var seg = []; b.m.some(function (m) { seg.push(m); var pg = pagesIn(m.text); if (pg.length === 1 && pg[0] === cand[0]) { t0 = (seg.filter(function (x) { return x.media || /drive\.google/.test(x.text); })[0] || m).t; return true; } if (pg.length) seg = []; return false; });
         }
-        var q = { who: who, t: t0, cand: cand.slice(), page: cand.length === 1 ? cand[0] : '', named: !!b.pages.length, brand: new Set(b.brand), more: new Set(), tagset: tagsOf(txt), b: b, msgs: [b], links: [], story: /\bstor(y|ies)\b/i.test(txt), stop: '', notes: [], text: txt, how: '', sure: true, old: [] };
-        R.push(q); b.reqs = b.reqs.concat([q]);
+        newReq(cand, t0);
       });
     });
     // a brief without a page right before "Page : X" messages of the same person = the brief of those requests
@@ -3909,11 +4004,17 @@ var WACHAT = (function () {
       while (u && out.length < 14) { out.push(u); var v = u.up; if (!v && of[u.i]) v = of[u.i].m.slice().reverse().filter(function (x) { return x.up && x.i < u.i && !has(out, x.up); }).map(function (x) { return x.up; })[0]; u = v; }
       return out;
     }
-    function score(q, l) { var cp = caption(l), cw = or(brand(cp), tagsOf(cp)); (cp.toLowerCase().match(/[a-z]{4,}/g) || []).forEach(function (w) { cw.add(w); }); var w = or(q.brand, q.more), n = and(w, cw).length + 3 * and(q.tagset, tagsOf(cp)).length; return n || (w.size && cp ? -1 : 0); }
+    function score(q, l) { var cp = caption(l), cw = or(brand(cp), tagsOf(cp)); (cp.toLowerCase().match(/[a-z]{4,}/g) || []).forEach(function (w) { cw.add(w); }); var w = or(q.brand, q.more), n = and(w, cw).length + 3 * and(q.tagset, tagsOf(cp)).length + (q.said === undefined ? (q.said = saidName(q.text), 0) : 0) + (q.said && q.said.length > 5 && cp.toLowerCase().replace(/\s+/g, ' ').indexOf(q.said) >= 0 ? 3 : 0); return n || (w.size && cp ? -1 : 0); }
     function best(c, l) { var r = c.map(function (q) { return [score(q, l), q.t, q]; }).filter(function (x) { return x[0] > 0; }).sort(function (a, b) { return b[0] - a[0] || b[1] - a[1]; }); return r.length && (r.length === 1 || r[0][0] >= 2 * r[1][0]) ? [r[0][2]] : r.map(function (x) { return x[2]; }); }
-    L.sort(function (a, b) { return a.t - b.t || a.m.i - b.m.i; }).forEach(function (l) {
-      var st = l.kind === 'story', pick = null, how = '', free;
-      function ok(q) { return q.t <= l.lt + 3600 && l.t - q.t <= BACK && (!l.page || !q.cand.length || has(q.cand, l.page)); }
+    L.sort(function (a, b) { return a.t - b.t || a.m.i - b.m.i; });
+    [1, 2].forEach(function (pass) { L.forEach(function (l) {                      // replies and hashtags first, so a mere hint never takes a request away from its real link
+      if (l.req) return;
+      var st = l.kind === 'story', pick = null, how = '', free, direct = false;
+      // the person named with the link ("https://… @Sid") is the one who asked for it
+      var after = []; M.slice(l.m.i + 1, l.m.i + 4).some(function (x) { if (x.links.length) return true; after.push(x); return false; });
+      var told = uniq(l.m.tags.concat.apply(l.m.tags, after.filter(function (x) { return x.who === l.by && x.t - l.m.t <= 120 && !x.links.length && clean(x.text).length < 25; }).map(function (x) { return x.tags; })).filter(function (n) { return n !== '?' && n !== l.by; }));
+      if (!told.some(function (n) { return R.some(function (q) { return q.who === n && q.t <= l.t; }); })) told = [];
+      function ok(q) { return (!told.length || has(told, q.who)) && q.t <= l.lt + 3600 && l.t - q.t <= BACK && (!l.page || !q.cand.length || has(q.cand, l.page)); }
       var lb = of[l.m.i], start = chain(l.m);
       if (!start.length) lb.m.forEach(function (m) { start = start.concat(chain(m)); });
       if (!start.length) for (var i = lb.m[0].i - 1; i >= Math.max(0, l.m.i - 12); i--) {        // not a reply: right after a message that tags this person, or his own answer to it
@@ -3923,8 +4024,12 @@ var WACHAT = (function () {
         var c = (of[u.i] ? of[u.i].reqs : []).filter(ok); free = c.filter(function (q) { return !q.links.length; }); if (!free.length) free = c;
         if (free.length > 1) { var bb = best(free, l); if (bb.length) free = bb; }
         if (!free.length) return false;
-        pick = free[free.length - 1]; how = 'Reply to the request'; pick.sure = pick.sure && (free.length === 1 || score(pick, l) > 0); return true;
+        pick = free[free.length - 1]; how = 'Reply to the request'; pick.sure = pick.sure && (free.length === 1 || score(pick, l) > 0); direct = true; return true;
       });
+      if (!pick) {                                                                // asked for whichever pages fit, or for a post every day: the hashtag or the campaign's name on the card says it belongs
+        var pn = portal[l.code] && !SHARED_PORTAL_NAME.test(portal[l.code].name) ? brand(portal[l.code].name) : new Set(), all1 = R.filter(function (q) { return (q.multi || q.many) && ok(q) && q.t <= l.t && (q.story === st) && (and(q.tagset, tagsOf(caption(l))).length || and(or(q.brand, q.more), pn).length); });
+        if (all1.length) { pick = all1[all1.length - 1]; how = 'Caption / hashtag'; }
+      }
       if (!pick) {
         var c = R.filter(function (q) { return ok(q) && !q.links.length && q.story === st && (!l.page || has(q.cand, l.page)); }), tg = l.m.tags.filter(function (n) { return n !== '?'; });
         if (tg.length && c.some(function (q) { return has(tg, q.who); })) c = c.filter(function (q) { return has(tg, q.who); });
@@ -3934,16 +4039,27 @@ var WACHAT = (function () {
         else if (c.length === 1 && l.t - c[0].t <= 5 * DAY) { pick = c[0]; how = 'Only open request of the page'; pick.sure = false; }
         else if (c.length > 1 && l.t - r[0].t <= DAY && r[0].t - r[1].t >= 3 * DAY) { pick = r[0]; how = 'Newest open request of the page'; pick.sure = false; }
       }
-      if (!pick) return;
+      if (!pick || (pass === 1 && !(direct || (how === 'Caption / hashtag' && pick.sure)))) return;
+      if (pick.multi || (pick.many && pick.links.length)) {
+        var mo = pick; pick = {}; Object.keys(mo).forEach(function (x) { pick[x] = mo[x]; }); pick.links = []; pick.old = []; pick.notes = mo.multi ? ['Asked for all pages that fit'] : ['Daily post of the same campaign']; pick.multi = false; mo.taken = true; if (l.page) { pick.page = l.page; pick.cand = [l.page]; } R.push(pick);
+      }
       if (pick.links.length) {
         var from = pick.links[pick.links.length - 1].t, since = [].concat.apply([], pick.msgs.map(function (b) { return b.m; })).filter(function (m) { return m.t > from && m.t <= l.t; });
         if (since.some(function (m) { return REPOST.test(m.text) || (NOTYET.test(m.text) && m.who === pick.who); })) { pick.old = pick.old.concat(pick.links); pick.links = []; pick.notes.push('Posted again, the first link is in Old link'); }
         else { var cp = {}; Object.keys(pick).forEach(function (x) { cp[x] = pick[x]; }); cp.links = []; cp.old = []; cp.notes = ['Second post for the same request']; cp.sure = false; pick = cp; R.push(pick); }
       }
       pick.links.push(l); pick.how = how; l.req = pick;
-      if (score(pick, l) < 0) { pick.sure = false; pick.notes.push('Caption does not mention the campaign'); }
+      var other = direct && score(pick, l) < 0 ? best(R.filter(function (q) { return q !== pick && ok(q) && !q.links.length && score(q, l) >= 2; }), l) : [];
+      if (score(pick, l) < 0 && !(direct && !other.length)) { pick.sure = false; pick.notes.push('Caption does not mention the campaign'); }
       if (l.page) pick.page = l.page;
       if (how !== 'Reply to the request') pick.notes.push('Link was not a reply to the request');
+    }); });
+    // asked for "all pages": the pages named in an answer ("TDI UG, TIM, IST") are requests too; nothing named and no link in answer = no row
+    R.slice().forEach(function (q) {
+      if (!q.multi) return; var pg = [];
+      M.forEach(function (m) { if (!m.up || !has(of[m.up.i] ? of[m.up.i].reqs : [], q) || !team(m.who) || m.links.length) return; pagesIn(m.text).forEach(function (p) { if (!has(pg, p)) pg.push(p); }); });
+      pg.forEach(function (p) { if (R.some(function (x) { return x !== q && x.b === q.b && x.page === p; })) return; var c = {}; Object.keys(q).forEach(function (x) { c[x] = q[x]; }); c.multi = false; c.cand = [p]; c.page = p; c.links = []; c.old = []; c.notes = []; R.push(c); });
+      if (pg.length || q.taken || !(q.tagset.size || (q.b.asset && clean(q.text).length > 250)) || q.story) R.splice(R.indexOf(q), 1);
     });
     // ---- 4) portal: a request with no link takes an approved card of that page: a hashtag or two campaign words, and only one ----
     var used = {}; L.forEach(function (l) { used[l.code] = 1; }); Object.keys(opts.used || {}).forEach(function (c) { used[c] = 1; });
@@ -6753,6 +6869,40 @@ function noteMoved_(r, o, by) {
   r.notes = 'Link was not in the request\'s thread, matched by ' + by;
   if (o.sourceHint === 'Portal') { r.sourceHint = 'Portal + Slack'; r.notes += ' (link found only in an insight request)'; }
 }
+// The caption (or a slide's line) somebody sent in the request's own talk is on the live post word for word = the same post.
+// At least 5 words in a row, and no other open request of that page has them. This is proof (rulebook "Proof in Notes").
+function capWords_(t) { return String(t || '').normalize('NFKC').toLowerCase().replace(/https?:\/\/\S+/g, ' ').replace(/[’']/g, '').match(/[\p{L}\p{N}]+/gu) || []; }
+function capRun_(post, req) {                                       // the longest run of words both have
+  const at = {}; post.forEach((w, i) => { (at[w] = at[w] || []).push(i); });
+  let best = 0, end = 0, prev = {};
+  req.forEach((w, j) => { const cur = {}; (Object.prototype.hasOwnProperty.call(at, w) ? at[w] : []).forEach(i => { const n = (prev[i - 1] || 0) + 1; cur[i] = n; if (n > best) { best = n; end = i; } }); prev = cur; });
+  return { n: best, words: post.slice(end - best + 1, end + 1) };
+}
+function sameCaption_(all, PORTAL) {
+  const { sh, map } = igCache(), notOpen = /^(Not a request|Cancelled|Rejected by client)$/, W = new Map();
+  const wordsOf = r => { if (!W.has(r)) W.set(r, capWords_(r.capText || r.text)); return W.get(r); };
+  const postTOf = o => istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' ')) || o.requestTs || 0;
+  all.filter(o => o.live && o.status === 'Live').forEach(o => {
+    if (all.indexOf(o) < 0 || (o.request && proven_(Object.assign({ checks: '' }, o), PORTAL))) return;
+    const c = SMART.igCode(o.live || ''); if (!c || c.kind === 'story') return;
+    const cap = capWords_(linkText(sh, map, c.code)); if (cap.length < 4) return;
+    const pt = postTOf(o), back = pt - LOOKBACK_DAYS * 86400;
+    const cands = all.filter(r => r.request && (r === o || (!r.live && !notOpen.test(String(r.status || '')))) && String(r.page).split(/\s*\/\s*/).indexOf(o.page) >= 0 && (r.requestTs || 0) <= pt + 3600 && (r.requestTs || 0) >= back)
+      .map(r => ({ r: r, x: capRun_(cap, wordsOf(r)) })).sort((a, b) => b.x.n - a.x.n);
+    const b = cands[0], n = cands[1];
+    if (!b || !(b.x.n >= 5 || (b.x.n >= 4 && b.x.n === cap.length)) || b.x.words.join('').length < 16 || (n && n.x.n * 2 > b.x.n)) return;
+    const why = 'Same caption: "' + b.x.words.slice(0, 12).join(' ') + '" was sent for this request', r = b.r;
+    if (r !== o) {
+      r.live = o.live; r.post = o.post; r.status = 'Live'; if (o.deliverable) r.deliverable = o.deliverable;
+      ['likes', 'comments', 'views'].forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
+      if ((!r.campaign || r.campaign === 'Not named') && o.campaign) r.campaign = o.campaign;
+      noteMoved_(r, o, 'the caption that was sent for it');
+      if (o.request) { o.live = ''; o.post = ''; o.status = 'Pending'; o.matchedBy = 'No link yet'; o.notes = 'Its link belonged to another request'; ['likes', 'comments', 'views'].forEach(k => { delete o[k]; }); }
+      else all.splice(all.indexOf(o), 1);
+    }
+    r.sure = true; r.weak = false; r.matchedBy = 'Same caption'; r.why = String(r.why || '').replace('; no live link yet', '').replace('; no live link in the chat yet', '') + '; ' + why;
+  });
+}
 function reconcileTables(all, PORTAL) {
   const { sh, map } = igCache();
   const notOpen = /^(Not a request|Cancelled|Rejected by client)$/;
@@ -6878,7 +7028,7 @@ function addChecks(all, PORTAL) {
   all.forEach(o => {
     if (!o.live || !o.request) { o.checks = ''; return; }
     const ch = [], m = String(o.matchedBy || ''), w = String(o.why || '');
-    if (/^Same thread/.test(m)) ch.push('Same thread'); else if (/^Reply to/.test(m)) ch.push('Reply'); else if (/^Conversation flow/.test(m)) ch.push('Conversation flow');
+    if (/^Same thread/.test(m)) ch.push('Same thread'); else if (/^Same caption/.test(m)) ch.push('Same caption'); else if (/^Reply to/.test(m)) ch.push('Reply'); else if (/^Conversation flow/.test(m)) ch.push('Conversation flow');
     const c = SMART.igCode(o.live || '');
     if (c && c.kind !== 'story') {
       const rt = String(o.text || '');
@@ -6900,7 +7050,7 @@ function addChecks(all, PORTAL) {
 function sure100(o) {
   if (!o.live || !o.request) return false;
   const m = String(o.matchedBy || '');
-  if (/^(Same thread|Hashtag|Portal name|Filled by hand)/.test(m)) return true;
+  if (/^(Same thread|Same caption|Hashtag|Portal name|Filled by hand)/.test(m)) return true;
   if (m === 'Reply to the request') return o.sure !== false;                       // WhatsApp: a reply stands in for a thread
   if (m === 'Conversation flow' && o.source === 'Slack' && o.sure !== false) {
     const postT = istEpoch(String(o.post || '').replace(/^'/, '').replace(/\n/, ' '));
@@ -6916,8 +7066,9 @@ function sure100(o) {
 const SHARED_PORTAL_NAME = /^\s*(TBD x )?DP (Amplification|Pages)\b|^\s*TBD x DP\b|First Thought Company x DP/i;   // one card name for many campaigns: proves nothing
 function proven_(o, PORTAL) {
   const m = String(o.matchedBy || ''), k = String(o.checks || ''), c = SMART.igCode(o.live || '');
-  if (/^Same thread/.test(m)) return true;
+  if (/^Same (thread|caption)/.test(m)) return true;
   if (m === 'Reply to the request' && o.sure !== false) return true;
+  if (/^Conversation flow \+ caption confirmed/.test(m) && !o.weak) return true;                 // under the same person's next message AND the campaign's words are in the caption
   const shared = SHARED_PORTAL_NAME.test((c && PORTAL && PORTAL[c.code] && PORTAL[c.code].name) || '');
   return /Hashtag #|\bOCR\b|Same picture/.test(k) || (/Portal name/.test(k) && !shared);
 }

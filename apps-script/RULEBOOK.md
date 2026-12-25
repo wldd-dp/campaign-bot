@@ -266,7 +266,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 **Step C — the OCR check (every time you are not 100% sure).** 100% sure means only what the HARD RULE at the top says. Everything else gets the OCR check – the tracker and Claude alike – for example a slot asked two days before and the draft sent later, an ask without a page name, the only open request of the page, brand words only, or WhatsApp with several talks going on. First the **caption check** – caption, each slide’s caption, hashtags, portal / insight name (all in hand from the one lookup, so fast and free); only if that does not settle it, **OCR** on the slides or the video’s thumbnail. The check can confirm the link, move it to the right request, or leave it “To check”. **OCR runs on every link** (the account has 6 hours of script time a day): doubtful links first; sure links (same thread, hashtag…) get it as an extra check that never moves them – it only adds “OCR” to their checks, or a note when the meme and the request share no words. If the meme clearly matches a **different** request better, the link still stays, but the row is marked “To check (OCR mismatch)” and Claude rechecks it (catches a link posted in the wrong thread). OCR reads Hindi and English text; words are compared letter by letter, so Hinglish works too. **Images are saved at the first lookup** (Drive “Campaign bot media/Posts”), so OCR never needs a second Instagram call, and saved images are deleted after 30 days. **Collab posts:** a post owned by a brand with our page as a collaborator counts as our page’s post. **Stories** cannot be saved (the Instagram data service has no live-story lookup) – their text is never read. **Likes / views:** when the portal card already has them, the day-7 Instagram re-check is skipped. **Post time** can also be read from the link code itself, as a backup when a lookup fails. **The page comes first, then the hashtag:** a link’s page is always its Instagram account, and only that page’s requests are compared. On Slack the channel already fixes the page (except the FIM channel, where the link’s account picks one of its 4 pages). On WhatsApp one brief often names several pages with the same hashtag – each page is its own request, so the hashtag only decides between requests of the same page. If the same page has two open requests with the same hashtag (the campaign asked twice), the hashtag cannot decide: use the thread / conversation flow, else OCR, else “To check”. **Photos sent with a request** (WhatsApp and Slack) are read once – their text is kept for good – and only a small preview and a visual fingerprint are kept, not the full photo (videos are kept 30 days). **Image check:** when the live post is the same picture as a photo sent with exactly one open request of that page (the fingerprint still matches when the post is resized, cropped to 4:5 or square, or has a caption band on top), that request wins, before the word count; on a sure link it is added as a check. Every row lists all the checks it passed (same thread, conversation flow, hashtag, caption words, portal name, OCR, same picture) – the more checks, the surer. Compare what the request showed with what went live:
 
-- **The request’s side:** the text in the request’s images. The **final creative** is the image the campaign team approved (“approved”, “gtg”, “good to go”, “take this live”, “go ahead”); the request message’s own image counts too. A video counts by its thumbnail.
+- **The request’s side:** the text in the request’s images. The **final creative** is the image the campaign team approved (“approved”, “gtg”, “good to go”, “take this live”, “go ahead”); the request message’s own image counts too. A video counts by its thumbnail only, never frame by frame (user, 25 Dec 2026).
 - **The live post’s side:** the post caption, **each slide’s own caption** (Instagram allows one per slide), and the **text on every slide** (the campaign slide is often slide 5, 6 or 10).
 - **Pair** only when one open request clearly matches (shared hashtags such as #TheSoundOfAngelOne, or several shared brand words) and no other request comes close. Otherwise leave it for Claude, with the best guess written in “Why”.
 - Never needed when the link is in the request’s own thread or the next messages (Step A). Expect 1–2 cases a day.
@@ -333,6 +333,44 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 - Only Claude can mark a row “Not a request” (and then removes it from the dashboard, with a reason in the Decisions tab).
 
 * **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
+
+## Learned from the first full run (25 Dec 2026)
+
+Mistakes the Smart tracker made on October to December data, and the rule now in its code.
+
+**Slack**
+
+- **The brief or asset is above the ask in the same thread:** that first message is the request, not the later “make a static / take it live” reply. (Neeraj, 23 Oct and 17 Dec; Gamana, 2 Nov.)
+- **An asset, then “pls take this live” a few minutes later:** one request, from the asset’s time. (Aditya, 29 Oct 11:37 + 11:41.)
+- **A picture with no ask words, and the page team puts the live link in its thread:** the picture is the request. (Rutvik, 18 Dec; Jagdish, 2 Nov.)
+- **“Please take the approved content live” with nothing new in it:** the person’s one open request, not a new one. (Palak, 12 Oct.)
+- **The page team opens the thread with a draft (“@Aditi taking this live, is it okay?”):** it is about that person’s open request. (Ayush, 21 Dec.)
+- **“Align this for a post today as well”, “we have to do another post”:** one more request in the same thread. (Gautami, 1 Oct; Aditi, 22 Dec.)
+- **“You can brief here”, “use this channel”** from Pradheeksha is an invitation, never a request.
+- **“For example …” with a link** is a sample, not a live link. The same on WhatsApp for “will this work?”.
+- **The same link sent again under another request of the same person:** the second place is the right one. (Aditya, 19 and 20 Oct.)
+- **“Don’t take it down”** and **“drop it in the comments”** cancel nothing.
+- **“Please upload it asap” under an insight request** is not a campaign request.
+
+**WhatsApp, in a page’s own group**
+
+- **“Need creative”, “share the draft”, “new campaign”, “isme … katna hai”, “possible?”** with an asset, link or tag is a request.
+- **“Approved / GTG / take this live” with the final picture** is the answer to the earlier request: same brand first, else the newest one the page team sent a draft for. Not a new request.
+- **Words only** (slot question, reminder, “can you share the creatives?”, “one small change”, “take this down”) belong to what is already asked.
+- **“One for sarcastic.ind”, “Sarcaxmic too”:** one more request for that page.
+- **A person who keeps asking the page team is a requester,** whatever links he shares himself.
+- **A direct reply with the live link stays joined,** even when the meme’s caption does not name the campaign, unless the caption clearly names another open request.
+- **The person tagged with the link asked for it:** the link never goes to somebody else’s request.
+
+**WhatsApp, asks for many pages**
+
+- **“@all”, “align the pages”, “pages available”:** each page that answers with its link, and each page named in an answer (“TDI UG, TIM, IST”), is a request.
+- **“Every day 1 post, totally 10 posts”:** every post with that campaign’s hashtag or portal name is a request of its own.
+
+**Proof**
+
+- **Same caption:** at least 5 words in a row of the caption or copy sent for a request are on the live post, and no other open request has them. That is proof. (Priyanshu’s Gold Spot, 26 Nov; Rutvik’s Hinge, 25 Nov.)
+- **Hints come last:** replies, hashtags and captions are matched first, so a mere hint never takes a request away from its real link.
 
 ## Doubts: asking the page managers (24 Dec)
 
