@@ -336,7 +336,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 ## Doubts: asking the page managers (24 Dec)
 
-When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there with their name.
+When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there.
 
 - **Who gets it:** the page’s manager, and **Ritik always, for every page**.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.

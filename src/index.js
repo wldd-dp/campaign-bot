@@ -83,7 +83,7 @@ async function handleControl(request, env, ctx) {
       return send(r && r.ok ? { ok: true, waits: r.waits || "" } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     if (b.kind === "doubtAnswer") {
-      const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), name: String(b.name || "").slice(0, 60), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
+      const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
       return send(r && r.ok ? { ok: true, answers: r.answers || [] } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     // ✕ in Status: stop a waiting or running backfill / upload
