@@ -112,7 +112,7 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 - **A draft row is never dropped silently.** If it is not a request, the reason goes in the Decisions tab.
 - **Nothing new = no work.** Claude looks for new messages first and stops if there are none. It reads only the threads with something new.
 - **Laptop off:** new rows wait and are not shown; “Last sync” keeps the older time, and the next portal check covers the missed period.
-- **Gemini is on hold.** Its rules stay in the code, switched off.
+- **Gemini decides nothing.** Once a day (about 11:05 PM) it reads this rulebook and that day’s messages on its own, without seeing the draft, the dashboard or Claude’s answers. The night report shows how much of it is the same as Claude’s result and where they differ (user, 28 Dec 2026).
 - **The rulebook has one master: this doc.** A copy lives in GitHub (apps-script/RULEBOOK.md). Every change goes into both.
 
 ## Pages and sources
