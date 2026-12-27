@@ -13,6 +13,9 @@ The bot already checks account, caption, hashtags, picture text and portal card 
 HARD RULE 4 – PENDING MEANS IT IS STILL GOING TO HAPPEN ON THIS PAGE (user, 26 Dec 2026)
 Read what the messages MEAN, not only the words of a rule. For every row without a link, new or old, whose chat has a new message: read the whole chat, then ask "Is this still going to happen on this page?" Yes → Pending. No → never Pending, whatever words were used: moved to another page, replaced or dropped = Cancelled; paused or later = On hold; the client said no = Rejected by client. Not clear → leave the status and ask in Doubts (step 4B). No slot here and then the requester sends it to another page = Cancelled here, Notes "Page changed: … shifted to <page>", and a new row for the new page if it is ours; "if they agree" or "I'll see whether" is not a change yet. A slot asked for one day only and refused, with nothing after it = Cancelled (user, 27 Dec 2026); no answer at all, or another day still open = Pending. Last look before saving: Notes and status must say the same thing.
 
+HARD RULE 5 – EVERY MISTAKE OF THE TRACKER IS FIXED IN THE TRACKER'S CODE (user, 28 Dec 2026)
+Correcting the dashboard row is only half of it. Every time the Smart tracker makes a mistake, its code is fixed in the same check (step 7B), so it does not make that kind of mistake again. No check ends without saying, for each mistake, if the tracker is fixed or why not yet.
+
 WHAT THIS CHECK DOES (user's flow, 24 Dec 2026)
 Smart tracker drafts 30 minutes after a new message (bot sheet, tab "Smart requests"; a message of the last 30 minutes may have no draft yet: that is not a miss, read it yourself as always) → YOU read the real messages, compare with the draft, and write the rows on the dashboard sheet → portal check on the laptop (the last step) completes them and marks them as final. The websites show a row only after that: leave column U "Final sync (IST)" EMPTY on every row you add, and never fill it. A draft is never copied unread.
 
@@ -82,10 +85,21 @@ Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Na
 
 STEP 7 – TEACH AND REPORT
 - Every mistake of the tracker, every time: fix the data now, add a Decisions row "RCA – Error: … | Why missed: … | Fix: …", and teach what can be taught in Tracker words (check / example / request / not a request / team).
-- A fix that needs code: write the exact change in the RCA, marked "needs code – not fixed yet". It counts as fixed only after the code is changed AND the tracker was run again on the same chat without the mistake. NEVER change or push code; the user says "push".
+- A mistake the words cannot teach is a mistake of the code → step 7B, in this same check.
 - Something only the user can decide: Decisions row "Open - ask user".
-- Daily check, one row: Date covered | Checked on | Done | What was done: line 1 "Tracker: <right> right, <fixed> fixed, <missed> missed, <wrong extra> extra, out of <total>"; line 2 "Links checked <n>, added <m>, To check <k>"; then short lines | Still pending: RCAs (needs code first), open questions, channels with no message for 2 days.
+- Daily check, one row: Date covered | Checked on | Done | What was done: line 1 "Tracker: <right> right, <fixed> fixed, <missed> missed, <wrong extra> extra, out of <total>"; line 2 "Links checked <n>, added <m>, To check <k>"; then one line for EVERY mistake of the tracker: "Mistake: <what, page, date> – dashboard corrected: yes / no – tracker fixed: yes / not yet, because <reason>" (no mistake: "The tracker made no mistakes"); then short lines | Still pending: tracker mistakes still open, open questions, channels with no message for 2 days.
 - No Slack message from you; the bot sends the day's rows at 11:45 PM.
+
+STEP 7B – FIX THE TRACKER ITSELF (HARD RULE 5)
+Do this after the dashboard rows, step 6 and the Decisions rows are written, so the user's data never waits for it. First the mistakes of this check, then older Decisions rows that still say "needs code – not fixed yet".
+1. Copy the chat: read from the bot sheet the rows of that one channel or group (from 20 days before the mistake to today), with their IG cache, Portal cards and Tracker words rows, and save them as /tmp/tabs.json. Real chats never go into the repo: it is PUBLIC.
+2. `node tests/replay.js run /tmp/tabs.json /tmp/old.json`. The mistake must show up; if it does not, the copy is not complete.
+3. Find the cause, not the one message: change the rule in apps-script/Code.gs so that every message of this kind is read right. Never name one campaign, link or date in the code. HARD RULE 1 stays above everything: a fix may never join more by guessing.
+4. `node tests/replay.js run /tmp/tabs.json /tmp/new.json`, then `node tests/replay.js diff /tmp/old.json /tmp/new.json`. The mistake is gone and every other changed row is right too, else change the fix.
+5. Add a test with MADE-UP names and text to tests/sheet.test.js that fails with the old code and passes with the new one. `node tests/sheet.test.js` and `node tests/worker.test.mjs` must both say "all passed".
+6. Write the rule with its example in apps-script/RULEBOOK.md, commit, push to main (no question to the user, this is his standing order). Wait for the GitHub check "test"; if it fails, the push is undone by itself and the mistake is still open.
+7. This is an internal check only: never write its result on the dashboard, never run the old months again there. The bot takes the new code by itself within about an hour.
+8. Then change the Decisions row to "fixed in code <commit>, tested on the same chat, <date>". Not solved after two honest tries, or another row gets worse → push nothing, leave "needs code – not fixed yet" with what was tried, and say so in the Daily check row. The next check tries again. Never write "fixed" for something that was not tested.
 
 NEW PAGE: a page in "Pages" but not in the dashboard's "Accounts" tab: fill its name, add it to Accounts, then review its last 40 days the same way.
 

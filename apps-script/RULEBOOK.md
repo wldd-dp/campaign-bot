@@ -63,7 +63,7 @@ Example: Swiggy Meetha Paan, 25 Dec, theindianmemes. No slot here, then “take 
 
 This is the one set of rules for campaign tracking. The Smart tracker (bot code) and Claude both follow it.
 
-- **Smart tracker** follows these rules as code. A rule that is not in the code yet is listed as a code fix in the daily report.
+- **Smart tracker** follows these rules as code. A rule that is not in the code yet is a mistake that is still open, and the next check fixes it.
 - **Claude** applies it in every check and writes an RCA whenever someone breaks it.
 
 **When two rules seem to clash, this order wins:**
@@ -73,7 +73,9 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 3. “A request is a request”: when in doubt, a real ask is kept as a row (Pending), never dropped.
 4. The rest of this rulebook.
 
-**A tracker mistake is fixed in three steps:** (1) the rule is written here with its example, (2) the code is changed, (3) the tracker is run again on the same chat and on the earlier chats, to see that the mistake is gone and nothing else changed. Only then does the change go live, when the user says “push”. Until all three are done, the mistake is open, not fixed.
+**A tracker mistake is fixed in three steps:** (1) the rule is written here with its example, (2) the code is changed, (3) the tracker is run again on the same chat and on the earlier chats, to see that the mistake is gone and nothing else changed. Only then does the change go live. Until all three are done, the mistake is open, not fixed.
+
+**HARD RULE (user, 28 Dec 2026): every mistake of the tracker is fixed in the tracker’s code, every time, in the same check.** Correcting the dashboard is not enough. Claude pushes the fix without asking; it goes live only when all tests pass, and a push that fails its tests is undone by itself. The nightly message says for each mistake: corrected on the dashboard or not, fixed in the tracker or not yet, and why.
 
 **How rules change:** only the user adds or changes a rule. Claude proposes changes in the daily report or in chat; once the user agrees, Claude updates this rulebook, the bot code and the AI instructions together, so all three stay the same. **Every mistake of the tracker that is fixed gets its rule here in the same go**, with the example that taught it, so this doc is the one place to look.
 
@@ -93,7 +95,7 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 3. **Claude check.** Claude reads the **real new messages first**, then the draft, and decides the rows.
 4. **Portal check = the last step.** After the Claude check, on the laptop: new portal cards complete the rows, and each finished row gets its time in “Final sync (IST)”.
 5. **Dashboard.** A row appears only after **all** steps are done for it, portal included. “Last sync” on the website is the time of the portal check (user, 25 Dec 2026).
-6. **Learn.** Every tracker mistake is written down: what was wrong, why, and the fix. Small things are taught at once. A code change goes live only when the user says “push”.
+6. **Learn.** Every tracker mistake is written down: what was wrong, why, and the fix. Small things are taught at once, everything else is fixed in the code in the same check (hard rule, 28 Dec 2026).
 
 **Who does what:**
 
@@ -156,6 +158,13 @@ Same three steps as Slack: links, requests, match. A chat has no threads, so the
 | 15 | A page counts only from the day it was added | the.startupjourney, from 21 Nov |
 | 16 | The caption does not name the campaign: open the post and read the slides | Escape Plan (slide 1), Tyohaar Maxxing (slide 2) |
 | 17 | The final decision counts: the first post was not what was asked and a new one went up = one row, the new link is the Live Link, the first goes to Old link (user, 24 Dec) | Tyohaar Maxxing, TSI, 16–17 Oct: “Dedicated carousel post tha” |
+| 18 | An announcement is not a request: “I will add the page admins, please check the brief once they share” | Wildstone, 17 Nov |
+| 19 | A page name is not a story ask (“girls.life.stories”) | Wildstone, 17 Nov |
+| 20 | “Needs to be covered on all owned pages”, “align kardo, need live links”: a request for every page that answers with its link | Samay Raina, 26 Nov |
+| 21 | The same brief for the same page in Campaign Central and in the page’s own group = one request, in the own group. Only passed on there by the page side (“You”): the first sender and his time count | King trailer, 16 Dec; Golmaal, 19 Dec |
+| 22 | A link shared to ask about it (“ye campaign kis grp mai aya tha?”) is no new live link | 3 Dec |
+| 23 | Who asks for campaigns in one group is a requester in every group, also where he only shared some links | Sid in Campaign Central |
+| 24 | Office matters (stipend, tracker sheet, missing reach) are never a campaign | Sid, 23 and 25 Nov |
 
 **Waiting for the user’s yes:**
 
@@ -320,7 +329,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 **Step D — links that never came in chat.** After Steps A to C, for each request that still has no link:
 
-1. **Portal card.** Take the card’s link when it is the same page, went live within 20 days after the ask, and the brand matches. Only when exactly one card fits. Notes: “Link found on portal, not on Slack”.
+1. **Portal card.** Take the card’s link when it is the same page, went live within 20 days after the ask, and the brand matches. Only when exactly one card fits. “The only card of the page that week” is never a reason: a KING brief once took the Ather card that way (16 Dec). The campaign name of the row comes from the card itself, so it proves nothing: the brand must be in the request or its thread. Notes: “Link found on portal, not on Slack”.
 2. **The requester’s own insight request.** If its link went live within 3 days after the ask and the portal has the same link, it is that request’s live link. Notes: “Link found on portal; on Slack only in the insight request”.
 
 **Then the insight links left over.** An Instagram link in a Slack insight request that is in **no month’s data** (Slack, WhatsApp, portal, any page) is a campaign of its own:
@@ -390,6 +399,9 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 - **The same link sent again under another request of the same person:** the second place is the right one. (Aditya, 19 and 20 Oct.)
 - **“Don’t take it down”** and **“drop it in the comments”** cancel nothing.
 - **“Please upload it asap” under an insight request** is not a campaign request.
+- **The page team shows its draft in a new message and the requester answers there “use this caption and go live”:** that thread belongs to his one open request, the live link too. (Chandan, 6 Oct.)
+- **“New creative requirement”, and a full brief that has the word “insight” in it,** are requests. (Khushi, 5 Nov; Palak, 9 Oct.)
+- **Everyday words never prove a match** (nostalgia, cast, back, promotional), also when a brief writes them with a capital. The tracker learns them from the messages. (Golmaal and Amol Parashar, 19 Dec.)
 
 **WhatsApp, in a page’s own group**
 

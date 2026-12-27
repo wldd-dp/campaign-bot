@@ -15,6 +15,7 @@ The bot only reads the campaign channels; it never posts in them.
 
 ## Safety net (27 Dec 2026)
 - **Tests**: `node tests/sheet.test.js` and `node tests/worker.test.mjs` (made-up data only, this repo is public). They run on every push; if one fails on `main`, the push is undone by itself.
+- **Fixing a tracker mistake**: `node tests/replay.js` runs the tracker on a private copy of a chat, before and after the change (steps: `checks/claude-check.md`, step 7B).
 - **New sheet code** is used only after its tests passed (`testsOf_` in `apps-script/Code.gs`).
 - **Limits** per visitor and minute: reading 240, saving 30, starting a backfill 20 (`wrangler.toml`). Slack messages are never limited.
 - **Logs**: Cloudflare → Workers → campaign-bot → Logs, and the sheet's tab "Logs". The same ID in both = one website visit.
