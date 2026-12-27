@@ -189,7 +189,7 @@ async function handleEvent(body, request, env, ctx) {
       const thread = ev.thread_ts && ev.thread_ts !== ev.ts ? ev.thread_ts : "";
       const r = await sendToSheet(env, { action: "doubtReply", user: ev.user, channel: ev.channel, thread, text: ev.text });
       if (r && r.ok && r.handled) return;
-      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Answers are taken on the website: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All" });
+      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Answers are taken on the website: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All&check=all" });
       return handleDm(ev, env);
     })());
     return new Response("ok");

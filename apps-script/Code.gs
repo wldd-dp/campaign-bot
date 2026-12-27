@@ -4578,6 +4578,7 @@ function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
+  try { fixOldLinks_(p); } catch (e) { Logger.log('old links: ' + e); }
   if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) {}
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
@@ -4587,6 +4588,15 @@ function hourlyJobs_() {
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
     if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && !trig.some(h => /^runWaMedia/.test(h))) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
   } catch (e) { Logger.log('restart waiting work: ' + e); }
+}
+// One time (user, 27 Dec 2026): two messages to Ritik were sent with a link that opens the top of the page. The link in them is
+// replaced by the one that opens at the questions; the text stays.
+function fixOldLinks_(p) {
+  if (p.getProperty('OLD_LINKS_FIXED') === '1') return;
+  [['1798362973.911689', 'There are 2 questions waiting for you.'], ['1798364877.565549', 'There are 3 questions waiting for you.']].forEach(([ts, t]) => {
+    slack('chat.update', { channel: 'D0CTQSNJJP8', ts: ts, text: t + '\nPlease answer here: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All&check=all' });
+  });
+  p.setProperty('OLD_LINKS_FIXED', '1');
 }
 // One time (user, 25 Dec 2026, "fresh start"): forget what was read before and the leftovers of the old tests.
 // Keys, link look-ups (IG cache tab) and the credit history stay. Finished entries of the backfill history go, running ones stay.
