@@ -38,7 +38,7 @@ export default {
 };
 
 // ---------- website "Bot" panel ----------
-const SITE_ORIGINS = /^https:\/\/([a-z0-9-]+\.)?dpmemecampaigns\.pages\.dev$/;
+const SITE_ORIGINS = /^https:\/\/(([a-z0-9-]+\.)?dpmeme(campaigns|posts|insights)|dppagewldd)\.pages\.dev$/;     // the websites; dppagewldd = the common link (user, 27 Dec 2026)
 const corsOf = (request) => { const origin = request.headers.get("origin") || ""; return { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpmemecampaigns.pages.dev",
   "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "content-type": "application/json" }; };
 
