@@ -3362,7 +3362,8 @@ var SLACK2 = (function () {
       if (!cand.length && !l.m.reply) {
         var open = R.filter(function (q) { return !q.links.length && !q.until && !q.away && q.story === st && pageOk(q, l) && l.t - q.t > 0 && l.t - q.t <= 72 * 3600 && !stopped(q, l.t); });
         var nm = names[l.code] ? bw(names[l.code]) : null;
-        if (open.length === 1 && !(nm && Object.keys(nm).length && !common(nm, bw(open[0].full)))) { cand = open; how = 'Conversation flow'; open[0].notes.push('link as a new message'); open[0].doubt = true; }
+        // asked inside a thread ("as a story also"): the brand is in the thread, not in that message
+        if (open.length === 1 && !(nm && Object.keys(nm).length && !common(nm, bw(open[0].m.reply ? byth[open[0].th].filter(function (x) { return x.t <= l.t && !side(x.who); }).map(function (x) { return x.text; }).join(' ') : open[0].full)))) { cand = open; how = 'Conversation flow'; open[0].notes.push('link as a new message'); open[0].doubt = true; }
         else l.maybe = open.sort(function (a, b) { return a.t - b.t; }).slice(-3);
       }
       if (!cand.length) return;
@@ -3551,6 +3552,7 @@ var SLACK2 = (function () {
         requestTs: io ? l.t : q.t, request: io ? '' : H.fmt(q.t), post: l ? H.fmt(l.t) : '', page: q.page, campaign: q.name || 'Not named',
         deliverable: H.deliverable(q.story ? 'story' : '', ctxt, l, files), live: l ? urlOf(l) : '', status: q.status, from: q.who, slack: H.slackLink(opts.workspace, q.m.r) + (q.m.reply ? '?thread_ts=' + String(q.m.r[9]).replace(/^'/, '') + '&cid=' + chan : ''),
         key: key, why: why.filter(Boolean).join('; '), sure: up || q.slotThen || bad ? false : l ? !q.doubt : !q.maybe && !q.away && (q.asset || q.full.length > 250 || q.status !== 'Pending'), matchedBy: l ? q.how : 'No link yet', notes: bad ? (l ? 'Another link in the thread is from ' : 'Link in the thread is from ') + bad.page + ', not ' + q.page + ': ' + urlOf(bad) + ' – right or wrong?' : notes(q), old: (q.old || []).map(urlOf).join('\n'),
+        rootText: q.m.reply && th[0] && !th[0].reply ? th[0].text.slice(0, 600) : '',
         msgs: io ? [] : (own ? b : [q.m]).map(function (x) { return String(x.r[0]); }), sourceHint: io ? 'Portal' : q.fromPortal ? 'Portal + Slack' : '', text: texts.join('\n').slice(0, 1500), files: files.join(', '), capText: texts.concat(thr.map(function (x) { return x.text; }), q.also ? [].concat.apply([], q.also.map(function (h) { return (byth[h] || []).map(function (x) { return x.text; }); })) : []).join('\n').slice(0, 12000),
         thread: thr.slice(0, 25).map(function (x) { return x.who + ': ' + x.text.slice(0, 200); }).join('\n'),
       });
@@ -4695,6 +4697,8 @@ var GEMDAY = (function () {
     slackRows.forEach(r => { const k = String(r[0]).split('|'); if (k.length !== 2 || String(r[11]) === 'deleted') return;
       out.push({ key: String(r[0]), t: Number(k[1]), at: secs(r[13]), where: String(r[2]), page: String(r[3]), from: String(r[4]), text: edited[r[0]] || String(r[5]), file: String(r[8] || ''), parent: r[10] === 'Yes' ? real[k[0] + '|' + Number(String(r[9]).replace(/^'/, ''))] || '' : '', slack: true }); });
     get(WA_TAB, 12).forEach(r => out.push({ key: String(r[0]), t: Number(r[6]), at: secs(r[7]), where: String(r[2]), page: '', from: String(r[3]), text: String(r[4]), file: String(r[10] || ''), parent: String(r[9] || '') }));
+    let sh = {}; try { sh = resolveShares(out.map(m => m.text)); } catch (e) { Logger.log('share links: ' + e); }      // instagram.com/share/… → the real post
+    out.forEach(m => { m.text = applyShares(m.text, sh); });
     return out.filter(m => m.t).sort((a, b) => a.t - b.t);
   }
   const isNew = (m, s) => m.at > s.from && m.at <= s.till && m.at - m.t <= 7 * DAY;       // an old chat that is uploaded is not "that day"
@@ -4737,9 +4741,10 @@ var GEMDAY = (function () {
     P().setProperty('GEMDAY_STATE', JSON.stringify({ from: from, till: now, tries: 0, day: Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy HH:mm') })); return more();
   }
   function more() {
-    later(0); const s = state(); if (!s) return; const t0 = Date.now(), all = messages(), list = parts(all, s), sh = tab();
+    later(8);                                                    // Google stops a run after 6 minutes: then this one goes on by itself
+    const s = state(); if (!s) { later(0); return; } const t0 = Date.now(), all = messages(), list = parts(all, s), sh = tab();
     const have = {}; rows(sh, s.day).forEach(r => { if (r[5]) have[r[1]] = 1; });
-    if (!list.length) { s.none = true; P().setProperty('GEMDAY_STATE', JSON.stringify(s)); return 'nothing new'; }
+    if (!list.length) { later(0); s.none = true; P().setProperty('GEMDAY_STATE', JSON.stringify(s)); return 'nothing new'; }
     s.parts = Math.min(list.length, MAX_PARTS); s.n = list.reduce((a, x) => a + x.length, 0); s.cut = Math.max(0, list.length - MAX_PARTS); s.tries++; s.err = '';
     for (let i = 0; i < s.parts; i++) {
       if (have[i + 1]) continue;
@@ -4753,8 +4758,8 @@ var GEMDAY = (function () {
       sh.appendRow(["'" + s.day, i + 1, "'" + stamp(s.till), a._model || '', list[i].length, JSON.stringify(ans).slice(0, 49000), s.tries, '']);
     }
     P().setProperty('GEMDAY_STATE', JSON.stringify(s));
-    if (s.err) { if (s.tries < MAX_TRIES) later(4); logRow_('info', 'sheet', 'Gemini', '', Date.now() - t0, s.err); return s.err; }
-    const txt = text(), last = rows(sh, s.day).pop(); if (last) sh.getRange(last.n, 8).setValue(txt.slice(0, 49000)); return txt;
+    if (s.err) { later(s.tries < MAX_TRIES ? 4 : 0); logRow_('info', 'sheet', 'Gemini', '', Date.now() - t0, s.err); return s.err; }
+    later(0); const txt = text(), last = rows(sh, s.day).pop(); if (last) sh.getRange(last.n, 8).setValue(txt.slice(0, 49000)); return txt;
   }
   function rows(sh, day) { return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, GEMDAY_HEADERS.length).getDisplayValues().map((r, i) => Object.assign(r, { n: i + 2 })).filter(r => r[0].replace(/^'/, '') === day); }
 
@@ -4788,7 +4793,7 @@ var GEMDAY = (function () {
     G.r.forEach(x => { if (used.indexOf(x) < 0) { extra++; diff.push('Extra: ' + nm(x.page, x.name) + ' (' + say(x.m) + '), Claude has no such request'); } });
     const codes = {}; const seen = {}; all.forEach(m => SLACK2.links(m.text).forEach(l => { if (seen[l.code]) return; seen[l.code] = 1; if (news[m.key] && !/insight|creator\.wldd\.in/i.test(m.text)) codes[l.code] = 1; }));      // shared today for the first time, and not only to ask for its insights
     D.forEach(r => { const c = SMART.igCode(String(r[5] || '')); if (!c || !codes[c.code]) return; linkN++;
-      const g = G.l.filter(x => x[0].indexOf(c.code) >= 0)[0], m = flat(r[0]) ? startOf(r) : null, gm = g && by[g[2]];
+      const g = G.l.filter(x => x[0].indexOf(c.code) >= 0 || (x[0].length >= 7 && c.code.indexOf(x[0]) >= 0))[0], m = flat(r[0]) ? startOf(r) : null, gm = g && by[g[2]];
       if (g && (m ? near(gm, m) : !gm)) { linkOk++; return; }
       diff.push('Link ' + c.code + ' (' + nm(r[2], r[3]) + '): ' + (!g ? 'Gemini did not see it as a live link' : !gm ? 'Gemini found no request, Claude: ' + say(m) : 'Gemini: request of ' + say(gm) + ', Claude: ' + (m ? say(m) : 'no request'))); });
     const n = reqN + linkN + extra, ok = reqOk + linkOk, model = Array.from(new Set(got.map(r => r[3]).filter(String))).join(', '), read = got.reduce((a, r) => a + Number(r[4]), 0);
@@ -7304,7 +7309,8 @@ function everydayWords_(all) {
   return out;
 }
 const CARD_WORDS = /^(amplification|amplify|trailer|teaser|release|launch|event|movie|film|song|music|video|asset|assets|marketing|handles|premium|phase|party|show|season|episode|2025|2026|2027)$/;
-function nameProof_(text, card) { const s = mediaScore(text, card); return s.tags.length > 0 || s.words.some(w => !CARD_WORDS.test(w) && !LOWER_WORDS[w]); }
+function nameProof_(text, card) { const s = mediaScore(String(text).replace(/#/g, ' '), card);      // "#Ather" names the brand too
+  return s.tags.length > 0 || s.words.some(w => !CARD_WORDS.test(w) && !LOWER_WORDS[w]); }
 // connected by words only (no hashtag, no portal / campaign name) = the best guess, never certain → Claude checks it
 // the request's picture and the live slide carry the same text = the same creative (5+ shared words, at least 60% of the picture's words)
 function sameText_(texts, slides) {
@@ -7497,6 +7503,10 @@ function addChecks(all, PORTAL) {
     const ch = [], m = String(o.matchedBy || ''), w = String(o.why || '');
     if (/^Same thread/.test(m)) ch.push('Same thread'); else if (/^Same caption/.test(m)) ch.push('Same caption'); else if (/^Reply to/.test(m)) ch.push('Reply'); else if (/^Conversation flow/.test(m)) ch.push('Conversation flow');
     const c = SMART.igCode(o.live || '');
+    if (c && c.kind === 'story') {      // a story has no caption: the brand on its portal card, named in the request or its thread
+      const pn = (PORTAL[c.code] && PORTAL[c.code].name) || '';
+      if (pn && !SHARED_PORTAL_NAME.test(pn) && nameProof_(String(o.text || '') + ' ' + String(o.ownName || '') + ' ' + String(o.rootText || '') + ' ' + String(o.thread || ''), pn)) ch.push('Portal name');
+    }
     if (c && c.kind !== 'story') {
       const rt = String(o.text || '');
       const sc = mediaScore(rt, linkText(sh, map, c.code));

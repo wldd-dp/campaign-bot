@@ -401,6 +401,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 - **“Please upload it asap” under an insight request** is not a campaign request.
 - **The page team shows its draft in a new message and the requester answers there “use this caption and go live”:** that thread belongs to his one open request, the live link too. (Chandan, 6 Oct.)
 - **“New creative requirement”, and a full brief that has the word “insight” in it,** are requests. (Khushi, 5 Nov; Palak, 9 Oct.)
+- **A story asked inside a thread, its link posted as a new message:** it is that request’s story when it is the only open story ask of the page and the brand on the portal card is named in the thread. (Ather, 21 Dec, theinternet.club and freshindianmemes.)
 - **Everyday words never prove a match** (nostalgia, cast, back, promotional), also when a brief writes them with a capital. The tracker learns them from the messages. (Golmaal and Amol Parashar, 19 Dec.)
 
 **WhatsApp, in a page’s own group**
