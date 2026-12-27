@@ -47,7 +47,7 @@ const corsOf = (request) => { const origin = request.headers.get("origin") || ""
 const log = (level, event, o) => console[level === "error" ? "error" : "log"](JSON.stringify({ t: new Date().toISOString(), level, part: "bot", event, ...o }));
 
 // Everything the website asks goes through here: limit per visitor, a pause when the sheet is down, one log line.
-// Limits per minute and per address (an office shares one address, so they are wide): reading 240, saving 30, starting a backfill 6.
+// Limits per minute and per address (an office shares one address, so they are wide): reading 240, saving 30, starting a backfill 20 (10 WhatsApp chats at once).
 const HEAVY = ["pages", "whatsapp", "tracker"], LIGHT = ["waUploadProgress", "perf"];
 let sheetBad = 0, sheetOff = 0;
 async function control(request, env, ctx) {

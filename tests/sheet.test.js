@@ -56,6 +56,10 @@ const N0 = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   const M = load(empty(), { fetch: (u) => (/export\?format=xlsx/.test(u) ? [500, 'x', 'text/html', 90000] : null) }); [1, 2, 3, 4].forEach(() => M.X.dailyBackup_());
   ok('it tries again, and tells the user once after 3 failures', M.slack.length === 1 && /daily%20backup/.test(M.slack[0]) && /everything%20else%20works/.test(M.slack[0]) && M.tabs.Logs.length === 5 && !M.props.BACKUP_ON, [M.slack, M.tabs.Logs.length]); }
 
+// Status: jobs that wait or run are never dropped from the list
+{ const L = load(empty()), h = [...Array(30)].map((_, i) => ({ id: String(1000 + i), kind: 'WhatsApp', what: 'Group ' + i + ' · ' + 'x'.repeat(120), state: i < 3 || (i > 10 && i < 18) ? 'queued' : 'done' })); L.X.saveHistory(h);
+  const a = L.X.history(), j = L.X.jobsInfo(); ok('10 waiting chats all stay in Status, and it fits in 9 KB', a.filter((e) => e.state === 'queued').length === 10 && j.filter((e) => e.state === 'queued').length === 10 && L.props.HISTORY.length < 9000, [a.length, j.length, L.props.HISTORY.length]); }
+
 // 6. new code is used only when its tests passed
 { const run = (runs, minutes) => { const saved = [], L = load(empty(), { props: { CODE_SHA: 'old' }, fetch: (u, q) => { const j = (x) => [200, JSON.stringify(x)], c = { sha: 'abcdef1234567', commit: { message: 'x', committer: { date: new Date(Date.now() - minutes * 60000).toISOString() } } };
       if (/check-runs/.test(u)) return runs ? j({ check_runs: runs }) : [403, 'no']; if (/\/commits\?/.test(u)) return j([c]); if (/\/commits\//.test(u)) return j(c); if (/\/contents\//.test(u)) return [200, 'const CONFIG = { new }\nfunction updateFromGitHub_() {}'];

@@ -1013,7 +1013,13 @@ function startNextQueued() {
 
 // ---------- backfill history (what "status" shows: the last 5) ----------
 function history() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('HISTORY') || '[]'); }
-function saveHistory(h) { PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h.slice(-12))); }
+// The last 12, and every one that still waits or runs (10 chats can be uploaded at once). Google keeps 9 KB here: when it gets too long, the oldest finished ones go first.
+const liveJob_ = e => e.state === 'queued' || e.state === 'running';
+function saveHistory(h) {
+  h = h.filter((e, i) => i >= h.length - 12 || liveJob_(e));
+  while (h.length > 1 && JSON.stringify(h).length > 8000) { const i = h.findIndex(e => !liveJob_(e)); h.splice(i < 0 ? 0 : i, 1); }
+  PropertiesService.getScriptProperties().setProperty('HISTORY', JSON.stringify(h));
+}
 function withLock_(fn) {
   const l = LockService.getScriptLock(), had = l.hasLock();
   if (!had) l.waitLock(20000);
@@ -1050,7 +1056,7 @@ function jobsInfo() {
   const bf = JSON.parse(p.getProperty('BACKFILL') || '{}'), wa = JSON.parse(p.getProperty('WA_PROGRESS') || '{}');
   const bq = JSON.parse(p.getProperty('BF_QUEUE') || '[]').map(x => x.hid), wq = JSON.parse(p.getProperty('WA_QUEUE') || '[]').map(x => x.hid);
   const fmt = iso => iso ? Utilities.formatDate(new Date(iso), CONFIG.TZ, 'd MMM, h:mm a') : '';
-  return history().slice(-10).reverse().map(e => {
+  return history().filter((e, i, a) => i >= a.length - 10 || liveJob_(e)).reverse().map(e => {
     const o = { id: e.id, kind: e.kind, what: e.what, from: e.from || '', to: e.to || '', state: e.state, result: e.result || '', finished: fmt(e.finished), started: fmt(e.started) };
     if (e.state === 'running' && e.kind === 'Pages' && bf.hid === e.id && !bf.done) { o.pct = bf.pct || 0; o.detail = 'part ' + (bf.i + 1) + ' of ' + (bf.items || bf.chans).length + ' · ' + (bf.added || 0) + ' messages so far'; }
     if (e.state === 'running' && /^WhatsApp( media)?$/.test(e.kind)) {

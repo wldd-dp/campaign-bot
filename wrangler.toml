@@ -24,7 +24,7 @@ simple = { limit = 30, period = 60 }
 [[ratelimits]]
 name = "LIMIT_HEAVY"
 namespace_id = "2703"
-simple = { limit = 6, period = 60 }
+simple = { limit = 20, period = 60 }
 
 # Secrets (set in Cloudflare → Worker → Settings → Variables and Secrets):
 #   SLACK_SIGNING_SECRET  – from the Slack app's Basic Information page
