@@ -42,6 +42,19 @@ Examples, both 25 Dec, theindianmemes: Krishna approved Prabhleen’s brief (“
 
 This rule is for a link sent in answer to a request. A link with no request near it still follows the first HARD RULE.
 
+## HARD RULE 4 – PENDING MEANS IT IS STILL GOING TO HAPPEN ON THIS PAGE
+
+**READ WHAT THE MESSAGES MEAN, NOT ONLY THE WORDS OF A RULE.** (user, 26 Dec 2026) For every row without a link, read the whole chat first and then ask: **“Is this still going to happen on this page?”**
+
+1. **Yes:** Pending.
+2. **No:** it can never be Pending, whatever words were used. Moved to another page, replaced or dropped = Cancelled. Paused or later = On hold. The client said no = Rejected by client.
+3. **Not clear:** it stays as it is, and the question goes to the page manager through the Doubts tab.
+4. **Last look before saving:** the note and the status must say the same thing. A note like “shifted to sarcaxmic” with the status Pending is a mistake.
+
+The rules in this rulebook are examples of what people write. They do not replace understanding the chat.
+
+Example: Swiggy Meetha Paan, 25 Dec, theindianmemes. No slot here, then “take it live on Sarcaxmic”. The row stayed Pending because nobody wrote “replace” or “cancel”.
+
 ## How to use this rulebook
 
 **Fetching data:** whenever data is fetched from a date (Slack backfill or a WhatsApp upload), the bot also reads the 20 days before it by itself (fetch from 1 Dec → reads from 11 Nov), because links and follow-ups can belong to earlier requests. Nobody has to fetch the older part by hand. **WhatsApp exports go in Drive** (“Campaign bot – WhatsApp exports”, one folder per group – the folder name is the group). Exports can also be uploaded on the campaigns website (Backfill → WhatsApp groups → Upload): the file goes straight into the group’s folder (made automatically if it does not exist – the group name is taken from the export’s file name), with a progress bar. The bot reads them from the backfill form (WhatsApp groups) or by itself every hour, saves only messages it does not have yet, and moves the file to “Done” (deleted after 45 days). Big zips are fine: only the chat text and the images needed are read. The same message exported from two phones is recognised by group + minute + text (sender names differ per phone); before adding, the overlap with the saved chat must match, else nothing is added and the user gets a DM.
