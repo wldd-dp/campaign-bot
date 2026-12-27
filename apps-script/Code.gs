@@ -2899,7 +2899,7 @@ var SLACK2 = (function () {
   var STORYPOST = /\b(?:on|as|in|to) (?:a |the |your |ur |insta(?:gram)? |ig )*stor(?:y|ies)\b|\bstor(?:y|ies) (?:also|too|bhi|pe|par)\b|\b(?:1|2|one|two|ig|insta(?:gram)?) stor(?:y|ies)\b|(?:reel|post|static|carousel) ?(?:\+|&|and) ?stor(?:y|ies)\b/i;
   var CHASER = /(any )?updates?\b|is (this|it) (done|live)|live link\??|did this go live|is it live/i;
   var EDIT = /slide \d|slide pe|first slide|aage laao|last slide|caption|tag |hashtags?|approved|gtg|good to go|option \d|works\b|spelling/i;
-  var MOVED = /\breplace\b.*\bwith\b/i;
+  var MOVED = /^(?!.*\b(?:images?|photos?|pics?|pictures?|slides?|videos?|clips?|cop(?:y|ies)|captions?|audio|song|logo|text|words?|lines?|emojis?)\b)[\s\S]*\breplace\b.*\bwith\b/i;      // a page with a page; a new picture or copy is only an edit
   var STATUS = [[/\bdrop (it|this)\b(?!\s+(?:in|into|below|here|on)\b)|lets drop|let's drop|\bcancel(led)?\b(?!.*\?)|not needed|other direction/i, 'Cancelled'], [MOVED, 'Cancelled'],
     [/(?:don.?t|do not) (?:take|post)\b(?!\s+(?:(?:this|it)\s+)?down\b)(?!\s+(?:(?:this|it)\s+)?(?:live\s+)?(?:after|before|till|until|at|as|with|without|in (?:any|a|the))\b)/i, 'Cancelled'],
     [/\bpause\b|\bon hold\b|please hold|pls hold|skip for now/i, 'On hold'], [/client (has )?reject/i, 'Rejected by client']];
@@ -2981,6 +2981,7 @@ var SLACK2 = (function () {
     var home = pageUsers.filter(function (p) { return chanPages[p]; })[0] || '';
     var posters = POSTERS[home];
     var mine = TEAM_BY_PAGE[isFim ? 'freshindianmemes' : home] || [];
+    if (home === 'the.startupjourney') mine = mine.concat(['pradheeksha boopathy', 'namitha']);     // she runs this page; only here: in the other groups Pradheeksha asks for campaigns
     function team(n) { var x = lc(n); return H.isTeam(n, opts) || mine.some(function (t) { return t.indexOf(' ') > 0 ? t === x : t === x.split(' ')[0]; }); }
     function poster(n) { n = lc(n); return posters ? named(posters, n) : team(n) || n === ALSO_POSTS; }
     function bot(n) { return /^(ops assistant|campaign desk|campaign tracker)$/i.test(n); }

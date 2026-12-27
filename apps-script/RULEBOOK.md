@@ -239,7 +239,7 @@ A request in one page’s channel that names another page belongs to the page na
 | theinternet.club | Ayush |
 | sarcastic.ind | Chanda, Yash |
 | reelyflix | Ritik |
-| the.startupjourney | Pratiksha |
+| the.startupjourney | Pradheeksha (Namitha makes the content). Only on this page; everywhere else Pradheeksha is a requester |
 
 **Using the page team when no page is named** (mostly shared WhatsApp groups like Rahul DP Campaign):
 
