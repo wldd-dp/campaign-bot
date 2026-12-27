@@ -666,15 +666,17 @@ function dailyReport() { return guard('dailyReport', dailyReport_); }
 function dailyReport_() {
   const today = Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy');
   const sh = book_().getSheetByName('Daily check');
-  const rows = sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().map(r => r.map(x => String(x).replace(/^'/, '').trim())) : [];
+  // as shown in the sheet: Google turns "27-12-2026 23:30" into a real date, which reads as "Sun Dec 27 2026…" (28 Dec: the report said "No Claude check" although 5 were done)
+  const rows = sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 5).getDisplayValues().map(r => r.map(x => String(x).replace(/^'/, '').trim())) : [];
   const mine = rows.filter(r => r[1].slice(0, 10) === today);
   const done = mine.filter(r => /^done/i.test(r[2])).pop();
-  const last = mine.pop();
+  const last = mine[mine.length - 1];      // not pop(): that took the last check of the day out of the report
   const lastDone = rows.filter(r => /^done/i.test(r[2])).pop();
   const dones = mine.filter(r => /^done/i.test(r[2]));
   let text;
   if (done) {
-    text = ':white_check_mark: *Claude checks today: ' + dones.length + '*\n' + dones.map(d => '*' + (d[1].slice(11) || d[1]) + '* (covered ' + d[0] + ')\n' + d[3].slice(0, 5000) +
+    const portal = dones.filter(d => /^PORTAL/i.test(d[0])).length;
+    text = ':white_check_mark: *Checks today: ' + (dones.length - portal) + ' Claude, ' + portal + ' portal*\n' + dones.map(d => '*' + (d[1].slice(11) || d[1]) + '* (covered ' + d[0] + ')\n' + d[3].slice(0, 5000) +
       (d[4] && !/^(none|-|nothing)\.?$/i.test(d[4]) ? '\n*Still pending:* ' + d[4].slice(0, 6000) : '')).join('\n\n');
   } else if (last) {
     text = ':x: *Daily check ran but did not finish* today' + (last[1].slice(11) ? ' (at ' + last[1].slice(11) + ')' : '') + '.\n' + (last[3] || '') + (last[4] ? '\n' + last[4] : '') +
@@ -2475,7 +2477,7 @@ var DASH = (function () {
     var sh = sheet(), last = sh.getLastRow();
     var data = last > 1 ? sh.getRange(2, 1, last - 1, 19).getValues() : [];
     var keys = {}, tss = {};
-    data.forEach(function (r) { var k = keyOf(r); if (k) keys[k] = 1; var t = tsOf(r[16]); if (t) tss[t + '|' + r[2]] = 1; });
+    data.forEach(function (r) { var k = keyOf(r); if (k) keys[k] = 1; var t = tsOf(r[16]); if (t) { tss[t + '|' + r[2]] = 1; tss[t] = 1; } });
     var stale = data.filter(function (r) { return String(r[14]) === 'To check' && now - epochOf(r[0] || r[1]) > 86400; });
     var smart = book_().getSheetByName(SMART_TAB);
     var srows = smart && smart.getLastRow() > 1 ? smart.getRange(2, 1, smart.getLastRow() - 1, SMART_HEADERS.length).getValues() : [];
@@ -2485,7 +2487,7 @@ var DASH = (function () {
       var c = SMART.igCode(String(r[5] || ''));
       if (c && keys[c.code]) return false;
       var t = tsOf(r[10]);
-      if (!c && t && tss[t + '|' + r[2]]) return false;
+      if (!c && t && (tss[t + '|' + r[2]] || (/page not mentioned/i.test(String(r[2])) && tss[t]))) return false;   // the page was found later
       return !c && !t ? false : true;       // WhatsApp rows with no link are matched by page + time inside sync
     });
     var lines = [];

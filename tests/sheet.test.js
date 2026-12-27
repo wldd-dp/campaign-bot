@@ -68,6 +68,14 @@ const N0 = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   L.X.markSmartDirty(); const a = due(); at = T0 + 12 * 60000; L.X.markSmartDirty(); const b = due(); at = T0 + 20 * 60000; L.X.markSmartDirty(true); const c = due(); Date.now = now;
   ok('tracker: 30 minutes after a new message, not pushed back by the next one; 1 minute after a chat was read', String(a) === '30' && String(b) === '30' && String(c) === '21', [a, b, c]); }
 
+// the nightly report finds today's checks although Google made real dates of the times, and a brief whose page was found later is not called missing
+{ const t = empty(), f = require('./fake-google.js'), L0 = load(empty()), now = new Date(), day = L0.g.Utilities.formatDate(now, '', 'dd-MM-yyyy'), link = 'https://x.slack.com/archives/C0TEST0001/p1798200000000100';
+  t['Daily check'] = [['Date covered', 'Checked on', 'Status', 'What was done', 'Still pending'], ['a to b', now, 'Done', 'Tracker: 3 right, 2 fixed', 'None'], ['PORTAL a to b', now, 'Done', '10 cards read', 'None']];
+  const row = Array(21).fill(''); row[0] = day + '\n1:51 PM'; row[2] = 'sarcaxmind'; row[9] = 'Pending'; row[14] = 'Claude checked'; row[16] = link; t.Requests.push(row);
+  const d = Array(21).fill(''); d[0] = day + '\n1:51 PM'; d[2] = 'FIM channel – page not mentioned'; d[8] = 'Pending'; d[10] = link; t['Smart requests'] = [Array(21).fill('h'), d];
+  const L = f(t); L.X.dailyReport_(); const m = decodeURIComponent(L.slack.join(' ')).replace(/\+/g, ' ');
+  ok('nightly report: the checks of today are in it', /Checks today: 1 Claude, 1 portal/.test(m) && /10 cards read/.test(m) && /3 right, 2 fixed/.test(m) && !/No Claude check/.test(m), m); ok('nightly report: nothing is called missing', /Every tracked request/.test(m), m); }
+
 // 6. new code is used only when its tests passed
 { const run = (runs, minutes) => { const saved = [], L = load(empty(), { props: { CODE_SHA: 'old' }, fetch: (u, q) => { const j = (x) => [200, JSON.stringify(x)], c = { sha: 'abcdef1234567', commit: { message: 'x', committer: { date: new Date(Date.now() - minutes * 60000).toISOString() } } };
       if (/check-runs/.test(u)) return runs ? j({ check_runs: runs }) : [403, 'no']; if (/\/commits\?/.test(u)) return j([c]); if (/\/commits\//.test(u)) return j(c); if (/\/contents\//.test(u)) return [200, 'const CONFIG = { new }\nfunction updateFromGitHub_() {}'];

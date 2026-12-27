@@ -15,7 +15,7 @@ module.exports = function load(tabs, o = {}) {
     getDataRange() { return this.getRange(1, 1, this.getLastRow(), this.getLastColumn()); },
     getRange: (r, c, h, w) => { const g = {
       getValues: () => Array.from({ length: h || 1 }, (_, i) => Array.from({ length: w || 1 }, (_, k) => { const v = ((tabs[n] || [])[r - 1 + i] || [])[c - 1 + k]; return v === undefined ? '' : v; })),
-      getDisplayValues() { return g.getValues().map((x) => x.map(String)); }, getValue: () => g.getValues()[0][0], getDisplayValue: () => String(g.getValues()[0][0]),
+      getDisplayValues() { return g.getValues().map((x) => x.map((y) => (y instanceof Date ? formatDate(y, '', 'dd-MM-yyyy HH:mm') : String(y)))); }, getValue: () => g.getValues()[0][0], getDisplayValue: () => String(g.getValues()[0][0]),
       setValues(v) { const t = (tabs[n] = tabs[n] || []); v.forEach((row, i) => { const x = (t[r - 1 + i] = t[r - 1 + i] || []); row.forEach((y, k) => { x[c - 1 + k] = unq(y); }); }); return g; }, setValue: (v) => g.setValues([[v]]) };
       ['setNumberFormat', 'setFontWeight', 'setWrap', 'clearContent', 'setBackground', 'setNote', 'sort'].forEach((k) => { g[k] = () => g; }); return g; },
   });
@@ -38,7 +38,7 @@ module.exports = function load(tabs, o = {}) {
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
     ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFileById: (n) => files.filter((f) => f.getName() === n).pop(), getFoldersByName: () => it([folder]) } };
   vm.createContext(g);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={markSmartDirty,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={markSmartDirty,dailyReport_,DASH,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
   const post = (body) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ secret: 's3cret', ...body }) } }).getContent());
   return { g, X: g.X, tabs, props, slack, files, fetched, post };
 };
