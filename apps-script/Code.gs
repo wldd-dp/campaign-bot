@@ -91,7 +91,7 @@ const ALERT_USER = 'U0BARFAHDL5';
 // Still working, only when the user starts it: a backfill (website or Slack) and one Smart tracker run (DM the bot "tracker").
 // The hourly look for new code also stays, or the bot could never be started again.
 // To start again: set to false. Messages sent during the pause come in with a backfill.
-const PRODUCTION_PAUSED = true;
+const PRODUCTION_PAUSED = false;                 // switched on again by the user, 27 Dec 2026 ("let's do everything … final system")
 // FLOW (user, 24 Dec): Smart tracker drafts every 10 minutes → portal check → Claude check (11 AM, 3, 7 and 11 PM) → dashboard.
 // The bot never writes a draft on the dashboard; only Claude's check does. Gemini is on hold.
 const DRAFTS_TO_DASHBOARD = false;
