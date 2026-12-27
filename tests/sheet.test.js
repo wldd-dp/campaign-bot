@@ -1,0 +1,59 @@
+// Tests of apps-script/Code.gs with made-up data.
+const load = require('./fake-google.js');
+let bad = 0; const ok = (n, c, x) => { console.log((c ? 'ok    ' : 'FAIL  ') + n + (c || x === undefined ? '' : ' → ' + JSON.stringify(x))); if (!c) bad++; };
+const LOG = ['Key', 'Date & time (IST)', 'Channel', 'Page', 'From', 'Text', 'Instagram links', 'Other links', 'Files', 'Thread', 'Is reply', 'Event', 'Slack link', 'Logged at', 'Review'];
+const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h')], 'IG cache': [['Code']] });
+
+// 1. words
+{ const { X } = load(empty());
+  ok('the bot is switched on', X.PRODUCTION_PAUSED === false);
+  ok('no key is written in the file', ['SHARED_SECRET', 'SLACK_BOT_TOKEN', 'SCRAPE_KEY', 'GEMINI_KEY', 'NVIDIA_KEY', 'GITHUB_TOKEN'].every((k) => new RegExp(k + ": 'PASTE_").test(require('fs').readFileSync(__dirname + '/../apps-script/Code.gs', 'utf8'))));
+  ok('"ok done thanks" is chatter', X.reviewFlag('ok done thanks', false) === 'Skip'); ok('a real message is not', X.reviewFlag('please take this live today', false) === 'Yes');
+  ok('names: no link, no lone "brief"', X.cleanName('Lemon Soap https://x.co/a') === 'Lemon Soap' && X.cleanName('brief') === 'Not named');
+  ok('asking for comments only is not a request', X.repostOnly('please comment on this') === true && X.repostOnly('please post this story') === false);
+  ok('P95', X.p95_([...Array(100)].map((_, i) => i + 1)) === 95 && X.p95_([]) === 0 && X.p95_([7]) === 7); }
+
+// 2. tracker: made-up Slack messages
+{ const t = empty(), C = 'C0TEST0001', base = 1798200000, day = 86400; const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', code = (x) => { let n = (BigInt(x) * 1000n - 1314220021721n) << 23n, s = ''; while (n > 0n) { s = A[Number(n % 64n)] + s; n /= 64n; } return s; };   // an Instagram code holds its post time
+  const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+  const add = (k, who, text, file, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100', l = (text.match(/https:\/\/www\.instagram\.com\/\S+/) || [''])[0]; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, l, '', file || '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+  add(0, 'Person One', '@Someone please take this live, Zebra Pens campaign', 'zebra.mp4'); const Z = code(base + 3900); t['IG cache'].push([Z, 'Reel', D(3900), 'theindianmemes', D(3900), String(base + 3900), '', '', '', 'Zebra Pens never run dry', '1']); add(4000, L.X.SLACK2.POSTERS.theindianmemes[0], 'https://www.instagram.com/p/' + Z + '/', '', 0);
+  add(9000, 'Person Three', '@Someone please take this live, Lemon Soap campaign', 'soap.mp4');
+  add(20000, 'Person Four', 'ok thanks');
+  const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); const rows = t['Smart requests'].slice(1); if (process.env.SHOW) console.log(rows); const s = (x) => rows.filter((y) => y.join(' ').includes(x));
+  ok('request + link in its thread = one Live row', s('Person One').length === 1 && s('Person One')[0][5].includes(Z) && s('Person One')[0][8] === 'Live', rows);
+  ok('request without a link stays Pending', s('Person Three').length === 1 && s('Person Three')[0][8] === 'Pending' && !s('Person Three')[0][5], rows);
+  ok('chatter makes no row', rows.length === 2, rows.length); }
+
+// 3. questions on the website
+{ const H = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], t = empty();
+  const row = (time, page, note) => { const x = Array(21).fill(''); x[0] = time; x[2] = page; x[19] = note; return x; };
+  t.Requests.push(row('23-10-2026\n1:39 PM', 'theindianmemes', 'Old note')); t.Doubts = [H, ['D1', '', 'theindianmemes', 'Zebra', 'theindianmemes 23-10-2026 1:39 PM', 'Request', 'Still open?', 'Yes\nNo', 'Sent', '', '', '']];
+  const L = load(t); ok('the question is on the list', L.post({ action: 'doubts' }).doubts.length === 1);
+  const a = L.post({ action: 'doubtWeb', id: 'D1', choice: 0, text: 'only a note' }); ok('a note without an option is not saved', !a.ok && t.Doubts[1][8] === 'Sent' && !t.Doubts[1][10] && t.Requests[1][19] === 'Old note', a);
+  const b = L.post({ action: 'doubtWeb', id: 'D1', choice: 1, text: 'client is thinking' }); ok('with an option it is, and the note goes to the row', b.ok && /Yes/.test(t.Doubts[1][10]) && /^Old note/.test(t.Requests[1][19]) && /client is thinking/.test(t.Requests[1][19]), [b, t.Doubts[1], t.Requests[1][19]]); }
+
+// 4. web entry, logs
+{ const L = load(empty()); ok('wrong secret is refused', JSON.parse(L.g.doPost({ postData: { contents: '{"secret":"x","action":"jobs"}' } }).getContent()).ok === false);
+  L.post({ action: 'log', rid: 'ab12cd34', row: { level: 'info', part: 'website', event: 'load', ms: 1400, details: 'first paint 300, questions 2500, phone' } }); L.post({ action: 'log', rid: 'ab12cd35', row: { level: 'info', part: 'website', event: 'load', ms: 2900, details: '=IMPORTXML(1)' } });
+  const r = L.post({ action: 'nonsense', rid: 'ab12cd36' }), g = L.tabs.Logs; ok('visits and errors are in the Logs tab with their ID', !r.ok && g.length === 4 && g[1][4] === 'ab12cd34' && g[3][1] === 'error' && g[3][4] === 'ab12cd36', g);
+  ok('speed line of the nightly message', /2 visits, 95 of 100 were ready within 2\.9 s \(questions 2\.5 s\)\. 1 error/.test(L.X.speedText_()), L.X.speedText_());
+  for (let i = 0; i < 5010; i++) g.push([new Date(), 'info', 'website', 'load', '', 1, '']); const cut = L.X.trimLogs_(); ok('old log rows are removed', cut === 5013 - 5000 && g.length === 5001, [cut, g.length]); }
+
+// 5. backup
+{ const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', good = (u) => (/export\?format=xlsx/.test(u) ? [200, '', xlsx, 90000] : null);
+  const L = load(empty(), { fetch: good, files: ['Dashboard 2020-01-01.xlsx', 'something else.xlsx'] }), a = L.X.dailyBackup_(), left = () => L.files.filter((f) => !f.trashed).map((f) => f.getName());
+  ok('both sheets are saved, the one from long ago is removed, other files stay', /Dashboard 88 KB, Bot sheet 88 KB/.test(a) && left().length === 3 && left().includes('something else.xlsx'), [a, left()]);
+  ok('only once a day', L.X.dailyBackup_() === 'done before' && left().length === 3); ok('the nightly message says so', /both sheets saved today/.test(L.X.backupText_()), L.X.backupText_());
+  const M = load(empty(), { fetch: (u) => (/export\?format=xlsx/.test(u) ? [500, 'x', 'text/html', 90000] : null) }); [1, 2, 3, 4].forEach(() => M.X.dailyBackup_());
+  ok('it tries again, and tells the user once after 3 failures', M.slack.length === 1 && /daily%20backup/.test(M.slack[0]) && /everything%20else%20works/.test(M.slack[0]) && M.tabs.Logs.length === 5 && !M.props.BACKUP_DAY, [M.slack, M.tabs.Logs.length]); }
+
+// 6. new code is used only when its tests passed
+{ const run = (runs, minutes) => { const saved = [], L = load(empty(), { props: { CODE_SHA: 'old' }, fetch: (u, q) => { const j = (x) => [200, JSON.stringify(x)], c = { sha: 'abcdef1234567', commit: { message: 'x', committer: { date: new Date(Date.now() - minutes * 60000).toISOString() } } };
+      if (/check-runs/.test(u)) return runs ? j({ check_runs: runs }) : [403, 'no']; if (/\/commits\?/.test(u)) return j([c]); if (/\/commits\//.test(u)) return j(c); if (/\/contents\//.test(u)) return [200, 'const CONFIG = { new }\nfunction updateFromGitHub_() {}'];
+      if (/script\.googleapis/.test(u)) { if (q.method === 'put' && /content$/.test(u)) saved.push(1); return j(/content$/.test(u) ? { files: [{ name: 'Code', type: 'SERVER_JS', source: 'old' }] } : { versionNumber: 5, deployments: [] }); } return null; } }); return [L.X.updateFromGitHub_(false), saved.length, L.slack.length]; };
+  const T = (c, s) => [{ name: 'test', status: s || 'completed', conclusion: c }];
+  let x = run(T('success'), 1); ok('tests passed: used at once', x[1] === 1, x); x = run(T('failure'), 60); ok('tests failed: not used, user told', x[1] === 0 && x[2] === 1, x);
+  x = run(T(null, 'in_progress'), 1); ok('tests running: waits', x[1] === 0 && /still running/.test(x[0]), x); x = run([], 30); ok('no tests known, 30 minutes old: used', x[1] === 1, x); x = run(null, 3); ok('GitHub does not say, 3 minutes old: waits', x[1] === 0, x); }
+
+console.log(bad ? bad + ' FAILED' : 'all passed'); process.exit(bad ? 1 : 0);

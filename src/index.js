@@ -10,7 +10,7 @@ export default {
     const url = new URL(request.url);
     // The campaigns website's "Bot" panel (user, 23 Dec 2026): status + start backfills. Open to anyone with the site –
     // Slack pages log by themselves, and WhatsApp needs the export in the Drive folder anyway. Only these actions are allowed.
-    if (url.pathname === "/control") return handleControl(request, env, ctx);
+    if (url.pathname === "/control") return control(request, env, ctx);
     if (request.method === "GET") {
       return new Response("Campaign Tracker is running.", { status: 200 });
     }
@@ -39,10 +39,55 @@ export default {
 
 // ---------- website "Bot" panel ----------
 const SITE_ORIGINS = /^https:\/\/([a-z0-9-]+\.)?dpmemecampaigns\.pages\.dev$/;
-async function handleControl(request, env, ctx) {
-  const origin = request.headers.get("origin") || "";
-  const cors = { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpmemecampaigns.pages.dev",
-    "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "content-type": "application/json" };
+const corsOf = (request) => { const origin = request.headers.get("origin") || ""; return { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpmemecampaigns.pages.dev",
+  "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "content-type": "application/json" }; };
+
+// One line per event, always the same form, so it can be searched in Cloudflare → Workers → campaign-bot → Logs (user, 27 Dec 2026).
+// id = the number of one website visit; the same number is in the website's report and in the sheet's "Logs" tab.
+const log = (level, event, o) => console[level === "error" ? "error" : "log"](JSON.stringify({ t: new Date().toISOString(), level, part: "bot", event, ...o }));
+
+// Everything the website asks goes through here: limit per visitor, a pause when the sheet is down, one log line.
+// Limits per minute and per address (an office shares one address, so they are wide): reading 240, saving 30, starting a backfill 6.
+const HEAVY = ["pages", "whatsapp", "tracker"], LIGHT = ["waUploadProgress", "perf"];
+let sheetBad = 0, sheetOff = 0;
+async function control(request, env, ctx) {
+  if (request.method === "OPTIONS") return handleControl(request, env, ctx);
+  const t0 = Date.now(), url = new URL(request.url), cors = corsOf(request), answer = (o, st) => new Response(JSON.stringify(o), { status: st, headers: cors });
+  let body = "", b = {};
+  if (request.method === "POST") { body = (await request.text()).slice(0, 5000); try { b = JSON.parse(body || "{}") || {}; } catch (e) { return answer({ ok: false, error: "bad request" }, 400); } }
+  const kind = request.method === "POST" ? String(b.kind || "").slice(0, 30) : url.searchParams.get("jobs") ? "jobs" : url.searchParams.get("doubts") ? "doubts" : "lists";
+  const rid = (/^[a-f0-9]{8}$/.exec(String(b.rid || url.searchParams.get("rid") || "")) || [])[0] || crypto.randomUUID().slice(0, 8);
+  const who = request.headers.get("cf-connecting-ip") || "unknown", lim = HEAVY.includes(kind) ? env.LIMIT_HEAVY : request.method === "POST" && !LIGHT.includes(kind) ? env.LIMIT_SAVE : env.LIMIT_READ;
+  if (lim) { let ok = true; try { ok = (await lim.limit({ key: who })).success; } catch (e) {} if (!ok) { log("warn", "too many requests", { id: rid, kind }); return answer({ ok: false, error: "Too many tries. Please wait a minute." }, 429); } }
+  if (kind === "perf") { ctx.waitUntil(sendToSheet(withId(env, rid), { action: "log", row: perfRow(b) })); return answer({ ok: true }, 200); }
+  // reading only: after 3 failures in a row the sheet gets 30 seconds of rest and the website an answer at once. Slack logging never stops.
+  if (request.method === "GET" && Date.now() < sheetOff) return answer({ ok: false, error: "The sheet is not answering right now. Please try again in a minute." }, 503);
+  const res = await handleControl(request.method === "POST" ? new Request(request.url, { method: "POST", headers: request.headers, body }) : request, withId(env, rid), ctx, url.searchParams.get("fresh") === "1");
+  const j = await res.clone().json().catch(() => ({})), ms = Date.now() - t0;
+  if (request.method === "GET") { if (j.ok) sheetBad = 0; else if (++sheetBad >= 3) { sheetBad = 0; sheetOff = Date.now() + 30000; } }
+  log(j.ok ? (ms > 10000 ? "warn" : "info") : "error", kind, { id: rid, ms, ok: !!j.ok, ...(j.ok ? {} : { error: String(j.error || "").slice(0, 200) }) });
+  return res;
+}
+const withId = (env, rid) => Object.create(env, { RID: { value: rid } });
+// only numbers from the website go on (and one short error text)
+function perfRow(b) {
+  const n = (v, max) => Math.min(Math.max(Math.round(Number(v) || 0), 0), max || 600000);
+  return { level: n(b.errs) ? "error" : "info", part: "website", event: "load", ms: n(b.ready), details: ["first paint " + n(b.paint), "sheet " + n(b.sheet), "questions " + n(b.questions), "jump " + Math.min(Math.max(Number(b.shift) || 0, 0), 99).toFixed(3),
+    n(b.phone) ? "phone" : "computer", n(b.copy) ? "saved copy" : "first visit", "errors " + n(b.errs, 999), "bot failures " + n(b.botFails, 999)].join(", ") + (b.err ? ", " + String(b.err).replace(/[\r\n]+/g, " ").slice(0, 160) : "") };
+}
+// The open questions are kept in memory for a minute (up to 5 minutes while a new list is on its way), because the sheet needs 2 to 4 seconds.
+// Somebody who has just answered asks with fresh=1 and always gets the newest list.
+let doubtsMem = null;
+async function doubtsList(env, ctx, fresh) {
+  const load = async () => { const r = await sendToSheet(env, { action: "doubts" }); if (r && r.ok) doubtsMem = { at: Date.now(), r }; return r; };
+  const age = doubtsMem ? Date.now() - doubtsMem.at : Infinity;
+  if (fresh || age > 300000) return load();
+  if (age > 60000) ctx.waitUntil(load());
+  return doubtsMem.r;
+}
+
+async function handleControl(request, env, ctx, fresh) {
+  const cors = corsOf(request);
   const send = (o, st) => new Response(JSON.stringify(o), { status: st || 200, headers: cors });
   if (request.method === "OPTIONS") return new Response("", { headers: cors });
   try {
@@ -51,8 +96,8 @@ async function handleControl(request, env, ctx) {
       return send({ ok: !!(r && r.ok), jobs: (r && r.jobs) || [] });
     }
     if (request.method === "GET" && new URL(request.url).searchParams.get("doubts")) {   // the questions under All campaigns ("To check")
-      const r = await sendToSheet(env, { action: "doubts" });
-      return send({ ok: !!(r && r.ok), doubts: (r && r.doubts) || [], names: !!(r && r.names) });
+      const r = await doubtsList(env, ctx, fresh);
+      return send({ ok: !!(r && r.ok), error: (r && r.error) || undefined, doubts: (r && r.doubts) || [], names: !!(r && r.names) });
     }
     if (request.method === "GET") {
       const list = await botPages(env);
@@ -83,7 +128,9 @@ async function handleControl(request, env, ctx) {
       return send(r && r.ok ? { ok: true, waits: r.waits || "" } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     if (b.kind === "doubtAnswer") {
+      doubtsMem = null;
       const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
+      doubtsMem = null;
       return send(r && r.ok ? { ok: true, answers: r.answers || [], open: !!r.open } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     // a campaign name typed into a "Not named" cell of the All campaigns table → straight into the dashboard row
@@ -720,18 +767,21 @@ async function slackApi(env, method, params) {
 }
 
 // ---------- helpers ----------
+// The sheet gets 85 seconds at most (a question from the website 24), so nothing waits for ever.
 async function sendToSheet(env, payload) {
+  const t0 = Date.now(), wait = ["jobs", "doubts", "status", "waGroups"].includes(payload.action) ? 24000 : 85000;
+  const bad = (error) => { log("error", "sheet", { id: env.RID, action: payload.action, ms: Date.now() - t0, error: String(error).slice(0, 200) }); return { ok: false, error: String(error) }; };
   try {
     const r = await fetch(env.APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...payload, secret: env.SHARED_SECRET }),
-      redirect: "follow",
+      body: JSON.stringify({ ...payload, rid: env.RID, secret: env.SHARED_SECRET }),
+      redirect: "follow", signal: AbortSignal.timeout(wait),
     });
     const t = await r.text();
-    try { return JSON.parse(t); } catch { return { ok: false, error: t.slice(0, 200) }; }
+    try { return JSON.parse(t); } catch { return bad(t.slice(0, 200)); }
   } catch (e) {
-    return { ok: false, error: String(e) };
+    return bad(e && e.name === "TimeoutError" ? "the sheet did not answer in " + wait / 1000 + " seconds" : e);
   }
 }
 

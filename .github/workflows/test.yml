@@ -1,0 +1,57 @@
+# Runs on every push: the tests in tests/ (made-up data only – this repo is public).
+# Push to main and a test fails → the push is undone by itself (auto rollback); Cloudflare then puts the old bot back online.
+# The Google Sheet script looks at the result of "test" before it takes new code.
+name: tests
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cp apps-script/Code.gs /tmp/code.js && node --check /tmp/code.js
+      - run: node tests/sheet.test.js
+      - run: node tests/worker.test.mjs
+      - name: The bot can be built for Cloudflare
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/out
+  undo:
+    needs: test
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'Undo ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 100 }
+      - name: Go back to the last working version
+        env: { BEFORE: "${{ github.event.before }}", BAD: "${{ github.sha }}" }
+        run: |
+          [ "$(git rev-parse HEAD)" = "$BAD" ] || { echo "There is a newer push already; that one is tested on its own."; exit 0; }
+          git cat-file -e "$BEFORE^{commit}" || { echo "Version before this push not found; nothing undone."; exit 1; }
+          git rm -rq --ignore-unmatch . && git checkout -q "$BEFORE" -- . 
+          # GitHub does not let this job change the workflow files, so those stay as they are
+          git checkout -q "$BAD" -- .github 2>/dev/null || true
+          git config user.name "auto rollback"; git config user.email "noreply@github.com"
+          git diff --cached --quiet && { echo "Nothing to undo."; exit 0; }
+          git commit -qm "Undo ${BAD:0:7}: its tests failed, back to ${BEFORE:0:7}"
+          git push origin HEAD:main
+  live:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: The bot answers after the new version is online
+        run: |
+          sleep 90
+          for i in 1 2 3 4 5; do curl -sf -m 20 https://campaign-bot.ritiksahu-dbb.workers.dev/ | grep -q "is running" && { echo "online"; exit 0; }; sleep 20; done
+          echo "the bot does not answer"; exit 1

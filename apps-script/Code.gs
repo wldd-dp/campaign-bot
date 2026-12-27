@@ -79,8 +79,96 @@ function reviewFlag(text, hasLink) {
 }
 
 // ---------------- web entry ----------------
+let REQ = null;                                  // what the web request being handled is: { action, id }
 function doPost(e) {
-  try { return doPost_(e); } catch (err) { alertUser('doPost', err); return out({ ok: false, error: String(err) }); }
+  const t0 = Date.now();
+  let o;
+  try { o = doPost_(e); } catch (err) { alertUser('doPost', err); o = out({ ok: false, error: String(err) }); }
+  try {                                           // errors and slow answers go to the "Logs" tab, with the ID of the website visit
+    const ms = Date.now() - t0;
+    if (REQ && REQ.action !== 'log') {
+      const t = o.getContent().slice(0, 400), bad = /^\{"ok":false/.test(t);
+      if (bad || ms > 10000) logRow_(bad ? 'error' : 'slow', 'sheet', REQ.action, REQ.id, ms, bad ? t : '');
+    }
+  } catch (err) { Logger.log('log: ' + err); }
+  return o;
+}
+
+// ---------------- Logs tab (user, 27 Dec 2026) ----------------
+// One row per error, per slow answer and per website visit (how fast it was). ID = one website visit; Cloudflare's logs show the same ID.
+const LOGS_TAB = 'Logs', LOG_KEEP = 5000;
+function logRow_(level, part, event, id, ms, details) {
+  try {
+    const ss = book_();
+    let sh = ss.getSheetByName(LOGS_TAB);
+    if (!sh) { sh = ss.insertSheet(LOGS_TAB); sh.getRange(1, 1, 1, 7).setValues([['Time (IST)', 'Level', 'Part', 'Event', 'ID', 'Took (ms)', 'Details']]); sh.setFrozenRows(1); }
+    const clean = (x, n) => String(x == null ? '' : x).replace(/^[=+\-@]/, "'$&").slice(0, n);
+    sh.appendRow([new Date(), clean(level, 10), clean(part, 20), clean(event, 40), id ? "'" + clean(id, 12) : '', Number(ms) || '', clean(details, 400)]);
+  } catch (e) { Logger.log('log row: ' + e); }
+}
+function trimLogs_() {
+  const sh = book_().getSheetByName(LOGS_TAB), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n > LOG_KEEP) sh.deleteRows(2, n - LOG_KEEP);
+  return Math.max(n - LOG_KEEP, 0);
+}
+// P95 = 95 of 100 visits were at least this fast.
+function p95_(a) { a = a.filter(x => x > 0).sort((x, y) => x - y); return a.length ? a[Math.ceil(a.length * 0.95) - 1] : 0; }
+function speedText_() {
+  const sh = book_().getSheetByName(LOGS_TAB), n = sh ? Math.min(sh.getLastRow() - 1, LOG_KEEP) : 0;
+  if (n < 1) return '';
+  const day = Date.now() - 24 * 3600 * 1000, sec = ms => (ms / 1000).toFixed(1) + ' s';
+  const rows = sh.getRange(sh.getLastRow() - n + 1, 1, n, 7).getValues().filter(r => r[0] instanceof Date && r[0].getTime() > day);
+  const web = rows.filter(r => r[2] === 'website'), q = web.map(r => Number((/questions (\d+)/.exec(String(r[6])) || [])[1] || 0)).filter(x => x > 0);
+  const bad = rows.filter(r => r[1] === 'error').length;
+  return ':bar_chart: *Website, last 24 hours:* ' + (web.length ? web.length + ' visit' + (web.length > 1 ? 's' : '') + ', 95 of 100 were ready within ' + sec(p95_(web.map(r => Number(r[5]) || 0))) +
+    (q.length ? ' (questions ' + sec(p95_(q)) + ')' : '') : 'no visits') + '. ' + (bad ? bad + ' error' + (bad > 1 ? 's' : '') + ' (tab "' + LOGS_TAB + '").' : 'No errors.');
+}
+
+// ---------------- daily backup (user, 27 Dec 2026) ----------------
+// Once a day both sheets are saved as Excel files in the Drive folder "Campaign bot backups". 30 days are kept. The user hears about it only when it fails.
+const BACKUP = { FOLDER: 'Campaign bot backups', DAYS: 30 };
+function backupFolder_() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('BACKUP_FOLDER');
+  if (id) try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {}
+  const f = DriveApp.createFolder(BACKUP.FOLDER);
+  p.setProperty('BACKUP_FOLDER', f.getId());
+  return f;
+}
+function dailyBackup_() {
+  const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+  if (p.getProperty('BACKUP_DAY') === today) return 'done before';
+  p.setProperty('BACKUP_DAY', today);             // set first, so two runs at the same time never save twice
+  try {
+    const folder = backupFolder_(), t0 = Date.now(), done = [];
+    [['Dashboard', CONFIG.DASH_ID], ['Bot sheet', book_().getId()]].forEach(([name, id]) => {
+      const r = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + id + '/export?format=xlsx', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+      const b = r.getBlob(), size = r.getResponseCode() === 200 ? b.getBytes().length : 0;
+      if (size < 5000 || !/spreadsheetml/.test(String(b.getContentType()))) throw new Error(name + ' could not be saved (Google answered ' + r.getResponseCode() + ')');
+      const file = name + ' ' + today + '.xlsx', old = folder.getFilesByName(file);
+      folder.createFile(b.setName(file));
+      while (old.hasNext()) old.next().setTrashed(true);
+      done.push(name + ' ' + Math.round(size / 1024) + ' KB');
+    });
+    const limit = Utilities.formatDate(new Date(Date.now() - BACKUP.DAYS * 86400000), CONFIG.TZ, 'yyyy-MM-dd'), it = folder.getFiles(), away = [];
+    while (it.hasNext()) { const f = it.next(), m = /^(?:Dashboard|Bot sheet) (\d{4}-\d\d-\d\d)\.xlsx$/.exec(f.getName()); if (m && m[1] < limit) away.push(f); }
+    away.forEach(f => f.setTrashed(true));
+    p.setProperty('BACKUP_LAST', Utilities.formatDate(new Date(), CONFIG.TZ, 'd MMM, h:mm a') + '|' + today);
+    p.deleteProperty('BACKUP_TRY');
+    logRow_('info', 'sheet', 'backup', '', Date.now() - t0, done.join(', '));
+    return done.join(', ');
+  } catch (e) {
+    const n = String(p.getProperty('BACKUP_TRY') || '').split('|'), c = n[0] === today ? Number(n[1]) + 1 : 1;
+    p.setProperty('BACKUP_TRY', today + '|' + c);
+    p.deleteProperty('BACKUP_DAY');               // the next hourly run tries again
+    logRow_('error', 'sheet', 'backup', '', '', String(e && e.message || e));
+    if (c === 3) alertUser('daily backup', e);    // told once a day, after the third try
+    return 'failed: ' + e;
+  }
+}
+function backupText_() {
+  const a = String(PropertiesService.getScriptProperties().getProperty('BACKUP_LAST') || '').split('|');
+  if (!a[1]) return ':warning: *Backup:* none saved yet.';
+  return (a[1] === Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd') ? ':floppy_disk: *Backup:* both sheets saved today (' : ':warning: *Backup:* not saved today, last one (') + a[0] + ').';
 }
 
 // ---------------- error alerts ----------------
@@ -113,10 +201,11 @@ function guard(name, fn) {
 function alertUser(name, err) {
   try {
     const c = CacheService.getScriptCache();
+    if (name !== 'daily backup') logRow_('error', 'sheet', name, REQ && REQ.id, '', String(err && err.message || err));
     if (c.get('ALERT_' + name)) return;
     c.put('ALERT_' + name, '1', 3600);
     slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: Campaign Tracker error in *' + name + '*: ' + String(err && err.message || err).slice(0, 300) +
-      '\nNew Slack messages may not be saved until this is fixed. Send this to Claude.' });
+      (name === 'daily backup' ? '\nToday\'s backup is missing; everything else works. The bot tries again every hour. Send this to Claude.' : '\nNew Slack messages may not be saved until this is fixed. Send this to Claude.') });
   } catch (e) { Logger.log('alert failed: ' + e); }
 }
 
@@ -124,12 +213,14 @@ function doPost_(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
   if (body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
+  REQ = { action: String(body.action || ''), id: String(body.rid || '') };
 
   if (body.action === 'append') {
     if (PRODUCTION_PAUSED) return out({ ok: true, added: 0, paused: true });
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
+  if (body.action === 'log') { const r = body.row || {}; logRow_(r.level, r.part, r.event, body.rid, r.ms, r.details); return out({ ok: true }); }
   if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify, null, body.to));
   if (body.action === 'whatsapp') return out(queueWhatsApp(body));
   if (body.action === 'waPending') {   // range picked in the backfill form; used for the next chat this person uploads
@@ -592,7 +683,9 @@ function dailyReport_() {
   }
   try { const nr = JSON.parse(PropertiesService.getScriptProperties().getProperty('NIGHT_REREAD') || 'null'); if (nr && nr.added) text += '\n:mag: Last night\'s second reading of Slack found ' + nr.added + ' message(s) the bot had missed. They are in the log now.'; } catch (e) {}
   try { text = DASH.report() + '\n\n' + text; } catch (e) { text = ':warning: Dashboard check failed: ' + e + '\n\n' + text; }
-  slack('chat.postMessage', { channel: ALERT_USER, text: text.slice(0, 38000) });
+  let tail = '';
+  try { tail = '\n\n' + [speedText_(), backupText_()].filter(Boolean).join('\n'); } catch (e) { Logger.log('speed text: ' + e); }
+  slack('chat.postMessage', { channel: ALERT_USER, text: text.slice(0, 37000) + tail });
 }
 
 // ---------------- Pages tab: one list of pages for Slack, WhatsApp and the portal ----------------
@@ -4373,6 +4466,17 @@ function updateFromGitHub() {
   try { guard('hourlyJobs', hourlyJobs_); } catch (e) {}
   return guard('updateFromGitHub', () => updateFromGitHub_(false));
 }
+// Tests on GitHub (.github/workflows/test.yml): new code is used only after they passed. When GitHub says nothing about them
+// (e.g. right after an automatic undo), the code must be 10 minutes old – by then a failed push has been undone.
+function testsOf_(gh, branch) {
+  let runs = [], age = 99;
+  try { age = (Date.now() - new Date(gh('/commits/' + branch).commit.committer.date).getTime()) / 60000; } catch (e) { Logger.log('commit age: ' + e); }
+  try { runs = (gh('/commits/' + branch + '/check-runs').check_runs || []).filter(r => r.name === 'test'); } catch (e) { Logger.log('check runs: ' + e); }
+  const r = runs[0];
+  if (r && r.status === 'completed') return { state: /^(success|skipped|neutral)$/.test(r.conclusion) ? 'ok' : 'failed' };
+  if (age < 10) return { state: 'wait', min: r ? 2 : Math.ceil(10 - age) };
+  return { state: 'ok' };
+}
 function updateFromGitHub_(force) {
   const p = PropertiesService.getScriptProperties();
   const token = CONFIG.GITHUB_TOKEN;
@@ -4386,6 +4490,12 @@ function updateFromGitHub_(force) {
   const last = gh('/commits?sha=' + UPDATE.BRANCH + '&path=' + encodeURIComponent(UPDATE.PATH) + '&per_page=1')[0];
   if (!last) return 'No commits found';
   if (!force && p.getProperty('CODE_SHA') === last.sha) return 'Already up to date (' + last.sha.slice(0, 7) + ')';
+  const t = testsOf_(gh, UPDATE.BRANCH);
+  if (t.state === 'failed') {
+    if (p.getProperty('SKIPPED_SHA') !== last.sha) { p.setProperty('SKIPPED_SHA', last.sha); try { slack('chat.postMessage', { channel: ALERT_USER, text: ':no_entry: *New code was not used* (' + last.sha.slice(0, 7) + '): its automatic tests failed. The bot keeps running on the old code. Send this to Claude.' }); } catch (e) {} }
+    return 'Not updated: the tests of ' + last.sha.slice(0, 7) + ' failed';
+  }
+  if (t.state === 'wait') return 'Not updated yet: the tests of the new code are still running. Try again in ' + t.min + ' min.';
   const code = gh('/contents/' + UPDATE.PATH + '?ref=' + last.sha, true);
   if (!/const CONFIG = \{/.test(code) || !/function updateFromGitHub_/.test(code)) throw new Error('GitHub file does not look like this script; not updating');
 
@@ -4464,6 +4574,7 @@ function afterUpdate() {
 function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
+  dailyBackup_();                                 // first thing after midnight
   if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) {}
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
   try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
@@ -7142,6 +7253,7 @@ function dailyHousekeeping_() {
   if (p.getProperty('NIGHT_REREAD_DAY') !== today && nightlyReread_()) p.setProperty('NIGHT_REREAD_DAY', today);   // first hourly run after midnight; busy → next hour
   if (p.getProperty('HOUSEKEEPING_DAY') === today) return;
   p.setProperty('HOUSEKEEPING_DAY', today);
+  try { trimLogs_(); } catch (e) { Logger.log('logs: ' + e); }
   try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
   try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { Logger.log('WA cleanup: ' + e); }
   try {

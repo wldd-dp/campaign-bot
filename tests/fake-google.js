@@ -1,0 +1,42 @@
+// Pretend Google services, so apps-script/Code.gs can run on a normal computer. Everything in this folder is MADE UP – this repo is public.
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const two = (n) => String(n).padStart(2, '0');
+function formatDate(d, z, f) {
+  const x = new Date(new Date(d).getTime() + 19800000), h = x.getUTCHours(), mon = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[x.getUTCMonth()];
+  const v = { yyyy: x.getUTCFullYear(), MMM: mon, MM: two(x.getUTCMonth() + 1), dd: two(x.getUTCDate()), d: x.getUTCDate(), HH: two(h), h: h % 12 || 12, mm: two(x.getUTCMinutes()), ss: two(x.getUTCSeconds()), a: h >= 12 ? 'PM' : 'AM' };
+  return f.replace(/yyyy|MMM|MM|dd|d|HH|h|mm|ss|a/g, (k) => v[k]);
+}
+module.exports = function load(tabs, o = {}) {
+  const props = Object.assign({ SHARED_SECRET: 's3cret', SLACK_BOT_TOKEN: 'x', GITHUB_TOKEN: 'x', FRESH_START: '1' }, o.props), slack = [], files = [], cache = {}, fetched = [];
+  const unq = (v) => (typeof v === 'string' && v[0] === "'" ? v.slice(1) : v);
+  const mk = (n) => ({
+    getName: () => n, getSheetId: () => 1, getLastRow: () => (tabs[n] || []).length, getMaxRows: () => 5000, getLastColumn: () => Math.max(0, ...(tabs[n] || []).map((r) => r.length)),
+    appendRow(r) { (tabs[n] = tabs[n] || []).push(r.map(unq)); }, deleteRows(a, c) { tabs[n].splice(a - 1, c); }, deleteRow(a) { tabs[n].splice(a - 1, 1); }, setFrozenRows() {}, clearContents() { tabs[n] = []; }, setColumnWidth() {}, autoResizeColumns() {},
+    getDataRange() { return this.getRange(1, 1, this.getLastRow(), this.getLastColumn()); },
+    getRange: (r, c, h, w) => { const g = {
+      getValues: () => Array.from({ length: h || 1 }, (_, i) => Array.from({ length: w || 1 }, (_, k) => { const v = ((tabs[n] || [])[r - 1 + i] || [])[c - 1 + k]; return v === undefined ? '' : v; })),
+      getDisplayValues() { return g.getValues().map((x) => x.map(String)); }, getValue: () => g.getValues()[0][0], getDisplayValue: () => String(g.getValues()[0][0]),
+      setValues(v) { const t = (tabs[n] = tabs[n] || []); v.forEach((row, i) => { const x = (t[r - 1 + i] = t[r - 1 + i] || []); row.forEach((y, k) => { x[c - 1 + k] = unq(y); }); }); return g; }, setValue: (v) => g.setValues([[v]]) };
+      ['setNumberFormat', 'setFontWeight', 'setWrap', 'clearContent', 'setBackground', 'setNote', 'sort'].forEach((k) => { g[k] = () => g; }); return g; },
+  });
+  const ss = { getId: () => 'BOTSHEET', getSheetByName: (n) => (tabs[n] ? mk(n) : null), insertSheet: (n) => { tabs[n] = []; return mk(n); }, getSheets: () => Object.keys(tabs).map(mk) };
+  const it = (a) => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
+  const file = (name) => { const f = { getName: () => name, trashed: false, setTrashed(v) { f.trashed = v; } }; files.push(f); return f; };
+  (o.files || []).forEach(file);
+  const folder = { getId: () => 'FOLDER', isTrashed: () => false, getFiles: () => it(files.filter((f) => !f.trashed)), getFilesByName: (n) => it(files.filter((f) => !f.trashed && f.getName() === n)), createFile: (b) => file(b.name) };
+  const trigger = () => { const t = { create() {} }; return new Proxy(t, { get: (x, k) => (k === 'create' ? x.create : () => trigger()) }); };
+  const answer = (code, text, type, size) => ({ getResponseCode: () => code, getContentText: () => text, getHeaders: () => ({}), getAllHeaders: () => ({}), getBlob: () => { const b = { getBytes: () => ({ length: size || 0 }), getContentType: () => type || '', setName(n) { b.name = n; return b; } }; return b; } });
+  const fetch = (u, q) => { fetched.push(u); const a = o.fetch && o.fetch(u, q); if (a) return answer(...a);
+    if (/slack\.com/.test(u)) { slack.push(q && q.payload ? String(typeof q.payload === 'string' ? q.payload : JSON.stringify(q.payload)) : u); return answer(200, '{"ok":true,"messages":[],"channel":{"name":"test"},"user":{"real_name":"Person"}}'); }
+    throw new Error('no network in tests'); };
+  const g = { console, Date, BigInt, Logger: { log() {} }, Utilities: { formatDate, sleep() {}, base64Encode: (x) => x, computeDigest: () => [1, 2, 3, 4], DigestAlgorithm: {}, getUuid: () => 'uuid' },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, flush() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
+    ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFoldersByName: () => it([folder]) } };
+  vm.createContext(g);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
+  const post = (body) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ secret: 's3cret', ...body }) } }).getContent());
+  return { g, X: g.X, tabs, props, slack, files, fetched, post };
+};

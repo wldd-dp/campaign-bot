@@ -6,6 +6,26 @@ compatibility_date = "2026-12-01"
 [ai]
 binding = "AI"
 
+# Logs of the bot, kept by Cloudflare (Workers → campaign-bot → Logs)
+[observability]
+enabled = true
+
+# How often one address may ask per minute (user, 27 Dec 2026): reading / saving / starting a backfill
+[[ratelimits]]
+name = "LIMIT_READ"
+namespace_id = "2701"
+simple = { limit = 240, period = 60 }
+
+[[ratelimits]]
+name = "LIMIT_SAVE"
+namespace_id = "2702"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "LIMIT_HEAVY"
+namespace_id = "2703"
+simple = { limit = 6, period = 60 }
+
 # Secrets (set in Cloudflare → Worker → Settings → Variables and Secrets):
 #   SLACK_SIGNING_SECRET  – from the Slack app's Basic Information page
 #   APPS_SCRIPT_URL       – the Apps Script web app URL (ends with /exec)
