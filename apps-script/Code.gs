@@ -4422,10 +4422,11 @@ var DOUBTS = (function () {
     return { handled: true };
   }
   // The website shows the same questions under All campaigns ("To check") and takes the answer there (user, 25 Dec 2026).
-  // Shown until Claude has used the answer ("Used on" is filled).
+  // Used ones are sent too (the newest 300): the website keeps them under "Past questions", where an answer can still be changed (user, 28 Dec 2026).
   function list() {
-    return rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && !x.r[C['Used on']].trim()).map(x => ({ id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
-      timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: /^answered$/i.test(x.r[C['Status']].trim()) }));
+    const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim()), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
+    return all.filter(x => !used(x) || old.indexOf(x) >= 0).map(x => ({ used: used(x), id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
+      timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: used(x) || /^answered$/i.test(x.r[C['Status']].trim()) }));
   }
   // an answer from the website: { id, choice (1..n), text } → { ok, answers }
   function web(m) {
@@ -4433,7 +4434,6 @@ var DOUBTS = (function () {
     return locked(() => {
       const sh = tab(), hit = rows(sh).filter(x => x.r[C['ID']].trim() === m.id)[0], one = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
       if (!hit) return { ok: false, error: 'This question was not found. Please reload the page.' };
-      if (hit.r[C['Used on']].trim()) return { ok: false, error: 'This one is already resolved. Please reload the page.' };
       const o = lines(hit.r[C['Options']]), k = Number(m.choice) || 0, txt = one(m.text, 500);
       if (k && !(k >= 1 && k <= o.length)) return { ok: false, error: 'Please pick one of the answers.' };
       if (!k) return { ok: false, error: 'Please select an option.' };                       // a note alone is not saved (user, 27 Dec 2026)
@@ -4442,6 +4442,7 @@ var DOUBTS = (function () {
       sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
       const dunno = !txt && /don.?t know/i.test(o[k - 1]);                 // "I don't know" settles nothing: the question stays open for somebody else
       let noted = false; if (txt) try { noted = noteToRow_(hit.r[C['Dashboard key']], hit.r[C['Page']], txt); } catch (e) { Logger.log('note: ' + e); }      // the text goes into the row's Notes
+      if (hit.r[C['Used on']].trim()) sh.getRange(hit.n, C['Used on'] + 1).setValue('');      // changed after it was used: the next Claude check uses the new one
       if (!dunno) sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not counted in the Slack message any more
       return { ok: true, answers: lines(all), open: !!dunno, noted: noted };
     });

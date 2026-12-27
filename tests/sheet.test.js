@@ -31,7 +31,9 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   t.Requests.push(row('23-10-2026\n1:39 PM', 'theindianmemes', 'Old note')); t.Doubts = [H, ['D1', '', 'theindianmemes', 'Zebra', 'theindianmemes 23-10-2026 1:39 PM', 'Request', 'Still open?', 'Yes\nNo', 'Sent', '', '', '']];
   const L = load(t); ok('the question is on the list', L.post({ action: 'doubts' }).doubts.length === 1);
   const a = L.post({ action: 'doubtWeb', id: 'D1', choice: 0, text: 'only a note' }); ok('a note without an option is not saved', !a.ok && t.Doubts[1][8] === 'Sent' && !t.Doubts[1][10] && t.Requests[1][19] === 'Old note', a);
-  const b = L.post({ action: 'doubtWeb', id: 'D1', choice: 1, text: 'client is thinking' }); ok('with an option it is, and the note goes to the row', b.ok && /Yes/.test(t.Doubts[1][10]) && /^Old note/.test(t.Requests[1][19]) && /client is thinking/.test(t.Requests[1][19]), [b, t.Doubts[1], t.Requests[1][19]]); }
+  const b = L.post({ action: 'doubtWeb', id: 'D1', choice: 1, text: 'client is thinking' }); ok('with an option it is, and the note goes to the row', b.ok && /Yes/.test(t.Doubts[1][10]) && /^Old note/.test(t.Requests[1][19]) && /client is thinking/.test(t.Requests[1][19]), [b, t.Doubts[1], t.Requests[1][19]]);
+  t.Doubts[1][11] = '28-12-2026 11:20'; const q = L.post({ action: 'doubts' }).doubts; ok('a used question stays on the list as a past one', q.length === 1 && q[0].used && q[0].answered, q);
+  const c = L.post({ action: 'doubtWeb', id: 'D1', choice: 2 }), ls = String(t.Doubts[1][10]).split('\n'); ok('its answer can be changed: both lines are kept, and the next check uses it again', c.ok && ls.length === 2 && /1 = Yes/.test(ls[0]) && /2 = No/.test(ls[1]) && !t.Doubts[1][11] && t.Doubts[1][8] === 'Answered', [c, t.Doubts[1]]); }
 
 // every link to the questions opens at the questions (?check=…)
 { const L = load(empty()), q = [['D1', '', 'theindianmemes', '', '', '', 'Still open?', '', 'Sent', '', '', '']], P = L.g.PropertiesService.getScriptProperties();
