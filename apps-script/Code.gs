@@ -4228,7 +4228,7 @@ var DOUBTS = (function () {
   const SITE = 'https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All';
   const isLink = r => /same campaign/i.test(r[C['Question']]);                 // "Check if these two are the same campaign" = a link to check, anything else = a question
   const pagesOf = u => u === DOUBT_ALWAYS ? [] : Object.keys(PAGE_MANAGERS).filter(p => PAGE_MANAGERS[p].indexOf(u) >= 0);
-  const url = u => { const p = pagesOf(u); return SITE + (p.length ? '&check=' + encodeURIComponent(p.join(',')) : ''); };        // opens on this person's pages
+  const url = u => { const p = pagesOf(u); return SITE + '&check=' + (p.length ? encodeURIComponent(p.join(',')) : 'all'); };        // opens at the questions, on this person's pages (Ritik: all)
   function text(u, open) {
     const l = open.filter(isLink).length, q = open.length - l, a = q ? q + (q === 1 ? ' question' : ' questions') + ' waiting for you' : '', b = l ? l + (l === 1 ? ' link' : ' links') + (q ? '' : ' waiting for you') + ' to check' : '';
     return 'There ' + ((q || l) === 1 ? 'is ' : 'are ') + [a, b].filter(Boolean).join(' and ') + '.\nPlease answer here: ' + url(u);
@@ -4286,14 +4286,14 @@ var DOUBTS = (function () {
       if (hit.r[C['Used on']].trim()) return { ok: false, error: 'This one is already resolved. Please reload the page.' };
       const o = lines(hit.r[C['Options']]), k = Number(m.choice) || 0, txt = one(m.text, 500);
       if (k && !(k >= 1 && k <= o.length)) return { ok: false, error: 'Please pick one of the answers.' };
-      if (!k && !txt) return { ok: false, error: 'Please pick an answer.' };
+      if (!k) return { ok: false, error: 'Please select an option.' };                       // a note alone is not saved (user, 27 Dec 2026)
       const line = 'Website (' + stamp() + '): ' + [k ? k + ' = ' + o[k - 1] : '', txt].filter(Boolean).join(' – '), old = hit.r[C['Answers']];
       const all = (old ? old + '\n' : '') + line;
       sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
-      const dunno = !k || (!txt && /don.?t know/i.test(o[k - 1]));         // only a picked option closes a question (user, 27 Dec 2026); a text alone or "I don't know" leaves it open
+      const dunno = !txt && /don.?t know/i.test(o[k - 1]);                 // "I don't know" settles nothing: the question stays open for somebody else
       let noted = false; if (txt) try { noted = noteToRow_(hit.r[C['Dashboard key']], hit.r[C['Page']], txt); } catch (e) { Logger.log('note: ' + e); }      // the text goes into the row's Notes
       if (!dunno) sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not counted in the Slack message any more
-      return { ok: true, answers: lines(all), open: !!dunno && !/^answered$/i.test(hit.r[C['Status']].trim()), noted: noted };
+      return { ok: true, answers: lines(all), open: !!dunno, noted: noted };
     });
   }
   return { send: send, reply: reply, text: text, people: people, list: list, web: web };

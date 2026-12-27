@@ -12,7 +12,7 @@ This is the first thing to check, for every row, on every run, by the Smart trac
 
 1. **Not 100% sure? Cross-check with everything there is:** the caption and hashtags, OCR on the slides or the video, the same picture, the portal card, the post itself.
 2. **Smart tracker still not sure:** it does not join them. The request and the link stay two rows, both “To check”, with the possible match in Notes, and Claude decides.
-3. **Claude still not sure:** it does not join them either. The question goes to the page manager (and Ritik) through the Doubts tab, and the row stays “To check” until there is an answer. **Only a picked option closes a question** (user, 27 Dec 2026). A text in “Anything to add” goes into the row’s Notes; without an option the question stays open.
+3. **Claude still not sure:** it does not join them either. The question goes to the page manager (and Ritik) through the Doubts tab, and the row stays “To check” until there is an answer. **An answer always needs a picked option** (user, 27 Dec 2026). A text in “Anything to add” is saved together with it and goes into the row’s Notes; a text alone is not saved.
 
 **100% sure means only:** the link is in the request’s own Slack thread; or it is a clear reply to the request on WhatsApp; or the caption, hashtag, OCR, same picture or portal card proves it, and the proof is written in Notes. **An insight message on Slack (“please share insights”, with a link) is only a help to find the link, never the proof.** The same person, the same day, the next message, the only open request or a “Done” are hints too.
 
