@@ -41,12 +41,14 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   for (let i = 0; i < 5010; i++) g.push([new Date(), 'info', 'website', 'load', '', 1, '']); const cut = L.X.trimLogs_(); ok('old log rows are removed', cut === 5013 - 5000 && g.length === 5001, [cut, g.length]); }
 
 // 5. backup
+const N0 = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 { const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', good = (u) => (/export\?format=xlsx/.test(u) ? [200, '', xlsx, 90000] : null);
   const L = load(empty(), { fetch: good, files: ['Dashboard 2020-01-01.xlsx', 'something else.xlsx'] }), a = L.X.dailyBackup_(), left = () => L.files.filter((f) => !f.trashed).map((f) => f.getName());
   ok('both sheets are saved, the one from long ago is removed, other files stay', /Dashboard 88 KB, Bot sheet 88 KB/.test(a) && left().length === 3 && left().includes('something else.xlsx'), [a, left()]);
+  { const N = load(empty(), { fetch: good, files: ['Dashboard ' + N0() + '.xlsx'] }); N.X.dailyBackup_(); const names = N.files.filter((f) => !f.trashed).map((f) => f.getName()); ok('a second copy of the same day replaces the first', names.length === 2 && N.files[0].trashed, names); }
   ok('only once a day', L.X.dailyBackup_() === 'done before' && left().length === 3); ok('the nightly message says so', /both sheets saved today/.test(L.X.backupText_()), L.X.backupText_());
   const M = load(empty(), { fetch: (u) => (/export\?format=xlsx/.test(u) ? [500, 'x', 'text/html', 90000] : null) }); [1, 2, 3, 4].forEach(() => M.X.dailyBackup_());
-  ok('it tries again, and tells the user once after 3 failures', M.slack.length === 1 && /daily%20backup/.test(M.slack[0]) && /everything%20else%20works/.test(M.slack[0]) && M.tabs.Logs.length === 5 && !M.props.BACKUP_DAY, [M.slack, M.tabs.Logs.length]); }
+  ok('it tries again, and tells the user once after 3 failures', M.slack.length === 1 && /daily%20backup/.test(M.slack[0]) && /everything%20else%20works/.test(M.slack[0]) && M.tabs.Logs.length === 5 && !M.props.BACKUP_ON, [M.slack, M.tabs.Logs.length]); }
 
 // 6. new code is used only when its tests passed
 { const run = (runs, minutes) => { const saved = [], L = load(empty(), { props: { CODE_SHA: 'old' }, fetch: (u, q) => { const j = (x) => [200, JSON.stringify(x)], c = { sha: 'abcdef1234567', commit: { message: 'x', committer: { date: new Date(Date.now() - minutes * 60000).toISOString() } } };

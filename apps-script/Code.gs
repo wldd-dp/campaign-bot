@@ -136,17 +136,20 @@ function backupFolder_() {
 }
 function dailyBackup_() {
   const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
-  if (p.getProperty('BACKUP_DAY') === today) return 'done before';
-  p.setProperty('BACKUP_DAY', today);             // set first, so two runs at the same time never save twice
+  if (p.getProperty('BACKUP_ON') === today) return 'done before';
+  p.setProperty('BACKUP_ON', today);             // set first, so two runs at the same time never save twice
   try {
     const folder = backupFolder_(), t0 = Date.now(), done = [];
     [['Dashboard', CONFIG.DASH_ID], ['Bot sheet', book_().getId()]].forEach(([name, id]) => {
       const r = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + id + '/export?format=xlsx', { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
       const b = r.getBlob(), size = r.getResponseCode() === 200 ? b.getBytes().length : 0;
       if (size < 5000 || !/spreadsheetml/.test(String(b.getContentType()))) throw new Error(name + ' could not be saved (Google answered ' + r.getResponseCode() + ')');
-      const file = name + ' ' + today + '.xlsx', old = folder.getFilesByName(file);
-      folder.createFile(b.setName(file));
-      while (old.hasNext()) old.next().setTrashed(true);
+      const file = name + ' ' + today + '.xlsx', it = folder.getFilesByName(file), old = [];
+      while (it.hasNext()) old.push(it.next());   // read the list now: Drive looks it up only when it is read, and would show the new file too
+      const made = folder.createFile(b.setName(file));
+      old.forEach(f => f.setTrashed(true));
+      const back = DriveApp.getFileById(made.getId());
+      if (back.isTrashed() || back.getSize() < 5000) throw new Error(name + ' is not in the backup folder');
       done.push(name + ' ' + Math.round(size / 1024) + ' KB');
     });
     const limit = Utilities.formatDate(new Date(Date.now() - BACKUP.DAYS * 86400000), CONFIG.TZ, 'yyyy-MM-dd'), it = folder.getFiles(), away = [];
@@ -159,7 +162,7 @@ function dailyBackup_() {
   } catch (e) {
     const n = String(p.getProperty('BACKUP_TRY') || '').split('|'), c = n[0] === today ? Number(n[1]) + 1 : 1;
     p.setProperty('BACKUP_TRY', today + '|' + c);
-    p.deleteProperty('BACKUP_DAY');               // the next hourly run tries again
+    p.deleteProperty('BACKUP_ON');               // the next hourly run tries again
     logRow_('error', 'sheet', 'backup', '', '', String(e && e.message || e));
     if (c === 3) alertUser('daily backup', e);    // told once a day, after the third try
     return 'failed: ' + e;

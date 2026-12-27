@@ -21,9 +21,11 @@ module.exports = function load(tabs, o = {}) {
   });
   const ss = { getId: () => 'BOTSHEET', getSheetByName: (n) => (tabs[n] ? mk(n) : null), insertSheet: (n) => { tabs[n] = []; return mk(n); }, getSheets: () => Object.keys(tabs).map(mk) };
   const it = (a) => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
-  const file = (name) => { const f = { getName: () => name, trashed: false, setTrashed(v) { f.trashed = v; } }; files.push(f); return f; };
+  const file = (name) => { const f = { getName: () => name, trashed: false, isTrashed: () => f.trashed, getSize: () => 90000, getId: () => name, setTrashed(v) { f.trashed = v; } }; files.push(f); return f; };
   (o.files || []).forEach(file);
-  const folder = { getId: () => 'FOLDER', isTrashed: () => false, getFiles: () => it(files.filter((f) => !f.trashed)), getFilesByName: (n) => it(files.filter((f) => !f.trashed && f.getName() === n)), createFile: (b) => file(b.name) };
+  // like the real Drive: a list is only looked up when it is read, so it also shows files made after it was asked for
+  const lazy = (fn) => { let i = null; const go = () => i || (i = it(fn())); return { hasNext: () => go().hasNext(), next: () => go().next() }; };
+  const folder = { getId: () => 'FOLDER', isTrashed: () => false, getFiles: () => lazy(() => files.filter((f) => !f.trashed)), getFilesByName: (n) => lazy(() => files.filter((f) => !f.trashed && f.getName() === n)), createFile: (b) => file(b.name) };
   const trigger = () => { const t = { create() {} }; return new Proxy(t, { get: (x, k) => (k === 'create' ? x.create : () => trigger()) }); };
   const answer = (code, text, type, size) => ({ getResponseCode: () => code, getContentText: () => text, getHeaders: () => ({}), getAllHeaders: () => ({}), getBlob: () => { const b = { getBytes: () => ({ length: size || 0 }), getContentType: () => type || '', setName(n) { b.name = n; return b; } }; return b; } });
   const fetch = (u, q) => { fetched.push(u); const a = o.fetch && o.fetch(u, q); if (a) return answer(...a);
@@ -34,7 +36,7 @@ module.exports = function load(tabs, o = {}) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
-    ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFoldersByName: () => it([folder]) } };
+    ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFileById: (n) => files.filter((f) => f.getName() === n).pop(), getFoldersByName: () => it([folder]) } };
   vm.createContext(g);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
   const post = (body) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ secret: 's3cret', ...body }) } }).getContent());
