@@ -60,6 +60,14 @@ const N0 = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 { const L = load(empty()), h = [...Array(30)].map((_, i) => ({ id: String(1000 + i), kind: 'WhatsApp', what: 'Group ' + i + ' · ' + 'x'.repeat(120), state: i < 3 || (i > 10 && i < 18) ? 'queued' : 'done' })); L.X.saveHistory(h);
   const a = L.X.history(), j = L.X.jobsInfo(); ok('10 waiting chats all stay in Status, and it fits in 9 KB', a.filter((e) => e.state === 'queued').length === 10 && j.filter((e) => e.state === 'queued').length === 10 && L.props.HISTORY.length < 9000, [a.length, j.length, L.props.HISTORY.length]); }
 
+// the tracker runs 30 minutes after a new message; more messages do not push it back
+{ const L = load(empty()), now = Date.now, T0 = now(); let t = [], at = T0; Date.now = () => at;
+  L.g.ScriptApp.getProjectTriggers = () => t.slice(); L.g.ScriptApp.deleteTrigger = (x) => { t = t.filter((y) => y !== x); };
+  L.g.ScriptApp.newTrigger = (f) => ({ timeBased: () => ({ after: (ms) => ({ create: () => t.push({ at: at + ms, getHandlerFunction: () => f }) }) }) });
+  const due = () => t.filter((x) => x.getHandlerFunction() === 'runSmart').map((x) => Math.round((x.at - T0) / 60000));
+  L.X.markSmartDirty(); const a = due(); at = T0 + 12 * 60000; L.X.markSmartDirty(); const b = due(); at = T0 + 20 * 60000; L.X.markSmartDirty(true); const c = due(); Date.now = now;
+  ok('tracker: 30 minutes after a new message, not pushed back by the next one; 1 minute after a chat was read', String(a) === '30' && String(b) === '30' && String(c) === '21', [a, b, c]); }
+
 // 6. new code is used only when its tests passed
 { const run = (runs, minutes) => { const saved = [], L = load(empty(), { props: { CODE_SHA: 'old' }, fetch: (u, q) => { const j = (x) => [200, JSON.stringify(x)], c = { sha: 'abcdef1234567', commit: { message: 'x', committer: { date: new Date(Date.now() - minutes * 60000).toISOString() } } };
       if (/check-runs/.test(u)) return runs ? j({ check_runs: runs }) : [403, 'no']; if (/\/commits\?/.test(u)) return j([c]); if (/\/commits\//.test(u)) return j(c); if (/\/contents\//.test(u)) return [200, 'const CONFIG = { new }\nfunction updateFromGitHub_() {}'];

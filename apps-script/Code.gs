@@ -183,7 +183,7 @@ const ALERT_USER = 'U0BARFAHDL5';
 // The hourly look for new code also stays, or the bot could never be started again.
 // To start again: set to false. Messages sent during the pause come in with a backfill.
 const PRODUCTION_PAUSED = false;                 // switched on again by the user, 27 Dec 2026 ("let's do everything … final system")
-// FLOW (user, 24 Dec): Smart tracker drafts every 10 minutes → portal check → Claude check (11 AM, 3, 7 and 11 PM) → dashboard.
+// FLOW (user, 24 Dec): Smart tracker drafts 30 minutes after a new message → Claude check (11 AM, 3, 7 and 11 PM) → portal check → dashboard.
 // The bot never writes a draft on the dashboard; only Claude's check does. Gemini is on hold.
 const DRAFTS_TO_DASHBOARD = false;
 const USE_GEMINI = false;
@@ -775,7 +775,7 @@ function setupCheck() {
 
 // =====================================================================
 // SMART REQUESTS tab: draft campaign request rows made from the Slack log.
-// Rebuilt by itself every 10 minutes when new messages arrive, and when a backfill ends.
+// Rebuilt by itself 30 minutes after a new message, and when a backfill ends.
 // You can also run buildSmartTab from the editor at any time.
 // =====================================================================
 const SMART_TAB = 'Smart requests';
@@ -2316,9 +2316,9 @@ var LEARN = (function () {
   return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, apply: apply, rowFrom: rowFrom };
 })();
 
-// The Smart tracker runs every 10 minutes (user, 24 Dec) when there are new messages: the first new message starts the
-// 10 minutes, later ones do not push it back. soon = true (chat or photos just read, or links left over): in 1 minute.
-const SMART_EVERY_MIN = 10;
+// The Smart tracker runs 30 minutes after a new message (user, 28 Dec 2026; before: 10): the first new message starts the
+// 30 minutes, later ones do not push it back. soon = true (chat or photos just read, or links left over): in 1 minute.
+const SMART_EVERY_MIN = 30;
 function markSmartDirty(soon) {
   if (paused_()) return;
   const p = PropertiesService.getScriptProperties(), now = Date.now();

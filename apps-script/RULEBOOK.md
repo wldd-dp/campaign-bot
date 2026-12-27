@@ -89,7 +89,7 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 ## How it works end to end
 
 1. **Log.** The bot saves every Slack message and thread reply at once. **Every night it reads the last 2 days of Slack again** (and new replies in threads of the last 20 days) and adds only what was missed. An edited message counts with its newest text. WhatsApp comes in when a chat export is uploaded.
-2. **Draft.** The Smart tracker makes a draft every **10 minutes** when there are new messages. The draft stays in the bot sheet; it is never shown on the dashboard.
+2. **Draft.** The Smart tracker makes a draft **30 minutes** after a new message; everything that came in those 30 minutes is in it. The draft stays in the bot sheet; it is never shown on the dashboard.
 3. **Claude check.** Claude reads the **real new messages first**, then the draft, and decides the rows.
 4. **Portal check = the last step.** After the Claude check, on the laptop: new portal cards complete the rows, and each finished row gets its time in “Final sync (IST)”.
 5. **Dashboard.** A row appears only after **all** steps are done for it, portal included. “Last sync” on the website is the time of the portal check (user, 25 Dec 2026).
@@ -101,7 +101,7 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 | --- | --- | --- | --- |
 | Log every Slack message and reply | Bot | Instantly | Free |
 | Log WhatsApp | Bot | When a chat export is uploaded | Free |
-| Draft requests, links, status, notes; caption check and OCR | Smart tracker | Every 10 minutes, if there are new messages | Free |
+| Draft requests, links, status, notes; caption check and OCR | Smart tracker | 30 minutes after a new message | Free |
 | Read the messages, check the draft, write the rows, RCA, teach | Claude | After the tracker | Claude limit |
 | Portal cards, complete the rows, mark them final | Claude, on the laptop | After each Claude check (last step) | Claude limit |
 | Missing-row check and report | Bot | 11:45 PM | Free |
@@ -293,7 +293,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 | What | When |
 | --- | --- |
-| Photo or video cover sent with a **Slack request** | In the next tracker run, within about 10 minutes, link or no link |
+| Photo or video cover sent with a **Slack request** | In the next tracker run, within about 30 minutes, link or no link |
 | Photos in a **WhatsApp** export | As soon as the export is uploaded; videos are not read |
 | Slides of the **live post** | Saved at the first lookup; read when the link is not 100% sure, then as an extra check on sure links |
 
