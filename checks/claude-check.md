@@ -54,7 +54,11 @@ STEP 4 – PORTAL COMES AFTER YOU
 The portal check is the last step and runs after this check: it fills names, card status and missing links, and marks the rows as final. Cards already in "Portal cards" may help you as proof (HARD RULE), but do not wait for new ones.
 
 STEP 4B – DOUBTS (page managers)
-First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". The manager's answer settles it. An answer always has a picked option ("… : 1 = Yes, …"; user, 27 Dec 2026). A text added to it is already in the row's Notes ("Website, 27 Dec: …"): keep it there. If the answers of two people disagree, or an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
+First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". BEFORE you use an answer, compare it with the chat once more (user, 28 Dec 2026): read the whole thread to its last message, and the person's later messages about the same campaign.
+  - The chat fits the answer, or says nothing about it → the answer settles it.
+  - The chat says something else, or leaves it open (example: answered "No, it was dropped", but the last messages are "once you get the narrative, please share it" and "Sure") → do NOT use it yet: the row's Match = "To check", its status stays as it was before the answer, fill "Used on (IST)" of the old question, and write ONE follow-up row in Doubts with a new ID and the same Dashboard key. Question: "Are you sure? You answered “<their answer>”." Timeline: the usual lines, then the last messages in their exact words with date and "Open in Slack", then "Why we ask again: <one short reason>". Options: their answer again as "Yes, …" and the other possible answers.
+  - The answer to a follow-up is final, whatever the chat says: write it in the row's Notes and in Decisions, and never ask a third time.
+  An answer always has a picked option ("… : 1 = Yes, …"; user, 27 Dec 2026). A text added to it is already in the row's Notes ("Website, 27 Dec: …"): keep it there. If the answers of two people disagree, or an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
 Then new doubts: only when chat, caption, slides and portal card do not settle it. One row in Doubts (add the tab with this header once if missing: ID | Written at (IST) | Page | Campaign | Dashboard key | Timeline | Question | Options | Status | Sent to | Answers | Used on (IST)):
 - ID = "D-" + date + number. Page = our username. Dashboard key = the row's key, or page + request time if it has no link.
 - The same row is shown on the website under All campaigns ("To check"), where people also answer it (user, 25 Dec 2026). So the Timeline has a fixed form, one line each, in English:
@@ -65,7 +69,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
 - Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
 - Status "New". Leave the last three columns empty. Answers come from the website. The bot tells the page manager and always Ritik only the count and the link on Slack (10 AM to 9 PM); you never send a DM.
 - A campaign name typed on the website (Decisions, Decided by "Website", Question "Campaign name") stays: never put "Not named" back. Only a portal card's own name replaces it, unless the portal name is a shared one (TBD x DP Amplification …).
-- Never ask the same thing twice: look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
+- Never ask the same thing twice (only the one follow-up above): look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 
 STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
 - One link = one row. Look in column S for the link, then the Slack link of the MAIN message of its thread, then (WhatsApp, no link) page + person + time within 5 minutes, before adding a row.
