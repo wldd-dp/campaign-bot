@@ -1464,7 +1464,7 @@ var WADRIVE = (function () {
   }
   // Website upload: the folder is the group (made if it is not there yet – group names are the same on every phone),
   // and the browser sends the file straight to Drive through a one-time upload address made here.
-  const SITE = 'https://dpmemecampaigns.pages.dev';
+  const SITE = 'https://dpwldd.pages.dev';
   function folderFor(name) {
     const n = String(name || '').replace(/[\/\\]/g, '-').trim().slice(0, 80);
     if (!n) throw new Error('no group name');
@@ -4321,7 +4321,7 @@ var DOUBTS = (function () {
     if (out.indexOf(DOUBT_ALWAYS) < 0) out.push(DOUBT_ALWAYS); return out;
   }
   const lines = t => String(t || '').split('\n').map(x => x.trim().replace(/^(?:[•*-]|\d+[.)])\s+/, '')).filter(Boolean);
-  const SITE = 'https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All';
+  const SITE = 'https://dpwldd.pages.dev/?view=campaigns&cat=All';
   const isLink = r => /same campaign/i.test(r[C['Question']]);                 // "Check if these two are the same campaign" = a link to check, anything else = a question
   const pagesOf = u => u === DOUBT_ALWAYS ? [] : Object.keys(PAGE_MANAGERS).filter(p => PAGE_MANAGERS[p].indexOf(u) >= 0);
   const url = u => { const p = pagesOf(u); return SITE + '&check=' + (p.length ? encodeURIComponent(p.join(',')) : 'all'); };        // opens at the questions, on this person's pages (Ritik: all)
@@ -4594,7 +4594,7 @@ function hourlyJobs_() {
 function fixOldLinks_(p) {
   if (p.getProperty('OLD_LINKS_FIXED') === '1') return;
   [['1798362973.911689', 'There are 2 questions waiting for you.'], ['1798364877.565549', 'There are 3 questions waiting for you.']].forEach(([ts, t]) => {
-    slack('chat.update', { channel: 'D0CTQSNJJP8', ts: ts, text: t + '\nPlease answer here: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All&check=all' });
+    slack('chat.update', { channel: 'D0CTQSNJJP8', ts: ts, text: t + '\nPlease answer here: https://dpwldd.pages.dev/?view=campaigns&cat=All&check=all' });
   });
   p.setProperty('OLD_LINKS_FIXED', '1');
 }

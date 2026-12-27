@@ -38,8 +38,8 @@ export default {
 };
 
 // ---------- website "Bot" panel ----------
-const SITE_ORIGINS = /^https:\/\/(([a-z0-9-]+\.)?dpmeme(campaigns|posts|insights)|dppagewldd)\.pages\.dev$/;     // the websites; dppagewldd = the common link (user, 27 Dec 2026)
-const corsOf = (request) => { const origin = request.headers.get("origin") || ""; return { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpmemecampaigns.pages.dev",
+const SITE_ORIGINS = /^https:\/\/(([a-z0-9-]+\.)?dpwldd|([a-z0-9-]+\.)?dpmeme(campaigns|posts|insights))\.pages\.dev$/;     // dpwldd = the website; the dpmeme addresses are the old ones and forward to it (user, 27 Dec 2026)
+const corsOf = (request) => { const origin = request.headers.get("origin") || ""; return { "access-control-allow-origin": SITE_ORIGINS.test(origin) ? origin : "https://dpwldd.pages.dev",
   "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "content-type": "application/json" }; };
 
 // One line per event, always the same form, so it can be searched in Cloudflare → Workers → campaign-bot → Logs (user, 27 Dec 2026).
@@ -189,7 +189,7 @@ async function handleEvent(body, request, env, ctx) {
       const thread = ev.thread_ts && ev.thread_ts !== ev.ts ? ev.thread_ts : "";
       const r = await sendToSheet(env, { action: "doubtReply", user: ev.user, channel: ev.channel, thread, text: ev.text });
       if (r && r.ok && r.handled) return;
-      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Answers are taken on the website: https://dpmemecampaigns.pages.dev/?view=campaigns&cat=All&check=all" });
+      if (thread && !(r && r.ok)) return slackApi(env, "chat.postMessage", { channel: ev.channel, thread_ts: thread, text: "Answers are taken on the website: https://dpwldd.pages.dev/?view=campaigns&cat=All&check=all" });
       return handleDm(ev, env);
     })());
     return new Response("ok");
