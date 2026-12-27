@@ -4290,13 +4290,26 @@ var DOUBTS = (function () {
       const line = 'Website (' + stamp() + '): ' + [k ? k + ' = ' + o[k - 1] : '', txt].filter(Boolean).join(' – '), old = hit.r[C['Answers']];
       const all = (old ? old + '\n' : '') + line;
       sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
-      const dunno = k && !txt && /don.?t know/i.test(o[k - 1]);            // "I don't know" settles nothing: the question stays open for somebody else
+      const dunno = !k || (!txt && /don.?t know/i.test(o[k - 1]));         // only a picked option closes a question (user, 27 Dec 2026); a text alone or "I don't know" leaves it open
+      let noted = false; if (txt) try { noted = noteToRow_(hit.r[C['Dashboard key']], hit.r[C['Page']], txt); } catch (e) { Logger.log('note: ' + e); }      // the text goes into the row's Notes
       if (!dunno) sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not counted in the Slack message any more
-      return { ok: true, answers: lines(all), open: !!dunno };
+      return { ok: true, answers: lines(all), open: !!dunno && !/^answered$/i.test(hit.r[C['Status']].trim()), noted: noted };
     });
   }
   return { send: send, reply: reply, text: text, people: people, list: list, web: web };
 })();
+// "Anything to add" on the website → Notes of the question's dashboard row, after what is there already (user, 27 Dec 2026).
+// key = the live link's code, or "<page> <request date & time>". Not exactly one row = nothing is written; the text stays in the Doubts tab.
+function noteToRow_(key, page, txt) {
+  const one = v => String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim(), sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), last = sh.getLastRow();
+  const k = one(key), at = /(\d\d-\d\d-\d{4} \d{1,2}:\d\d [AP]M)$/i.exec(k), pg = one(page).replace(/^@/, ''), t = one(txt).slice(0, 500); if (!k || !t || last < 2) return false;
+  const rows = sh.getRange(2, 1, last - 1, 20).getDisplayValues().map((r, i) => ({ r: r, n: i + 2 }));
+  const hit = rows.filter(x => at ? one(x.r[0]) === at[1] && x.r[2] === pg && !one(x.r[5]) : one(x.r[18]) === k);
+  if (hit.length !== 1) return false;
+  const old = String(hit[0].r[19] || '').trim(), add = 'Website, ' + Utilities.formatDate(new Date(), CONFIG.TZ, 'd MMM') + ': ' + t;
+  if (old.indexOf(add) >= 0) return true;
+  sh.getRange(hit[0].n, 20).setNumberFormat('@').setValue(old ? old + '; ' + add : add); SpreadsheetApp.flush(); return true;
+}
 // The website lets people fill in a campaign name that is still "Not named" (user, 25 Dec 2026). It goes straight into the dashboard row.
 // Only "Not named" can be filled; a name typed on the website can be corrected there too. Every change is noted in Decisions ("Website"),
 // so the Claude check keeps it. m: { key, request, post, page, by, slack, name }
