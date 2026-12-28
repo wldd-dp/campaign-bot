@@ -688,7 +688,7 @@ function dailyReport_() {
       (lastDone ? '\nLast completed check: ' + lastDone[1] + '.' : '');
   }
   try { const nr = JSON.parse(PropertiesService.getScriptProperties().getProperty('NIGHT_REREAD') || 'null'); if (nr && nr.added) text += '\n:mag: Last night\'s second reading of Slack found ' + nr.added + ' message(s) the bot had missed. They are in the log now.'; } catch (e) {}
-  try { text += '\n\n' + GEMDAY.text(); } catch (e) { text += '\n\n:sparkles: *Gemini next to Claude*\nThe comparison failed: ' + e; }
+  try { text += '\n\n' + GEMDAY.text(true); } catch (e) { text += '\n\n:sparkles: *Gemini next to Claude*\nThe comparison failed: ' + e; }
   try { text = DASH.report() + '\n\n' + text; } catch (e) { text = ':warning: Dashboard check failed: ' + e + '\n\n' + text; }
   let tail = '';
   try { tail = '\n\n' + [speedText_(), backupText_()].filter(Boolean).join('\n'); } catch (e) { Logger.log('speed text: ' + e); }
@@ -4513,16 +4513,19 @@ const UPDATE = { REPO: 'wldd-dp/campaign-bot', BRANCH: 'main', PATH: 'apps-scrip
 
 // The campaign tracking rulebook (same text as the Claude Doc), kept in GitHub as apps-script/RULEBOOK.md.
 // The AI gets it with every question. Cached for 6 hours; Claude updates the file when the doc changes.
-function rulebook() {
+function rulebook() { return githubDoc_('RULEBOOK'); }
+// Gemini's own guide (user, 28 Dec 2026): apps-script/GEMINI.md
+function geminiGuide_() { return githubDoc_('GEMINI'); }
+function githubDoc_(name) {
   const c = CacheService.getScriptCache();
-  const hit = c.get('RULEBOOK');
+  const hit = c.get(name);
   if (hit) return hit;
   try {
-    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + UPDATE.REPO + '/contents/apps-script/RULEBOOK.md?ref=' + UPDATE.BRANCH, { muteHttpExceptions: true,
+    const r = UrlFetchApp.fetch('https://api.github.com/repos/' + UPDATE.REPO + '/contents/apps-script/' + name + '.md?ref=' + UPDATE.BRANCH, { muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + CONFIG.GITHUB_TOKEN, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' } });
     if (r.getResponseCode() !== 200) return '';
     const t = r.getContentText().replace(/\n{3,}/g, '\n\n').slice(0, 120000);      // the whole file: 60,000 letters once cut off its end
-    try { c.put('RULEBOOK', t, 3600); } catch (e) {}   // 1 h, so rulebook changes reach the AI quickly
+    try { c.put(name, t, 3600); } catch (e) {}   // 1 h, so rulebook changes reach the AI quickly
     return t;
   } catch (e) { return ''; }
 }
@@ -4692,14 +4695,14 @@ function freshStart_(p) {
 // draft, the dashboard or Claude's answers. What it says is kept in the tab "Gemini check" and compared with Claude's rows in the night report.
 // It changes nothing: no row, no status, no question.
 const GEMDAY_TAB = 'Gemini check';
-const GEMDAY_HEADERS = ['Day', 'Part', 'Read till (IST)', 'Model', 'New messages', 'Answer', 'Tried', 'Compared with Claude'];
+const GEMDAY_HEADERS = ['Day', 'Part', 'Read till (IST)', 'Model', 'New messages', 'Answer', 'Tried', 'Compared with Claude', 'Lessons for Gemini'];
 var GEMDAY = (function () {
   const PER_PART = 45, MAX_PARTS = 8, MAX_TRIES = 8, DAY = 86400, CLOSE = 900;
   const P = () => PropertiesService.getScriptProperties();
   const secs = v => v instanceof Date ? Math.floor(v.getTime() / 1000) : istEpoch(String(v || '').replace(/^'/, '').replace(/\s+/g, ' ').trim()) || 0;
   const stamp = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
   const first = n => String(n || '').replace(/^You$/, 'Ritik').trim().toLowerCase().split(/\s+/)[0] || '';
-  function tab() { const ss = book_(); let sh = ss.getSheetByName(GEMDAY_TAB); if (!sh) { sh = ss.insertSheet(GEMDAY_TAB); sh.getRange(1, 1, 1, GEMDAY_HEADERS.length).setValues([GEMDAY_HEADERS]); sh.setFrozenRows(1); } return sh; }
+  function tab() { const ss = book_(); let sh = ss.getSheetByName(GEMDAY_TAB); if (!sh) { sh = ss.insertSheet(GEMDAY_TAB); sh.getRange(1, 1, 1, GEMDAY_HEADERS.length).setValues([GEMDAY_HEADERS]); sh.setFrozenRows(1); } else if (!String(sh.getRange(1, 9).getValue())) sh.getRange(1, 9).setValue(GEMDAY_HEADERS[8]); return sh; }
   function state() { try { return JSON.parse(P().getProperty('GEMDAY_STATE') || 'null'); } catch (e) { return null; } }
 
   // every message of both logs, oldest first: { key, t, at (logged), where, page, from, text, file, parent (key) }
@@ -4740,13 +4743,20 @@ var GEMDAY = (function () {
     const msgs = ctx.map(m => { const o = { id: id[m.key], where: m.where, time: stamp(m.t), from: m.from, text: m.text.slice(0, 1500) };
       if (fresh[m.key]) o.new = true; if (m.page) o.page_of_channel = m.page; if (m.parent) o[m.slack ? 'in_thread_of' : 'reply_to'] = id[m.parent] || 'older message'; if (m.file) o.file = m.file.slice(0, 200); if (pics[m.key]) o.text_in_picture = pics[m.key];
       SLACK2.links(m.text).forEach(l => { const i = ig[l.code] || {}; facts[l.code] = { account: i.user || l.user || '', caption: String(i.caption || '').slice(0, 400), portal_campaign: cards[l.code] || '' }; }); return o; });
-    const prompt = ['You check campaign messages for a group of Indian meme Instagram pages. Work alone: read the rulebook below completely, then the messages, and decide by the rulebook only. Reply in JSON only.',
+    const prompt = ['You check campaign messages for a group of Indian meme Instagram pages. Work alone: first read your guide, then the mistakes you made before, then the rulebook, then the messages. Decide by them only. Reply in JSON only.',
+      'YOUR GUIDE:\n' + geminiGuide_(), 'MISTAKES YOU MADE BEFORE, with the right answer:\n' + (lessons() || 'None yet.'),
       'Our pages (Instagram usernames): ' + PAGE_USERS.join(', ') + '.', 'THE RULEBOOK:\n' + rulebook(),
       'WHAT IS KNOWN ABOUT THE INSTAGRAM LINKS (code: account, caption, campaign name on the portal):\n' + JSON.stringify(facts),
       'MESSAGES, oldest first. The ones with "new": true came today, the others are only there to understand them:\n' + JSON.stringify(msgs),
       'YOUR TASK, for the new messages only:\n1. "requests": every request that STARTS in a new message, one entry per page (and one for each story). "msg" = the id of its first message. "page" = the username of our page, or "" when it is not said. "status" = how it stands after the last message.\n2. "links": every Instagram link in a new message that is the live link of a post or story on one of our pages. "request_msg" = the id of the first message of the request it belongs to, also when that is an older message; "" when you are not 100% sure or there is none.',
       'Reply with exactly this JSON: {"requests": [{"msg": "m1", "page": "", "campaign": "", "status": "Pending|Live|On hold|Cancelled|Rejected by client"}], "links": [{"code": "<link code>", "page": "", "request_msg": ""}]}. Nothing found = empty lists.'].join('\n\n');
     return { prompt: prompt, keys: ctx.map(m => m.key) };
+  }
+  // Gemini learns from its own mistakes without any Claude usage: the night report writes them down, the next reading gets the newest 40
+  function lessons() {
+    const sh = tab(); if (sh.getLastRow() < 2) return ''; const out = [];
+    sh.getRange(2, 9, sh.getLastRow() - 1, 1).getValues().forEach(r => String(r[0] || '').split('\n').forEach(x => { if (x.trim()) out.push('- ' + x.trim()); }));
+    return out.filter((x, i) => out.indexOf(x) === i).slice(-40).join('\n');
   }
   function later(min) { ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'geminiDayMore') ScriptApp.deleteTrigger(t); }); if (min) ScriptApp.newTrigger('geminiDayMore').timeBased().after(min * 60000).create(); }
 
@@ -4784,7 +4794,7 @@ var GEMDAY = (function () {
     const h = m[6] ? Number(m[4]) % 12 + (/p/i.test(m[6]) ? 12 : 0) : Number(m[4]); return Date.UTC(+m[3], +m[2] - 1, +m[1], h, +m[5]) / 1000 - 19800;
   }
   // Claude's rows on the dashboard are the measure (they also hold the answers of the page managers)
-  function text() {
+  function text(learn) {
     const s = state(), head = ':sparkles: *Gemini next to Claude*'; if (!s || Date.now() / 1000 - s.till > 20 * 3600) return head + '\nGemini did not run today.';
     if (s.none) return head + '\nNo new message since yesterday, nothing to compare.';
     const got = rows(tab(), s.day).filter(r => r[5]); if (!got.length) return head + '\nGemini could not finish today' + (s.err ? ': ' + s.err : '') + '.';
@@ -4797,19 +4807,26 @@ var GEMDAY = (function () {
     // the message a dashboard row starts with
     const byWa = {}; all.forEach(m => { if (!m.slack) (byWa[m.where] = byWa[m.where] || []).push(m); });
     const startOf = r => { const l = /archives\/(\w+)\/p(\d{10})(\d{6})/.exec(r[16]); if (l) return by[l[1] + '|' + l[2] + '.' + l[3]] || null; const t = istEpoch(flat(r[0])); if (!t || !r[17]) return null; return (byWa[r[17]] || []).filter(m => Math.abs(m.t - t) < 60 && first(m.from) === first(r[15]))[0] || (byWa[r[17]] || []).filter(m => Math.abs(m.t - t) < 60)[0] || null; };
+    // the same brief sent in two groups is one request: the longest message of that person in those 3 minutes is compared
+    const brief = m => { if (m.brief === undefined) m.brief = all.filter(x => x.where === m.where && first(x.from) === first(m.from) && Math.abs(x.t - m.t) <= 180).map(x => x.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 150)).filter(x => x.length >= 120); return m.brief; };
+    const same = (a, b) => near(a, b) || (!!a && !!b && a.where !== b.where && Math.abs(a.t - b.t) <= 2 * DAY && brief(a).some(x => brief(b).indexOf(x) >= 0));
+    const les = [], quote = m => '"' + flat(m.text || m.file).slice(0, 160) + '" (' + flat(m.from) + ', ' + m.where + ')', sure = r => /^claude checked$/i.test(r[14]);
     const nm = (page, name) => (page || 'page not named') + (name && !/^not named$/i.test(name) ? ', ' + name : ''), say = m => m ? flat(m.from) + ', ' + stamp(m.t).slice(11) : '';
     const diff = []; let reqN = 0, reqOk = 0, linkN = 0, linkOk = 0, extra = 0;
     const used = [];
     D.forEach(r => { if (!flat(r[0])) return; const m = startOf(r); if (!m || !news[m.key]) return; reqN++;
-      const g = G.r.filter(x => used.indexOf(x) < 0 && near(x.m, m) && pageOk(x.page, r[2])).sort((a, b) => Math.abs(a.m.t - m.t) - Math.abs(b.m.t - m.t))[0];
-      if (!g) { diff.push('Missed: ' + nm(r[2], r[3]) + ' (' + say(m) + ')'); return; } used.push(g);
-      if (g.status !== r[9]) { diff.push('Other status: ' + nm(r[2], r[3]) + ' (' + say(m) + '): Gemini ' + (g.status || '–') + ', Claude ' + r[9]); return; } reqOk++; });
-    G.r.forEach(x => { if (used.indexOf(x) < 0) { extra++; diff.push('Extra: ' + nm(x.page, x.name) + ' (' + say(x.m) + '), Claude has no such request'); } });
+      const g = G.r.filter(x => used.indexOf(x) < 0 && same(x.m, m) && pageOk(x.page, r[2])).sort((a, b) => (b.status === r[9]) - (a.status === r[9]) || Math.abs(a.m.t - m.t) - Math.abs(b.m.t - m.t))[0];
+      if (!g) { diff.push('Missed: ' + nm(r[2], r[3]) + ' (' + say(m) + ')'); if (sure(r)) les.push(quote(m) + ': you saw no request. Right: a request for ' + r[2] + ', ' + r[9] + '.'); return; } used.push(g);
+      if (g.status !== r[9]) { diff.push('Other status: ' + nm(r[2], r[3]) + ' (' + say(m) + '): Gemini ' + (g.status || '–') + ', Claude ' + r[9]); if (sure(r)) les.push(quote(m) + ', ' + r[2] + ': you said ' + (g.status || 'nothing') + '. Right: ' + r[9] + (flat(r[19]) ? ' (' + flat(r[19]).slice(0, 140) + ')' : '') + '.'); return; } reqOk++; });
+    const starts = D.filter(r => { const t = istEpoch(flat(r[0])); return t && s.till - t < 10 * DAY; }).map(r => [r, startOf(r)]).filter(x => x[1]);
+    G.r.forEach(x => { if (used.indexOf(x) < 0 && !starts.some(y => pageOk(x.page, y[0][2]) && same(x.m, y[1]))) { extra++; les.push(quote(x.m) + ': you made a request for ' + (x.page || 'no page') + '. Right: no request of its own.'); diff.push('Extra: ' + nm(x.page, x.name) + ' (' + say(x.m) + '), Claude has no such request'); } });
     const codes = {}; const seen = {}; all.forEach(m => SLACK2.links(m.text).forEach(l => { if (seen[l.code]) return; seen[l.code] = 1; if (news[m.key] && !/insight|creator\.wldd\.in/i.test(m.text)) codes[l.code] = 1; }));      // shared today for the first time, and not only to ask for its insights
     D.forEach(r => { const c = SMART.igCode(String(r[5] || '')); if (!c || !codes[c.code]) return; linkN++;
       const g = G.l.filter(x => x[0].indexOf(c.code) >= 0 || (x[0].length >= 7 && c.code.indexOf(x[0]) >= 0))[0], m = flat(r[0]) ? startOf(r) : null, gm = g && by[g[2]];
-      if (g && (m ? near(gm, m) : !gm)) { linkOk++; return; }
+      if (g && (m ? same(gm, m) : !gm)) { linkOk++; return; }
+      if (sure(r)) les.push('Link ' + c.code + ' on ' + r[2] + ': you ' + (!g ? 'did not see it as a live link' : gm ? 'gave it to ' + quote(gm) : 'found no request') + '. Right: ' + (m ? 'the request ' + quote(m) : 'a live link without a request') + '.');
       diff.push('Link ' + c.code + ' (' + nm(r[2], r[3]) + '): ' + (!g ? 'Gemini did not see it as a live link' : !gm ? 'Gemini found no request, Claude: ' + say(m) : 'Gemini: request of ' + say(gm) + ', Claude: ' + (m ? say(m) : 'no request'))); });
+    if (learn) { const z = rows(tab(), s.day).pop(); if (z) tab().getRange(z.n, 9).setValue(les.map(x => x.replace(/\n/g, ' ')).slice(0, 40).join('\n').slice(0, 20000)); }
     const n = reqN + linkN + extra, ok = reqOk + linkOk, model = Array.from(new Set(got.map(r => r[3]).filter(String))).join(', '), read = got.reduce((a, r) => a + Number(r[4]), 0);
     const miss = s.parts - got.length || s.cut ? '\nNot everything was read (' + read + ' of ' + s.n + ' new messages)' + (s.err ? ': ' + s.err : '') + '.' : '', newer = late ? '\n' + late + (late === 1 ? ' message' : ' messages') + ' came after Claude\'s last check, not compared.' : '';
     if (!n) return head + ' (' + model + ')\n' + read + ' new messages read, no request and no live link in them. Claude found none either.' + miss + newer;
