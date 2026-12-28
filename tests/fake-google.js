@@ -31,14 +31,14 @@ module.exports = function load(tabs, o = {}) {
   const fetch = (u, q) => { fetched.push(u); const a = o.fetch && o.fetch(u, q); if (a) return answer(...a);
     if (/slack\.com/.test(u)) { slack.push(q && q.payload ? String(typeof q.payload === 'string' ? q.payload : JSON.stringify(q.payload)) : u); return answer(200, '{"ok":true,"messages":[],"channel":{"name":"test"},"user":{"real_name":"Person"}}'); }
     throw new Error('no network in tests'); };
-  const g = { console, Date, BigInt, Logger: { log() {} }, Utilities: { formatDate, sleep() {}, base64Encode: (x) => x, computeDigest: () => [1, 2, 3, 4], DigestAlgorithm: {}, getUuid: () => 'uuid' },
+  const g = { console, Date, BigInt, Logger: { log() {} }, Utilities: { formatDate, sleep() {}, base64Encode: (x) => x, base64EncodeWebSafe: (x) => x, computeDigest: () => [1, 2, 3, 4], DigestAlgorithm: {}, getUuid: () => 'uuid' },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, flush() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
     ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFileById: (n) => files.filter((f) => f.getName() === n).pop(), getFoldersByName: () => it([folder]) } };
   vm.createContext(g);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={GEMDAY,igCache,igLookup,markSmartDirty,dailyReport_,DASH,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8') + ';this.X={GEMDAY,auditLookups,igCache,igLookup,markSmartDirty,dailyReport_,DASH,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
   const post = (body) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ secret: 's3cret', ...body }) } }).getContent());
   return { g, X: g.X, tabs, props, slack, files, fetched, post };
 };

@@ -57,6 +57,11 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   const d = new Date(Date.now() + 19800000).toISOString().slice(0, 10), L = load(u, { props: { SCRAPE_KEY: 'k', IG_CALLS: JSON.stringify({ [d]: 497 }) }, fetch: (x) => (/scrapecreators/.test(x) ? [200, post] : null) }); L.g.Utilities.sleep = () => {}; L.X.draftRows(true);
   ok('never more than 500 look-ups a day, and the user is told once', L.fetched.filter((x) => /scrapecreators.*instagram/.test(x)).length === 3 && L.slack.filter((x) => /500/.test(x)).length === 1, [L.fetched, L.slack]); }
 
+// 5c. the one-time count of look-ups from the saved pictures (made-up files, two pages of the list)
+{ const t = empty(), F = (n, s) => ({ name: n, createdTime: '2026-12-07T06:00:' + s + 'Z' }), L = load(t, { fetch: (u) => (/drive\/v3\/files\?q=.*pageToken=/.test(u) ? [200, JSON.stringify({ files: [F('FakeA-1.jpg', '30')] })] : /drive\/v3\/files\?q=.*createdTime/.test(u) ? [200, JSON.stringify({ nextPageToken: 'n', files: [F('FakeA-1.jpg', '10'), F('FakeA-2.jpg', '11'), F('Fake-B-1.jpg', '12'), F('FakeA-11.jpg', '13')] })] : /drive/.test(u) ? [200, JSON.stringify({ files: [{ id: 'dir' }] })] : null) });
+  L.X.auditLookups(); const a = (t['Look-up audit'] || []).slice(1).map((r) => r[0] + ' ' + r[1]);
+  ok('one row per look-up, not per picture', a.join('|') === 'FakeA 2026-12-07 11:30:10|Fake-B 2026-12-07 11:30:12|FakeA 2026-12-07 11:30:30', a); L.X.auditLookups(); ok('counted once only', t['Look-up audit'].length === 4, t['Look-up audit']); }
+
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
   for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }
