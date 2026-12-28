@@ -238,7 +238,7 @@ function alertUser(name, err) {
 function doPost_(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
-  if (body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
+  if (!body || !CONFIG.SHARED_SECRET || /PASTE_/.test(CONFIG.SHARED_SECRET) || body.secret !== CONFIG.SHARED_SECRET) return out({ ok: false, error: 'bad secret' });
   REQ = { action: String(body.action || ''), id: String(body.rid || '') };
 
   if (body.action === 'append') {
@@ -338,7 +338,7 @@ function rowKey(r) {
 function buildRow(r, key) {
   const chName = channelName(r.channel);
   const when = Utilities.formatDate(new Date(Number(r.ts) * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a');
-  const text = cleanText(r.text || '');
+  const text = cleanText(r.text || '').replace(/^[=+]/, "'$&");   // never a formula in the sheet
   const links = [...new Set(((r.text || '').match(/https?:\/\/[^\s|>]+/g) || []).map(l => l.replace(/&amp;/g, '&')))];
   const ig = [...new Set(links.filter(l => /instagram\.com/.test(l)).map(l => l.split('?')[0]))];
   const other = links.filter(l => !/instagram\.com/.test(l));
@@ -1210,6 +1210,7 @@ function waMediaCounts_(g) {
   const sh = MEDIA.tab(), n = sh.getLastRow(), rows = n > 1 ? sh.getRange(2, 1, n - 1, 8).getValues().filter(x => x[0] === 'WhatsApp: ' + g) : [];
   return { total: rows.length, done: rows.filter(x => x[7]).length };
 }
+const WA_FAIL_MAX = 12;                          // failed tries of all workers together, 5 minutes apart
 function waMediaWorker_(i) {
   RUN_START = Date.now();
   const me = 'runWaMediaW' + i;
@@ -1226,9 +1227,14 @@ function waMediaWorker_(i) {
   const stop = () => { if (stopped) return true; if (Date.now() - lastCheck < 5000) return false; lastCheck = Date.now();
     stopped = isCancelled_(hid) || !JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')[g]; return stopped; };
   try { r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], tell, { i: i, n: WA_WORKERS, stop: stop }); }
-  catch (e) { problem_(me, e); r = { left: 1 }; }
+  catch (e) {
+    problem_('read WhatsApp photos', e); r = { left: 1, wait: 1 };
+    const n = withLock_(() => { const now = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}'); if (!now[g]) return 0; now[g].fail = (now[g].fail || 0) + 1; if (now[g].fail > WA_FAIL_MAX) delete now[g]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(now)); return now[g] ? now[g].fail : -1; });
+    if (!n) return;                             // another worker has given up already
+    if (n < 0) { updateHistory(hid, { state: 'failed', finished: new Date().toISOString(), result: 'the chat was read, but its photos could not be opened – please upload the file again' }); problem_('read WhatsApp photos', 'given up for ' + g + '. Please upload the file again.'); return; }
+  }
   if (stopped) return;   // ✕ pressed: this run ends, no next run
-  if (r.left) { ScriptApp.newTrigger(me).timeBased().after(10 * 1000).create(); tell(); return; }
+  if (r.left) { ScriptApp.newTrigger(me).timeBased().after(r.wait ? 5 * 60 * 1000 : 10 * 1000).create(); tell(); return; }
   // my share is done – the last one to finish closes the job
   withLock_(() => {
     const now = JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}');
@@ -1668,7 +1674,7 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
       calls++;
       const info = igLookup(c.url);
       if (info) { info.caption = String((info.media && info.media.caption) || ''); map[c.code] = info; saveIgRow_(csh, cacheRow10(c.code, info)); }
-      Utilities.sleep(300);
+      if (!IG_API_PAUSED) Utilities.sleep(300);
     });
   }));
   if (more) continueLater_(); // more links left
@@ -1862,18 +1868,22 @@ function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const 
 
 // Every answer is saved the moment it comes, never "at the end of the run": one failed save once threw the answers of a whole run away,
 // and the next run asked (and paid) for the same links again, all day long (23 to 28 Dec 2026: 10,000 credits).
-function saveIgRow_(sh, row) { sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]); }
+function saveIgRow_(sh, row) {
+  const l = LockService.getScriptLock(), had = l.hasLock(), got = had || l.tryLock(20000);   // two runs at once must not write into the same row
+  try { const n = sh.getLastRow() + 1; sh.getRange(n, 1, 1, row.length).setValues([row]); SpreadsheetApp.flush(); return n; } finally { if (got && !had) l.releaseLock(); }
+}
 // Safety stop: a normal day needs 10 to 30 look-ups, a big backfill a few hundred.
 const IG_DAILY_MAX = 200;   // user, 28 Dec 2026 (before: 500)
 function igDayFull_() {
   try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
     if ((JSON.parse(p.getProperty('IG_CALLS') || '{}')[d] || 0) < IG_DAILY_MAX) return false;
     if (p.getProperty('IG_FULL_WARNED') !== d) { p.setProperty('IG_FULL_WARNED', d); slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: The bot stopped looking up Instagram links for today: ' + IG_DAILY_MAX + ' look-ups are its own daily limit, so a mistake can never use up the credits. The other links follow tomorrow.' }); }
-    return true; } catch (e) { return false; }
+    return true; } catch (e) { problem_('read the daily API limit (no call was made)', e); return true; }
 }
+// true = counted. A call that cannot be counted is not made.
 function countIgCall_() {
-  try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
-    const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) { problem_('count the API calls', e); }
+  try { return withLock_(() => { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+    const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); return true; }); } catch (e) { problem_('count the API calls (no call was made)', e); return false; }
 }
 // ScrapeCreators refused the key itself (402 = the key's credit limit is used up, 429 = too many calls). The account balance can still be
 // high (the key has its own limit), so the daily low-credit warning does not see it: the user is told once a day from here.
@@ -1889,18 +1899,16 @@ function igKeyRefused_(code, body) {
 // PAUSED (user, 28 Dec 2026): the bot makes no paid call at all. A link it does not know is written into the tab "IG cache" as
 // "Waiting: open in browser"; the portal check opens it on Instagram and fills the row in. To switch the API on again: false.
 const IG_API_PAUSED = true, IG_WAIT = 'Waiting: open in browser', IG_WAIT_FROM = Date.UTC(2026, 9, 31, 18, 30) / 1000;   // posts from 1 Nov 2026
-let IG_WAITING = null;
+let IG_WAITING = null, IG_WAIT_SH = null;
 function noteWaiting_(url) {
   const c = SMART.igCode(url), t = c && c.kind !== 'story' ? shortcodeTime(c.code) : 0; if (!t || t < IG_WAIT_FROM) return;
-  const { sh } = igCache(), n = sh.getLastRow() - 1;
-  if (!IG_WAITING) { IG_WAITING = {}; if (n > 0) sh.getRange(2, 1, n, 4).getValues().forEach(r => { if (r[1] === IG_WAIT || r[3]) IG_WAITING[r[0]] = 1; }); }   // listed already, or known
+  if (!IG_WAITING) { const sh = IG_WAIT_SH = igCache().sh, n = sh.getLastRow() - 1; IG_WAITING = {}; if (n > 0) sh.getRange(2, 1, n, 4).getValues().forEach(r => { if (r[1] === IG_WAIT || r[3] || /\((403|404)\)/.test(String(r[1]))) IG_WAITING[r[0]] = 1; }); }   // listed already, known, or removed from Instagram
   if (IG_WAITING[c.code]) return; IG_WAITING[c.code] = 1;
-  saveIgRow_(sh, [c.code, IG_WAIT, '', '', "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')]);
+  saveIgRow_(IG_WAIT_SH, [c.code, IG_WAIT, '', '', "'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a')]);
 }
 function igLookup(url) {
   if (IG_API_PAUSED) { try { noteWaiting_(url); } catch (e) { problem_('note a waiting link', e); } return null; }
-  if (igDayFull_()) return null;
-  countIgCall_();
+  if (igDayFull_() || !countIgCall_()) return null;
   let res;   // one failed lookup must not stop the caption check of all the other links
   try { res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true }); }
   catch (e) { return { type: 'Check failed: ' + String(e.message || e).slice(0, 120), at: '', user: '', retry: true }; }
@@ -1954,14 +1962,17 @@ function enrichFromInstagram(requests) {
     const nowS = Date.now() / 1000;
     const portalHas = (() => { try { const pc = portalCards()[c.code]; return !!(pc && pc.counts); } catch (e) { return false; } })();   // portal card already has the numbers → no day-7 recheck
     const stale = !portalHas && info && info.user && !/\(40[34]\)/.test(String(info.type)) && info.epoch >= 1796063400 &&
-      nowS - info.epoch >= 7 * 86400 && (info.likes === '' || (info.checked || 0) < info.epoch + 7 * 86400);
+      nowS - info.epoch >= 7 * 86400 && nowS - (info.checked || 0) >= 86400 && (info.likes === '' || ((info.checked || 0) < info.epoch + 7 * 86400 && info.likes !== '-'));
     if ((!info || stale) && !timeLeft()) { moreSlack = true; LINKS_LEFT++; }
     if ((!info || stale) && timeLeft()) {
       calls++;
       const fresh = igLookup(c.url);
-      if (!info) { info = fresh; if (info) { map[c.code] = info; saveIgRow_(sh, cacheRow10(c.code, info)); } }
-      else if (fresh && fresh.user) { fresh.row = info.row; map[c.code] = info = fresh; sh.getRange(info.row, 1, 1, 9).setValues([cacheRow(c.code, fresh)]); }
-      Utilities.sleep(300);
+      if (!info) { info = fresh; if (info) { map[c.code] = info; info.row = saveIgRow_(sh, cacheRow10(c.code, info)); info.checked = nowS; } }
+      else if (fresh && !fresh.user) {   // no answer: the try is saved too, so it is not asked again in the next run
+        info.checked = nowS; if (info.row) sh.getRange(info.row, 5).setValue("'" + Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy h:mm a'));
+        if (/\(40[34]\)|^Not found/.test(String(fresh.type))) { info.likes = info.comments = info.views = '-'; if (info.row) sh.getRange(info.row, 7, 1, 3).setValues([['-', '-', '-']]); } }
+      else if (fresh) { fresh.checked = nowS; fresh.row = info.row; map[c.code] = info = fresh; sh.getRange(info.row, 1, 1, 9).setValues([cacheRow(c.code, fresh)]); }
+      if (!IG_API_PAUSED) Utilities.sleep(300);
     }
     if (!info || !info.user) { if (info) o.why += '; Instagram check: ' + String(info.type).slice(0, 80); return; }
     o.deliverable = info.type;
@@ -2096,9 +2107,9 @@ function resolveShare(url) {
     if (ok(u)) return u.split('?')[0];
   }
   // fallback: ScrapeCreators reads the share link and tells us the post code
-  if (CONFIG.SCRAPE_KEY && !/PASTE_/.test(CONFIG.SCRAPE_KEY) && !IG_API_PAUSED && !igDayFull_()) {
+  if (CONFIG.SCRAPE_KEY && !/PASTE_/.test(CONFIG.SCRAPE_KEY) && !IG_API_PAUSED && !igDayFull_() && countIgCall_()) {
     try {
-      countIgCall_(); const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
+      const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
       if (r.getResponseCode() === 200) {
         const j = JSON.parse(r.getContentText()); const d = j.data || j;
         const m = d.xdt_shortcode_media || d.shortcode_media || (d.items && d.items[0]) || (j.items && j.items[0]) || null;
@@ -2123,7 +2134,7 @@ function prefetchOwners(rows) {
     if (!timeLeft() || n >= 40) { LINKS_LEFT++; return; }
     const info = igLookup(codes[code]);
     if (info) { saveIgRow_(sh, cacheRow10(code, info)); n++; }
-    Utilities.sleep(300);
+    if (!IG_API_PAUSED) Utilities.sleep(300);
   });
   if (LINKS_LEFT) continueLater_();
 }
@@ -2425,6 +2436,19 @@ function runSmart_() {
   const busy = backfillBusy_();
   if (busy) { Logger.log('Smart tracker waits: ' + busy + ' still running');
     scheduleSmart_(5 * 60 * 1000); return; }
+  // one run at a time; the marker is also how the hourly check notices a run that Google stopped
+  let free = false;
+  try { free = withLock_(() => { if (smartRunning_()) return false; PropertiesService.getScriptProperties().setProperty('SMART_RUNNING', String(Date.now())); return true; }); } catch (e) { Logger.log('tracker: busy, in 3 minutes: ' + e); }
+  if (!free) { scheduleSmart_(3 * 60 * 1000); return; }
+  let ok = false;
+  try { runSmartNow_(); ok = true; }
+  finally {
+    PropertiesService.getScriptProperties().deleteProperty('SMART_RUNNING');
+    if (!ok) try { LEFTOVER_ASKED = false; PropertiesService.getScriptProperties().deleteProperty('SMART_CHAIN'); continueLater_(); } catch (e) { problem_('plan the next tracker run', e); }   // an error: again at the next fixed time
+  }
+}
+function smartRunning_() { const r = Number(PropertiesService.getScriptProperties().getProperty('SMART_RUNNING') || 0); return !!r && Date.now() - r < 7 * 60 * 1000; }
+function runSmartNow_() {
   try { syncPages(); } catch (e) { problem_('update the list of pages', e); }
   PropertiesService.getScriptProperties().deleteProperty('SMART_DUE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
@@ -4591,6 +4615,7 @@ function testsOf_(gh, branch) {
   try { runs = (gh('/commits/' + branch + '/check-runs').check_runs || []).filter(r => r.name === 'test'); } catch (e) { problem_('look for new code', e); }
   const r = runs[0];
   if (r && r.status === 'completed') return { state: /^(success|skipped|neutral)$/.test(r.conclusion) ? 'ok' : 'failed' };
+  if (r && age < 60) return { state: 'wait', min: 2 };       // the tests are still running: never use the code before they are done
   if (age < 10) return { state: 'wait', min: r ? 2 : Math.ceil(10 - age) };
   return { state: 'ok' };
 }
@@ -4687,11 +4712,27 @@ function afterUpdate() {
   return guard('afterUpdate', () => { hourlyJobs_(); });
 }
 
+// A Slack backfill that was cut off (error, or stopped by Google) starts again by itself, at most 5 times; then the next one in line gets its turn.
+function restartBackfill_(p, trig) {
+  if (trig.indexOf('runBackfill') >= 0) return;
+  const bf = JSON.parse(p.getProperty('BACKFILL') || '{}');
+  if (bf.chans && !bf.done) {
+    if (Date.now() - new Date(bf.updated || bf.started).getTime() < 7 * 60 * 1000) return;     // still working
+    const id = String(bf.started), old = JSON.parse(p.getProperty('BF_RESTARTS') || '{}'), n = old.id === id ? old.n + 1 : 1;
+    if (n <= 5) { p.setProperty('BF_RESTARTS', JSON.stringify({ id: id, n: n })); problem_('Slack backfill', 'it was cut off and starts again by itself (try ' + n + ' of 5)'); scheduleNext(5); return; }
+    bf.done = true; bf.finished = new Date().toISOString(); p.setProperty('BACKFILL', JSON.stringify(bf));
+    if (bf.hid) updateHistory(bf.hid, { state: 'failed', finished: bf.finished, result: 'cut off 5 times – please start it again' });
+    problem_('Slack backfill', 'given up after 5 tries: ' + (bf.names || []).join(', ') + '. Please start it again on the website.');
+  }
+  if (JSON.parse(p.getProperty('BF_QUEUE') || '[]').length) startNextQueued();
+}
 // Jobs that run every hour (with the look for new code) and once after every update.
 function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
+  // once: the names known by phone number move from the (public) code into the script's own settings
+  if (p.getProperty('WA_NAMES_MOVED') !== '1') { p.setProperty('WA_ALIASES', JSON.stringify(Object.assign({}, WA_NAMES_BASE, JSON.parse(p.getProperty('WA_ALIASES') || '{}')))); p.setProperty('WA_NAMES_MOVED', '1'); logRow_('info', 'sheet', 'Names moved', '', 0, 'known names: ' + Object.keys(JSON.parse(p.getProperty('WA_ALIASES'))).length); }
   // once: list the links that wait for the browser
   if (IG_API_PAUSED && p.getProperty('IG_PAUSE_LISTED') !== '1' && !paused_()) { p.setProperty('IG_PAUSE_LISTED', '1'); markSmartDirty(true); }
   if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { problem_('count the API calls', e); }
@@ -4703,6 +4744,9 @@ function hourlyJobs_() {
   // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
   try {
     const trig = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+    restartBackfill_(p, trig);
+    const r = Number(p.getProperty('SMART_RUNNING') || 0);
+    if (r && !smartRunning_()) { p.deleteProperty('SMART_RUNNING'); p.deleteProperty('SMART_CHAIN'); problem_('Smart tracker', 'Google stopped a run before it was finished; it runs again at the next fixed time'); if (trig.indexOf('runSmart') < 0) { LEFTOVER_ASKED = false; continueLater_(); } }
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
     if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && !trig.some(h => /^runWaMedia/.test(h))) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
   } catch (e) { problem_('restart waiting work', e); }
@@ -4806,7 +4850,9 @@ var GEMDAY = (function () {
   }
   function more() {
     later(8);                                                    // Google stops a run after 6 minutes: then this one goes on by itself
-    const s = state(); if (!s) { later(0); return; } const t0 = Date.now(), all = messages(), list = parts(all, s), sh = tab();
+    const s = state(); if (!s) { later(0); return; }
+    s.runs = (s.runs || 0) + 1; P().setProperty('GEMDAY_STATE', JSON.stringify(s)); if (s.runs > 30) { later(0); return 'stopped after 30 runs'; }
+    const t0 = Date.now(), all = messages(), list = parts(all, s), sh = tab();
     const have = {}; rows(sh, s.day).forEach(r => { if (r[5]) have[r[1]] = 1; });
     if (!list.length) { later(0); s.none = true; P().setProperty('GEMDAY_STATE', JSON.stringify(s)); return 'nothing new'; }
     s.parts = Math.min(list.length, MAX_PARTS); s.n = list.reduce((a, x) => a + x.length, 0); s.cut = Math.max(0, list.length - MAX_PARTS); s.tries++; s.err = '';
@@ -7168,7 +7214,7 @@ var MEDIA = (function () {
   // next run of the copying for one group (Drive export read in pieces – only the files needed are taken out)
   function continueWhatsApp(group, srcs, onProgress, slice) {
     const by = {};   // file name → its place in one of the group's exports (only the contents lists are read here)
-    srcs.forEach(x => { try { const z = ZIPR.open(ZIPR.driveRange(x.driveId), x.size); z.entries.forEach(en => { by[en.name.split('/').pop()] = { z: z, en: en }; }); } catch (e) {} });
+    srcs.forEach(x => { try { const z = ZIPR.open(ZIPR.driveRange(x.driveId), x.size); z.entries.forEach(en => { by[en.name.split('/').pop()] = { z: z, en: en }; }); } catch (e) { throw new Error('the WhatsApp export could not be opened, tried again: ' + (e.message || e)); } });
     return copyPending(group, name => by[name] ? by[name].z.extract(by[name].en) : null, name => by[name] && by[name].en.comp >= 45e6, onProgress, slice);
   }
 
@@ -7223,7 +7269,7 @@ var MEDIA = (function () {
         if (read >= 8 || Date.now() - t0 > 100 * 1000 || !timeLeft()) { left += todo.length; return; }
         try { requestText(o, have, sh, []); } catch (e) { problem_('read media ' + o.key, e); }
         const after = byMessage(have);
-        todo.forEach(id => { if (after[id] && after[id].done) m[id] = after[id]; else if (!after[id]) cache.put('MEDIA_FAIL_' + id, '1', 21600); else left++; });   // could not be opened: again in 6 hours
+        todo.forEach(id => { if (after[id] && after[id].done) m[id] = after[id]; else if (!after[id] && timeLeft()) cache.put('MEDIA_FAIL_' + id, '1', 21600); else left++; });   // could not be opened: again in 6 hours
         read += todo.length;
       });
     return { read: read, left: left };
@@ -7267,9 +7313,11 @@ var MEDIA = (function () {
   // fpsOut (optional array): the request photos' fingerprints are added to it
   function requestText(o, have, sh, fpsOut, textsOut) {
     const imgs = o.source === 'WhatsApp' ? waImages(o, have) : slackImages(o, have);
-    let txt = '';
+    let txt = '', lastKey = '';
     const clean = t => t === NO_TEXT ? '' : String(t || '');
     imgs.forEach(im => {
+      if (!timeLeft() && im.key !== lastKey) return;   // no time left: no new message is started (one that was started is finished, else its other pictures would be lost)
+      lastKey = im.key;
       const k = im.key + '|' + im.name, hit = im.row || have[k];
       if (hit && hit.r[6]) { txt += ' ' + clean(hit.r[6]); if (textsOut && clean(hit.r[6])) textsOut.push(clean(hit.r[6])); if (fpsOut && hit.r[9]) fpsOut.push(hit.r[9]); return; }
       let r = { text: '', link: '', fp: '' };
@@ -7322,7 +7370,7 @@ var MEDIA = (function () {
     } catch (e) { if (savedOnly) return { text: '', caption: '', cut: true }; }
     if (savedOnly) return { text: '', caption: '', none: true };
     const info = igLookup(url);
-    if (!info || !info.media) return { text: '', caption: '' };
+    if (!info || !info.media) return { text: '', caption: '', unread: !info };   // unread: not asked at all (API paused or daily limit)
     const sl = info.media.slides || [];
     const slideCaps = sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ');
     const slideText = [];
@@ -7533,6 +7581,7 @@ function verifyWithOCR(all) {
     let t = String(o.text || '') + ' ' + String(o.campaign || '').replace(/^Not named$/, '');
     const fps = [];
     try { t += ' ' + MEDIA.requestText(o, have, sh, fps); } catch (e) { problem_('read a request picture', e); }
+    if (!timeLeft()) { VERIFY_LEFT++; return; }
     const sc = mediaScore(t, post.text);
     let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) { problem_('compare pictures', e); }
     if (fps.length && pfps.length && IMGFP.same(fps, pfps)) {
@@ -7740,11 +7789,13 @@ function resolveWithMedia(all, PORTAL) {
       else o.why = String(o.why || '') + '; ' + prev.why;
       return;
     }
+    if (IG_API_PAUSED && !cmap[c.code]) { noteWaiting_('https://www.instagram.com/p/' + c.code + '/'); MEDIA_LEFT++; return; }   // waits for the browser
     if (budget <= 0 || !timeLeft()) { MEDIA_LEFT++; DOUBT_LEFT++; return; }
     budget--;
     if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
     let post;
     try { post = MEDIA.postText(c.code, o.live); } catch (e) { o.why += '; media check failed (' + String(e.message || e).slice(0, 60) + ')'; return; }
+    if (post.unread) { MEDIA_LEFT++; budget++; return; }        // waits for the browser: no decision, and it takes no other link's turn
     let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) { problem_('compare pictures', e); }
     const scored = cands.map(r => {
       let t = String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, '');
@@ -7752,6 +7803,7 @@ function resolveWithMedia(all, PORTAL) {
       try { t += ' ' + MEDIA.requestText(r, have, sh, fps, texts); } catch (e) { problem_('read a request picture', e); }
       return { r: r, s: mediaScore(t, post.text), img: pfps.length && IMGFP.same(fps, pfps), txt: sameText_(texts, post.slides) };
     }).sort((a, b) => b.s.score - a.s.score);
+    if (!timeLeft()) { MEDIA_LEFT++; DOUBT_LEFT++; return; }   // stopped in the middle: no decision is saved
     // Image check: exactly one request sent the same picture that went live → that request
     const imgHits = scored.filter(x => x.img);
     if (imgHits.length === 1) {

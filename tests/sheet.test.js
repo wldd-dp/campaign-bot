@@ -103,6 +103,72 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   w[0].splice(1, 4, 'Post', '07-12-2026 5:30 AM', 'theindianmemes', '08-12-2026 5:30 AM'); const L = run(), m = L.X.igCache().map[A];
   ok('filled in from the browser: known, and not waiting again', m && m.user === 'theindianmemes' && !t['IG cache'].some((r) => /^Waiting/.test(r[1])), t['IG cache']); }
 
+// 5g. the independent review of 28 Dec 2026: one test for each problem it found (made-up data)
+{ const D = Math.floor(Date.now() / 1000) - 12 * 86400, day = new Date(Date.now() + 19800000).toISOString().slice(0, 10), IGP = /scrapecreators.*instagram/, dec = (L) => L.slack.map(decodeURIComponent), old = '01-12-2026 5:30 AM';
+  const post = JSON.stringify({ data: { xdt_shortcode_media: { taken_at_timestamp: D, owner: { username: 'theindianmemes' } } } }), url = (c) => 'https://www.instagram.com/p/' + c + '/';
+  const enr = (t, reqs, ans, props) => { const L = load(t, { props: { SCRAPE_KEY: 'k', ...props }, fetch: (u) => (IGP.test(u) ? ans : null) }); L.g.Utilities.sleep = () => {}; L.X.enrichFromInstagram(reqs.map((c) => ({ live: url(c), why: '' }))); return L.fetched.filter((u) => IGP.test(u)).length; };
+  // 1. a deleted post is not paid for in every run; two rows with one new link = one call
+  const t1 = empty(); t1['IG cache'].push(['FakeGone2aa', 'Reel', old, 'theindianmemes', old, D]);
+  ok('review 1: deleted post, 4 runs = 1 call', [1, 2, 3, 4].map(() => enr(t1, ['FakeGone2aa'], [404, 'gone'])).join() === '1,0,0,0', t1['IG cache']);
+  const t1b = empty(); t1b['IG cache'].push(['FakeBusy2aa', 'Reel', old, 'theindianmemes', old, D]);
+  ok('review 1: a time-out is asked again after a day, not in the next run', [1, 2, 3].map(() => enr(t1b, ['FakeBusy2aa'], [500, 'busy'])).join() === '1,0,0' && t1b['IG cache'][1][3] === 'theindianmemes', t1b['IG cache']);
+  ok('review 1: two rows with the same new link = 1 call', enr(empty(), ['FakeTwice1a', 'FakeTwice1a'], [200, post]) === 1);
+  // 2. the daily limit cannot be counted = no call
+  ok('review 2: broken counter = no call', enr(empty(), ['FakeCap11aa'], [200, post], { IG_CALLS: '{broken' }) === 0);
+  // 3. one tracker run at a time
+  const R = load(empty(), { props: { SMART_RUNNING: String(Date.now() - 60000) } }); R.X.runSmart();
+  ok('review 3: a second run waits 3 minutes', R.triggers.filter((x) => x.fn === 'runSmart' && x.ms === 180000).length === 1 && !R.tabs['Smart requests'], R.triggers);
+  const S = load(empty()); S.X.saveIgRow_(S.X.igCache().sh, ['a', 'b']); S.X.saveIgRow_(S.X.igCache().sh, ['c', 'd']); ok('review 3: rows are added under a lock, lock given back', S.tabs['IG cache'].length === 3 && S.g.LockService.getScriptLock().hasLock() === false, S.tabs['IG cache']);
+  // 4. a backfill that was cut off starts again, 5 times; then the user is told
+  const ago = new Date(Date.now() - 3600000).toISOString(), pr = { BACKFILL: JSON.stringify({ chans: ['C1'], items: [], i: 0, done: false, started: ago, updated: ago, names: ['#x'] }) }, seen = []; let B;
+  for (let i = 0; i < 6; i++) { B = load(empty(), { props: { ...pr } }); B.X.restartBackfill_(B.g.PropertiesService.getScriptProperties(), []); seen.push(B.triggers.filter((x) => x.fn === 'runBackfill').length); Object.assign(pr, B.props); }
+  ok('review 4: cut-off backfill: 5 new starts, then given up and told', seen.join() === '1,1,1,1,1,0' && JSON.parse(pr.BACKFILL).done === true && dec(B).some((x) => /given up after 5 tries/.test(x)), [seen, dec(B)]);
+  const W = load(empty(), { props: { BACKFILL: JSON.stringify({ chans: ['C1'], done: false, started: new Date().toISOString() }) } }); W.X.restartBackfill_(W.g.PropertiesService.getScriptProperties(), []); ok('review 4: a backfill that still works is left alone', W.triggers.length === 0);
+  // 5. an error or a run stopped by Google: planned again, and the user is told
+  const E = load(empty()); E.g.SpreadsheetApp.getActiveSpreadsheet = E.g.SpreadsheetApp.openById = () => { throw new Error('Service Spreadsheets failed'); }; try { E.X.runSmart(); } catch (e) {}
+  ok('review 5: after an error the next run is planned', E.triggers.some((x) => x.fn === 'runSmart') && !E.props.SMART_RUNNING && dec(E).some((x) => /Spreadsheets failed/.test(x)), [E.triggers, dec(E)]);
+  const K = load(empty(), { props: { SMART_RUNNING: String(Date.now() - 3600000), LOOKUP_AUDIT: 'done' } }); K.X.hourlyJobs_();
+  ok('review 5: a run stopped by Google is noticed within the hour', K.triggers.some((x) => x.fn === 'runSmart') && !K.props.SMART_RUNNING && dec(K).some((x) => /stopped a run/.test(x)), [K.triggers, dec(K)]);
+  // 6. an export that does not open: photos stay waiting, tried again later, given up in the end
+  const M = load(empty(), { props: { WA_MEDIA_TODO: JSON.stringify({ 'Test group': { hid: '1', driveId: 'x', size: 100 } }) }, fetch: (u) => (/drive/.test(u) ? [503, 'busy'] : null) }); M.X.waMediaWorker_(0);
+  ok('review 6: export does not open: again in 5 minutes', M.triggers.some((x) => /^runWaMedia/.test(x.fn) && x.ms === 300000) && JSON.parse(M.props.WA_MEDIA_TODO)['Test group'].fail === 1, [M.triggers, M.props.WA_MEDIA_TODO]);
+  const MZ = load(empty(), { props: { WA_MEDIA_TODO: JSON.stringify({ G: { hid: '1', driveId: 'x', size: 100 } }) }, fetch: (u) => (/files\?q=/.test(u) ? [200, '{"files":[{"id":"dir","name":"x"}]}'] : /drive/.test(u) ? [503, 'busy'] : null) }); MZ.X.waMediaWorker_(0);
+  ok('review 6: the folder is there but the export does not open: not counted as done', MZ.props.WA_MEDIA_TODO.includes('"fail":1'), [MZ.triggers, MZ.props.WA_MEDIA_TODO]);
+  const M2 = load(empty(), { props: { WA_MEDIA_TODO: JSON.stringify({ 'Test group': { hid: '1', driveId: 'x', size: 100, fail: 12 } }) }, fetch: (u) => (/drive/.test(u) ? [503, 'busy'] : null) }); M2.X.waMediaWorker_(0);
+  ok('review 6: after 12 tries: stopped and told', !M2.triggers.length && M2.props.WA_MEDIA_TODO === '{}' && dec(M2).some((x) => /given up for Test group/.test(x)), [M2.triggers, dec(M2)]);
+  // ---- second look of the reviewer at the fixes
+  const likes = JSON.stringify({ data: { xdt_shortcode_media: { taken_at_timestamp: D, owner: { username: 'theindianmemes' }, edge_media_preview_like: { count: 5 } } } });
+  ok('review 1: two rows, one new link with likes = 1 call', enr(empty(), ['FakeTwice2a', 'FakeTwice2a'], [200, likes]) === 1);
+  const LK = load(empty()), lk = { n: 0 }, real = LK.g.LockService.getScriptLock(); LK.g.LockService.getScriptLock = () => ({ ...real, hasLock: () => false, tryLock: () => { lk.n++; return true; }, releaseLock() { lk.n += 100; } }); LK.X.saveIgRow_(LK.X.igCache().sh, ['a', 'b']); ok('review 3: the lock is really taken and given back', lk.n === 101, lk);
+  const HB = load(empty(), { props: { BACKFILL: pr.BACKFILL.replace('"done":true', '"done":false'), LOOKUP_AUDIT: 'done' } }); HB.X.hourlyJobs_(); ok('review 4: the hourly check really looks for it', HB.triggers.some((x) => x.fn === 'runBackfill'), HB.triggers);
+  const LB = load(empty()); LB.g.LockService.getScriptLock = () => ({ hasLock: () => false, waitLock() { throw new Error('Lock timeout'); }, tryLock: () => false, releaseLock() {} }); LB.X.runSmart(); ok('review 3: lock busy: the tracker comes back in 3 minutes', LB.triggers.some((x) => x.fn === 'runSmart' && x.ms === 180000), LB.triggers);
+  // a link whose post cannot be read gets its decision once; it is not paid for again and takes no other link's turn
+  const res = (t, codes, o) => { const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => (IGP.test(u) ? [404, 'gone'] : /drive\/v3\/files\?q=/.test(u) ? [200, '{"files":[{"id":"dir","name":"x"}]}'] : null), ...o }); L.g.Utilities.sleep = () => {}; if (o && o.before) o.before(L);
+    const all = codes.map((c) => ({ live: url(c), status: 'Live', page: 'theindianmemes', requestTs: D, why: '' })).concat([{ key: 'C1|1', status: 'Pending', page: 'theindianmemes', request: 'x', requestTs: D - 3600, text: 'made-up brief', campaign: 'Not named', why: '' }]);
+    L.X.resolveWithMedia(all, {}); return L.fetched.filter((u) => IGP.test(u)).length; };
+  const t7 = empty(); ['FakeLost1aa', 'FakeLost2aa', 'FakeLost3aa'].forEach((c) => t7['IG cache'].push([c, 'Check failed (404): gone', '', '', old]));
+  ok('second look 1: unreadable posts are asked once, not in every run', [1, 2, 3].map(() => res(t7, ['FakeLost1aa', 'FakeLost2aa', 'FakeLost3aa'])).join() === '3,0,0' && t7['IG cache'].slice(1).filter((r) => r[14]).length === 3, t7['IG cache']);
+  const t8 = empty(), WC = 'DhVvaaaaaaa'; ok('second look 1: paused: a waiting link gets no decision', res(t8, [WC], { apiPaused: true }) === 0 && t8['IG cache'].filter((r) => /^Waiting/.test(r[1])).length === 1 && !t8['IG cache'].slice(1).some((r) => r[14]), t8['IG cache']);
+  const t9 = empty(); t9['IG cache'].push([WC, 'Check failed (404): not available in the browser', '', '', old]); res(t9, [WC], { apiPaused: true }); ok('second look 4: a removed post does not go back to the browser list', t9['IG cache'].length === 2, t9['IG cache']);
+  // two workers: when one has given up, the other one changes nothing any more
+  const M3 = load(empty(), { props: { HISTORY: JSON.stringify([{ id: '1', state: 'failed' }]), WA_MEDIA_TODO: JSON.stringify({ G: { hid: '1', driveId: 'x', size: 100, fail: 5 } }) }, fetch: (u) => { if (/drive/.test(u)) { M3.props.WA_MEDIA_TODO = '{}'; return [503, 'busy']; } return null; } }); M3.X.waMediaWorker_(1);
+  ok('second look 2: a job given up stays given up', !M3.triggers.length && JSON.parse(M3.props.HISTORY)[0].state === 'failed', [M3.triggers, M3.props.HISTORY]);
+  // a message with 3 pictures that was started is finished, and the next message is not started when the time is over
+  const KEY = (n) => 'C0TEST0001|17966200' + n + '0.000100', t10 = empty(); let now = Date.now(), pics = 0; [1, 2].forEach((n) => t10['Slack log'].push([KEY(n), '', '#x', 'theindianmemes', 'Muskan', 'please post', '', '', 'a.jpg, b.jpg, c.jpg', '', 'No', '', '', '', '']));
+  const P3 = load(t10, { fetch: (u) => { if (/conversations.replies/.test(u)) { const n = /17966200(\d)0/.exec(decodeURIComponent(u))[1]; return [200, JSON.stringify({ ok: true, messages: [{ ts: '17966200' + n + '0.000100', files: ['a', 'b', 'c'].map((x) => ({ id: x, name: x + '.jpg', mimetype: 'image/jpeg', url_private: 'https://files.test/' + n + x })) }] })]; } if (/files\.test/.test(u)) { pics++; now += 280000; return [404, 'x']; } return null; } });
+  P3.g.Utilities.sleep = () => {}; P3.X.draftRows(true); pics = 0; now = Date.now(); const RD = P3.g.Date; P3.g.Date = new Proxy(RD, { get: (x, k) => (k === 'now' ? () => now : x[k]) });
+  P3.X.MEDIA.requestText({ source: 'Slack', key: KEY(1), msgs: [KEY(1), KEY(2)], from: 'Muskan' }, {}, P3.X.MEDIA.tab(), []); P3.g.Date = RD;
+  ok('second look 3: a message that was started is finished, no new one is started', pics === 3, pics);
+  // waiting links cost no waiting time and one read of the tab
+  const tw = empty(); for (let i = 0; i < 20; i++) tw['Slack log'].push(['C0TEST0001|' + (D + i * 60) + '.000100', '', '#x', 'theindianmemes', 'Shivalika Talukdar', url('DhVv' + String.fromCharCode(97 + i) + 'aaaaaa'), '', '', '', '', 'No', '', '', '', '']);
+  const TW = load(tw, { apiPaused: true, props: { SCRAPE_KEY: 'k' } }); let slept = 0; TW.g.Utilities.sleep = (x) => { slept += x; }; TW.X.draftRows(true); ok('review 8: 20 waiting links: listed, no sleeping', slept === 0 && tw['IG cache'].filter((r) => /^Waiting/.test(r[1])).length === 20, [slept, tw['IG cache'].length]);
+  const gh = (min, st) => (x) => (/check-runs/.test(x) ? { check_runs: [{ name: 'test', status: st, conclusion: st === 'completed' ? 'success' : null }] } : { commit: { committer: { date: new Date(Date.now() - min * 60000).toISOString() } } }), TT = load(empty());
+  ok('review: new code waits until its tests are done', TT.X.testsOf_(gh(20, 'in_progress'), 'main').state === 'wait' && TT.X.testsOf_(gh(20, 'completed'), 'main').state === 'ok');
+  const GM = load({}, { props: { GEMDAY_STATE: JSON.stringify({ from: 1, till: 2, tries: 0, day: 'x', runs: 28 }) } }); let g3 = 0; GM.g.SpreadsheetApp.getActiveSpreadsheet = GM.g.SpreadsheetApp.openById = () => { throw new Error('Service Spreadsheets failed'); }; for (let i = 0; i < 4; i++) { GM.triggers.length = 0; try { GM.X.GEMDAY.more(); } catch (e) {} g3 += GM.triggers.length; } ok('second look 6: Gemini stops by itself after 30 runs', GM.triggers.length === 0 && g3 === 2, [g3, GM.props.GEMDAY_STATE]);
+  // 9. small ones
+  const F = load(empty()); ok('review 9: a Slack text is never a formula', F.X.buildRow({ channel: 'C1', ts: '1796620000.000100', text: '=IMPORTXML("x")', user: 'U1' }, 'k')[5].startsWith("'="));
+  const Z = load(empty()); ok('review 9: an empty request is refused', JSON.parse(Z.g.doPost({ postData: { contents: 'null' } }).getContent()).ok === false && !(Z.tabs.Logs || []).length, Z.tabs.Logs); }
+
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
   for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }

@@ -26,7 +26,9 @@ module.exports = function load(tabs, o = {}) {
   // like the real Drive: a list is only looked up when it is read, so it also shows files made after it was asked for
   const lazy = (fn) => { let i = null; const go = () => i || (i = it(fn())); return { hasNext: () => go().hasNext(), next: () => go().next() }; };
   const folder = { getId: () => 'FOLDER', isTrashed: () => false, getFiles: () => lazy(() => files.filter((f) => !f.trashed)), getFilesByName: (n) => lazy(() => files.filter((f) => !f.trashed && f.getName() === n)), createFile: (b) => file(b.name) };
-  const trigger = () => { const t = { create() {} }; return new Proxy(t, { get: (x, k) => (k === 'create' ? x.create : () => trigger()) }); };
+  // triggers like the real ones: a list, with the time each one is set for
+  const triggers = o.triggers || [], trigger = (fn) => { const t = { fn, ms: 0, getHandlerFunction: () => fn }; const b = new Proxy({}, { get: (x, k) => (k === 'create' ? () => { triggers.push(t); return t; } : k === 'after' ? (ms) => { t.ms = ms; return b; } : () => b) }); return b; };
+  let locked = !!o.locked;
   const answer = (code, text, type, size) => ({ getResponseCode: () => code, getContentText: () => text, getHeaders: () => ({}), getAllHeaders: () => ({}), getBlob: () => { const b = { getBytes: () => ({ length: size || 0 }), getContentType: () => type || '', setName(n) { b.name = n; return b; } }; return b; } });
   const fetch = (u, q) => { fetched.push(u); const a = o.fetch && o.fetch(u, q); if (a) return answer(...a);
     if (/slack\.com/.test(u)) { slack.push(q && q.payload ? String(typeof q.payload === 'string' ? q.payload : JSON.stringify(q.payload)) : u); return answer(200, '{"ok":true,"messages":[],"channel":{"name":"test"},"user":{"real_name":"Person"}}'); }
@@ -34,11 +36,11 @@ module.exports = function load(tabs, o = {}) {
   const g = { console, Date, BigInt, Logger: { log() {} }, Utilities: { formatDate, sleep() {}, base64Encode: (x) => x, base64EncodeWebSafe: (x) => x, computeDigest: () => [1, 2, 3, 4], DigestAlgorithm: {}, Charset: {}, getUuid: () => 'uuid' },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, flush() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
-    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ hasLock: () => locked, waitLock() { locked = true; }, tryLock: () => (locked = true), releaseLock() { locked = false; } }) },
+    ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger(t) { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); }, newTrigger: trigger, getOAuthToken: () => 'x', getScriptId: () => 'x' }, UrlFetchApp: { fetch },
     ContentService: { MimeType: {}, createTextOutput: (t) => ({ setMimeType() { return this; }, getContent: () => t }) }, DriveApp: { createFolder: () => folder, getFolderById: () => folder, getFileById: (n) => files.filter((f) => f.getName() === n).pop(), getFoldersByName: () => it([folder]) } };
   vm.createContext(g);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8').replace('IG_API_PAUSED = true', 'IG_API_PAUSED = ' + !!o.apiPaused) + ';this.X={GEMDAY,MEDIA,problem_,continueLater_,nextLeftoverTime_,afterBackfill_,auditLookups,igCache,igLookup,markSmartDirty,dailyReport_,DASH,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8').replace('IG_API_PAUSED = true', 'IG_API_PAUSED = ' + !!o.apiPaused) + ';this.X={resolveWithMedia,runSmart,runBackfill,restartBackfill_,hourlyJobs_,enrichFromInstagram,saveIgRow_,smartRunning_,buildRow,waMediaWorker_,GEMDAY,MEDIA,problem_,continueLater_,nextLeftoverTime_,afterBackfill_,auditLookups,igCache,igLookup,markSmartDirty,dailyReport_,DASH,DOUBTS,SLACK2,draftRows,writeSmartTab,dailyBackup_,fixOldLinks_,saveHistory,history,jobsInfo,speedText_,backupText_,trimLogs_,testsOf_,updateFromGitHub_,p95_,CONFIG,reviewFlag,cleanName,repostOnly,logRow_,PRODUCTION_PAUSED};', g);
   const post = (body) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ secret: 's3cret', ...body }) } }).getContent());
-  return { g, X: g.X, tabs, props, slack, files, fetched, post };
+  return { g, X: g.X, tabs, props, slack, files, fetched, triggers, post };
 };
