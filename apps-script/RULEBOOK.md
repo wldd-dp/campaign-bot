@@ -582,7 +582,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 
 ## Live since 25 Dec 2026
 
-**No date limit:** a request is made for every month that was fetched, on WhatsApp exactly as on Slack. **An Instagram link is looked up once** (ScrapeCreators); the answer stays in the “IG cache” tab and is used again in every later backfill. A link that did not open is asked again after a day, three times at most.
+**No date limit:** a request is made for every month that was fetched, on WhatsApp exactly as on Slack. **An Instagram link is looked up once** (ScrapeCreators); the answer stays in the “IG cache” tab and is used again in every later backfill. A link that did not open is asked again after a day, three times at most. **A refused API key is not one of those tries** (ScrapeCreators answers 402 or 429: the key’s own credit limit is used up, even when the account still has credits): the link waits a day and is looked up again, however long it takes, and the user gets a Slack warning once a day to raise the key’s limit. (28 Dec 2026: the key’s limit of 10,000 credits was reached and 189 links failed in one run; Muskan’s FIM link of 27 Dec could not get its page.)
 
 Not proven yet on real data: OCR on many real pictures, doubt messages to the page managers, Slack channels other than theindianmemes, and WhatsApp groups other than Rahul DP Campaign.
 

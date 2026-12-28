@@ -48,6 +48,14 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('speed line of the nightly message', /2 visits, 95 of 100 were ready within 2\.9 s \(questions 2\.5 s\)\. 1 error/.test(L.X.speedText_()), L.X.speedText_());
   for (let i = 0; i < 5010; i++) g.push([new Date(), 'info', 'website', 'load', '', 1, '']); const cut = L.X.trimLogs_(); ok('old log rows are removed', cut === 5013 - 5000 && g.length === 5001, [cut, g.length]); }
 
+// 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
+{ const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
+  for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }
+  const L = load(t, { fetch: (u) => (/^https:\/\/api\.scrapecreators\.com\//.test(u) ? [402, body] : null) }), m = L.X.igCache().map;
+  ok('3 refused-key failures: the link is looked up again', !m.FakeCodeAAA1, m.FakeCodeAAA1); ok('3 real failures: the link is given up', !!m.FakeCodeBBB2);
+  L.X.igLookup('https://www.instagram.com/p/FakeCodeAAA1/'); L.X.igLookup('https://www.instagram.com/p/FakeCodeAAA1/');
+  ok('a refused key warns the user once a day', L.slack.length === 1 && /limit%20of%20500|limit of 500/.test(L.slack[0]), L.slack); }
+
 // 5. backup
 const N0 = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 { const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', good = (u) => (/export\?format=xlsx/.test(u) ? [200, '', xlsx, 90000] : null);

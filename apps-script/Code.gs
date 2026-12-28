@@ -1787,7 +1787,9 @@ function igCache() {
     // failed earlier – check again, unless Instagram said the post is gone or age-restricted (404 / 403)
     if (!r[3] && /^(Not found|Check failed)/.test(String(r[1])) && !/\((403|404)\)/.test(String(r[1]))) {
       // no needless API calls (user, 25 Dec): asked again only after a day, and 3 times at most
-      const f = failed[r[0]] = failed[r[0]] || { n: 0, at: 0, type: '' }; f.n++; f.type = String(r[1]); f.at = Math.max(f.at, istEpoch(String(r[4]).replace(/^'/, ''))); return;
+      // a refused key (402 / 429: the API key's own limit is used up) says nothing about the link: it waits a day, but is no try,
+      // so the link is not given up after 3 days of a full key (28 Dec 2026: 189 links failed with 402 in one run)
+      const f = failed[r[0]] = failed[r[0]] || { n: 0, at: 0, type: '' }; if (!IG_KEY_REFUSED.test(String(r[1]))) f.n++; f.type = String(r[1]); f.at = Math.max(f.at, istEpoch(String(r[4]).replace(/^'/, ''))); return;
     }
     map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), slideText: String(r[12] || ''), row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
@@ -1854,6 +1856,17 @@ function countIgCall_() {
   try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
     const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) {}
 }
+// ScrapeCreators refused the key itself (402 = the key's credit limit is used up, 429 = too many calls). The account balance can still be
+// high (the key has its own limit), so the daily low-credit warning does not see it: the user is told once a day from here.
+const IG_KEY_REFUSED = /^Check failed \((402|429)\)/;
+function igKeyRefused_(code, body) {
+  try { const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+    if (p.getProperty('IG_KEY_WARNED') === today) return; p.setProperty('IG_KEY_WARNED', today);
+    const lim = /api_key_credit_limit"?\s*:\s*(\d+)/.exec(String(body || ''));
+    slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators refuses the bot\'s API key (' + code + ')' + (lim ? ': the key\'s own limit of ' + lim[1] + ' credits is used up' : '') +
+      '. Until it is raised (or a new key is set) the bot cannot tell which page a link belongs to. Raise the key limit at app.scrapecreators.com; the links are looked up again by themselves.' });
+  } catch (e) { Logger.log('key refused: ' + e); }
+}
 function igLookup(url) {
   countIgCall_();
   let res;   // one failed lookup must not stop the caption check of all the other links
@@ -1861,6 +1874,7 @@ function igLookup(url) {
   catch (e) { return { type: 'Check failed: ' + String(e.message || e).slice(0, 120), at: '', user: '', retry: true }; }
   const code = res.getResponseCode();
   const body = res.getContentText();
+  if (code === 402 || code === 429) igKeyRefused_(code, body);
   if (code !== 200) return { type: 'Check failed (' + code + '): ' + body.slice(0, 150), at: '', user: '', retry: true };
   let j; try { j = JSON.parse(body); } catch (e) { return { type: 'Check failed: ' + body.slice(0, 150), at: '', user: '', retry: true }; }
   // The answer can come in a few shapes; take the first one that has the post.
