@@ -53,7 +53,7 @@ Link list check (mechanical, every run): every Instagram code in the period's ne
 STEP 4 – PORTAL COMES AFTER YOU
 The portal check is the last step and runs after this check: it fills names, card status and missing links, and marks the rows as final. Cards already in "Portal cards" may help you as proof (HARD RULE), but do not wait for new ones.
 
-STEP 4B – DOUBTS (page managers)
+STEP 4B – DOUBTS (questions for the user)
 First use the answers: every Doubts row with Status "Answered" and empty "Used on (IST)" → change the dashboard row as the answer says, write a Decisions row (who said what), fill "Used on (IST)". BEFORE you use an answer, compare it with the chat once more (user, 28 Dec 2026): read the whole thread to its last message, and the person's later messages about the same campaign.
   - The chat fits the answer, or says nothing about it → the answer settles it.
   - The chat says something else, or leaves it open (example: answered "No, it was dropped", but the last messages are "once you get the narrative, please share it" and "Sure") → do NOT use it yet: the row's Match = "To check", its status stays as it was before the answer, fill "Used on (IST)" of the old question, and write ONE follow-up row in Doubts with a new ID and the same Dashboard key. Question: "Are you sure? You answered “<their answer>”." Timeline: the usual lines, then the last messages in their exact words with date and "Open in Slack", then "Why not sure: <why we ask again, one short reason>". Options: their answer again as "Yes, …" and the other possible answers.
@@ -68,7 +68,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
   "Why not sure: <one short reason>". WhatsApp has no message link: write the group, date and time. A person who has not read the chat must understand it.
 - A request and a link: always exactly "Check if these two are the same campaign" (that wording puts it under "Links to check"; every other question goes under "Questions"), options "Yes, same campaign", "No, different campaigns" (never an "I don't know" option). Yes = the request and the link become one row; No = they stay two rows. Either way "To check" goes and the rows count in the totals.
 - Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
-- Status "New". Leave the last three columns empty. Answers come from the website. The bot tells the page manager and always Ritik only the count and the link on Slack (10 AM to 9 PM); you never send a DM.
+- Status "New". Leave the last three columns empty. Answers come from the website. The bot tells only Ritik (the user) the count and the link on Slack (10 AM to 9 PM), never the page managers (user, 28 Dec 2026); you never send a DM.
 - A campaign name typed on the website (Decisions, Decided by "Website", Question "Campaign name") stays: never put "Not named" back. Only a portal card's own name replaces it, unless the portal name is a shared one (TBD x DP Amplification …).
 - Never ask the same thing twice (only the one follow-up above): look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 

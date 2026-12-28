@@ -12,7 +12,7 @@ This is the first thing to check, for every row, on every run, by the Smart trac
 
 1. **Not 100% sure? Cross-check with everything there is:** the caption and hashtags, OCR on the slides or the video, the same picture, the portal card, the post itself.
 2. **Smart tracker still not sure:** it does not join them. The request and the link stay two rows, both “To check”, with the possible match in Notes, and Claude decides.
-3. **Claude still not sure:** it does not join them either. The question goes to the page manager (and Ritik) through the Doubts tab, and the row stays “To check” until there is an answer. **An answer is compared with the chat before it is used** (user, 28 Dec 2026): when the chat says something else or leaves it open, one follow-up question “Are you sure?” goes out with the reason and the exact messages, and the row stays “To check”. The second answer settles it. **Newer messages beat an older answer:** a live link or “take it live” that comes in the same thread later changes the row by itself, also when it was answered “Cancelled”. An answer can be changed on the website under “Past questions”; the newest one counts, and the next check corrects the row. Example: Goldi Solar, 23 Oct, answered “dropped”, but the chat ended with “once you get the narrative, please share it” – “Sure”. **An answer always needs a picked option** (user, 27 Dec 2026). A text in “Anything to add” is saved together with it and goes into the row’s Notes; a text alone is not saved.
+3. **Claude still not sure:** it does not join them either. The question goes to the user (Ritik) through the Doubts tab, and the row stays “To check” until there is an answer. **An answer is compared with the chat before it is used** (user, 28 Dec 2026): when the chat says something else or leaves it open, one follow-up question “Are you sure?” goes out with the reason and the exact messages, and the row stays “To check”. The second answer settles it. **Newer messages beat an older answer:** a live link or “take it live” that comes in the same thread later changes the row by itself, also when it was answered “Cancelled”. An answer can be changed on the website under “Past questions”; the newest one counts, and the next check corrects the row. Example: Goldi Solar, 23 Oct, answered “dropped”, but the chat ended with “once you get the narrative, please share it” – “Sure”. **An answer always needs a picked option** (user, 27 Dec 2026). A text in “Anything to add” is saved together with it and goes into the row’s Notes; a text alone is not saved.
 
 **100% sure means only:** the link is in the request’s own Slack thread; or it is a clear reply to the request on WhatsApp; or the caption, hashtag, OCR, same picture or portal card proves it, and the proof is written in Notes. **An insight message on Slack (“please share insights”, with a link) is only a help to find the link, never the proof.** The same person, the same day, the next message, the only open request or a “Done” are hints too.
 
@@ -37,7 +37,7 @@ Examples, both 25 Dec, theindianmemes: Krishna approved Prabhleen’s brief (“
 
 1. **All fine, or the caption is only general (“Random meme dump”):** the link is joined. Missing words are no sign of a wrong link. **A post with only a picture and no text:** in the request’s own thread it is 100% sure and joined; anywhere else, or when something looks wrong, it is a question for the page manager.
 2. **The link is from another page, or it clearly belongs to another campaign** (a hashtag of the other request, or its name on the portal card): it is **not joined**. The request stays **Pending**, and the link gets **no row of its own**, also not for the other page.
-3. **Ask the page manager** through the Doubts tab, for example “This link is from sarcastic.ind, not theindianmemes. Is it the right link?” or “This link does not look like this campaign. Is it the right link?”, with the options “Yes, it is the right link” and “No, wrong link”.
+3. **Ask the user** through the Doubts tab, for example “This link is from sarcastic.ind, not theindianmemes. Is it the right link?” or “This link does not look like this campaign. Is it the right link?”, with the options “Yes, it is the right link” and “No, wrong link”.
 4. **Yes:** the link goes into the request’s row, and the row takes the page of the link. **No:** the request stays Pending until the right link comes. The same link is never asked about twice.
 
 This rule is for a link sent in answer to a request. A link with no request near it still follows the first HARD RULE.
@@ -48,7 +48,7 @@ This rule is for a link sent in answer to a request. A link with no request near
 
 1. **Yes:** Pending.
 2. **No:** it can never be Pending, whatever words were used. Moved to another page, replaced or dropped = Cancelled. Paused or later = On hold. The client said no = Rejected by client.
-3. **Not clear:** it stays as it is, and the question goes to the page manager through the Doubts tab.
+3. **Not clear:** it stays as it is, and the question goes to the user through the Doubts tab.
 4. **Last look before saving:** the note and the status must say the same thing. A note like “shifted to sarcaxmic” with the status Pending is a mistake.
 
 The rules in this rulebook are examples of what people write. They do not replace understanding the chat.
@@ -428,7 +428,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 
 When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there.
 
-- **Who gets it:** the page’s manager, and **Ritik always, for every page**.
+- **Who gets it:** **only Ritik (the user), for every page.** The page managers get no Slack message (user, 28 Dec 2026: “page managers ko mat bhej, mujhe hi bheja kar”). Anyone who opens the website can still see and answer the questions.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.
 - **On Slack** (user, 25 Dec 2026): only one short message per person, “There are 2 questions waiting for you and 3 links to check”, with the link to the website. The questions themselves are not sent on Slack, and answers are taken on the website only.
 - **The answer** is used at the next Claude check and noted in Decisions. Until then the row stays “To check”. No answer = it stays “To check”.

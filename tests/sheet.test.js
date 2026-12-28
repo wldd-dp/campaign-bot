@@ -47,7 +47,7 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
 
 // every link to the questions opens at the questions (?check=…)
 { const L = load(empty()), q = [['D1', '', 'theindianmemes', '', '', '', 'Still open?', '', 'Sent', '', '', '']], P = L.g.PropertiesService.getScriptProperties();
-  ok('Slack message for everything: check=all', /cat=All&check=all$/.test(L.X.DOUBTS.text('U0BARFAHDL5', q))); ok('Slack message for a page manager: only the own pages', /&check=theindianmemes/.test(L.X.DOUBTS.text('U097Q6S7CSU', q)));
+  ok('Slack message for everything: check=all', /cat=All&check=all$/.test(L.X.DOUBTS.text('U0BARFAHDL5', q))); ok('Slack message for a page manager: only the own pages', /&check=theindianmemes/.test(L.X.DOUBTS.text('U097Q6S7CSU', q))); ok('questions go only to Ritik, never to a page manager (user, 28 Dec)', JSON.stringify(L.X.DOUBTS.people('theindianmemes / sarcaxmic')) === '["U0BARFAHDL5"]');
   L.X.fixOldLinks_(P); const n = L.slack.length + L.fetched.length, u = decodeURIComponent(L.slack.join(' ')); L.X.fixOldLinks_(P); ok('old messages get the new link, once', (u.match(/check=all/g) || []).length === 2 && L.slack.length + L.fetched.length === n, L.slack);
   for (const f of ['apps-script/Code.gs', 'src/index.js']) { const t = require('fs').readFileSync(__dirname + '/../' + f, 'utf8').split('\n').filter((l) => /cat=All['"]/.test(l) && !/const SITE = /.test(l)); ok(f + ': no link without check', !t.length, t); } }
 

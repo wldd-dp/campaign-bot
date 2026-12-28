@@ -4434,6 +4434,7 @@ var WACHAT = (function () {
 const DOUBT_TAB = 'Doubts';
 const DOUBT_HEADERS = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'];
 const DOUBT_ALWAYS = 'U0BARFAHDL5';                       // Ritik: every doubt of every page
+const DOUBTS_TO_MANAGERS = false;                         // user, 28 Dec 2026: "page managers ko mat bhej, mujhe hi bheja kar" – only Ritik gets the Slack message
 const PAGE_MANAGERS = {
   'theindianmemes': ['U097Q6S7CSU'], 'sarcaxmic': ['U097Q6S7CSU'], 'jhalla.wallah': ['U097Q6S7CSU'],                                    // Shivalika
   'indiansavagetexts': ['U097BD1ND9S'],                                                                                                 // Aaditya
@@ -4452,6 +4453,7 @@ var DOUBTS = (function () {
   function tab() { return book_().getSheetByName(DOUBT_TAB); }
   function rows(sh) { return sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, DOUBT_HEADERS.length).getValues().map((r, i) => ({ n: i + 2, r: r.map(x => String(x === null || x === undefined ? '' : x)) })) : []; }
   function people(page) {
+    if (!DOUBTS_TO_MANAGERS) return [DOUBT_ALWAYS];
     const out = []; String(page || '').split(/\s*[\/,]\s*/).forEach(p => (PAGE_MANAGERS[p.trim().replace(/^@/, '')] || []).forEach(u => { if (out.indexOf(u) < 0) out.push(u); }));
     if (out.indexOf(DOUBT_ALWAYS) < 0) out.push(DOUBT_ALWAYS); return out;
   }
