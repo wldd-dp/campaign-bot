@@ -7018,8 +7018,9 @@ var MEDIA = (function () {
   function savedImages(code) {
     const dir = folder('Campaign bot media/Posts');
     const q = "name contains '" + code + "-' and '" + dir + "' in parents and trashed = false";
-    const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=50').getContentText()).files || [];
-    return f.filter(x => x.name.indexOf(code + '-') === 0).sort((a, b) => parseInt(a.name.slice(code.length + 1)) - parseInt(b.name.slice(code.length + 1)));
+    const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=1000').getContentText()).files || [], seen = {};
+    // each picture once: some links have hundreds of copies from 25 to 28 Dec 2026 (looked up again and again)
+    return f.filter(x => x.name.indexOf(code + '-') === 0 && !seen[x.name] && (seen[x.name] = 1)).sort((a, b) => parseInt(a.name.slice(code.length + 1)) - parseInt(b.name.slice(code.length + 1)));
   }
   function listPosts(token) {
     const q = "'" + folder('Campaign bot media/Posts') + "' in parents and trashed = false";
