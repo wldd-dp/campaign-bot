@@ -87,6 +87,13 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   const r = S().filter((x) => /read media/.test(x)); ok('same error for another file: one message, no key in it', r.length === 1 && !/SECRET/.test(S().join() + JSON.stringify(t.Logs)), r);
   L.post({ action: 'log', row: { level: 'error', part: 'website', event: 'load', ms: 5, details: 'errors 7' } }); ok('website errors too', S().some((x) => /website: load/.test(x)), L.slack); }
 
+// 5f. one test call on request: exactly one look-up, never a second one
+{ const t = empty(), body = JSON.stringify({ success: true, credits_remaining: 900, credits_charged: 1, api_key_credits_used: 11, data: { xdt_shortcode_media: { taken_at_timestamp: 1796620000, owner: { username: 'theindianmemes' } } } });
+  t['IG cache'].push(['FakeWait1aa', 'Check failed (402): limit', '', '', '28-12-2026 5:43 AM']); t['IG cache'].push(['FakeGone1aa', 'Check failed (404): gone', '', '', '28-12-2026 5:43 AM']);
+  const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => (/credit-balance/.test(u) ? [200, '{"creditCount":901}'] : /scrapecreators/.test(u) ? [200, body] : null) }), p = L.g.PropertiesService.getScriptProperties();
+  L.X.creditTest_(p); L.X.creditTest_(p); const n = L.fetched.filter((u) => /instagram\/post/.test(u)), row = (t.Logs || []).slice(-1)[0] || [];
+  ok('one test call: one look-up, numbers noted, answer saved', n.length === 1 && /FakeWait1aa/.test(n[0]) && /before 901; status 200, credits_remaining:900, credits_charged:1, api_key_credits_used:11/.test(row[6]) && t['IG cache'].some((r) => r[0] === 'FakeWait1aa' && r[3] === 'theindianmemes'), [n, row]); }
+
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
   for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }

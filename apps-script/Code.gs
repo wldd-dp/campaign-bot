@@ -1899,14 +1899,16 @@ function igKeyRefused_(code, body) {
       '. Until it is raised (or a new key is set) the bot cannot tell which page a link belongs to. Raise the key limit at app.scrapecreators.com; the links are looked up again by themselves.' });
   } catch (e) { problem_('key refused', e); }
 }
-function igLookup(url) {
-  if (igDayFull_()) return null;
+let LAST_CREDITS = '';                           // the credit numbers of the last answer (never the key)
+function igLookup(url, always) {
+  if (!always && igDayFull_()) return null;
   countIgCall_();
   let res;   // one failed lookup must not stop the caption check of all the other links
   try { res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true }); }
   catch (e) { return { type: 'Check failed: ' + String(e.message || e).slice(0, 120), at: '', user: '', retry: true }; }
   const code = res.getResponseCode();
   const body = res.getContentText();
+  LAST_CREDITS = 'status ' + code + ', ' + (body.match(/"[a-z_]*credit[a-z_]*"\s*:\s*-?\d+/gi) || []).join(', ').replace(/"/g, '');
   if (code === 402 || code === 429) igKeyRefused_(code, body);
   if (code !== 200) return { type: 'Check failed (' + code + '): ' + body.slice(0, 150), at: '', user: '', retry: true };
   let j; try { j = JSON.parse(body); } catch (e) { return { type: 'Check failed: ' + body.slice(0, 150), at: '', user: '', retry: true }; }
@@ -4693,6 +4695,7 @@ function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
+  try { creditTest_(p); } catch (e) { problem_('one test call', e); }
   if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { problem_('count the API calls', e); }
   try { GEMDAY.ensure(); } catch (e) { problem_('Gemini day', e); }
   try { fixOldLinks_(p); } catch (e) { problem_('repair old links', e); }
@@ -7553,6 +7556,19 @@ function verifyWithOCR(all) {
   });
 }
 
+// One look-up on request (user, 28 Dec 2026, 8:15 PM): the newest link that still waits, with the credits before and after. Runs once per id.
+const CREDIT_TEST = '2026-12-28 20:15';
+function creditTest_(p) {
+  if (!CREDIT_TEST || p.getProperty('CREDIT_TEST') === CREDIT_TEST) return;
+  p.setProperty('CREDIT_TEST', CREDIT_TEST);                                 // first, so it can never run twice
+  const { sh } = igCache(), rows = sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 4).getValues(), good = {};
+  rows.forEach(r => { if (r[3]) good[r[0]] = 1; });
+  const r = rows.filter(x => IG_KEY_REFUSED.test(String(x[1])) && !good[x[0]] && !/^share:/.test(x[0])).pop(); if (!r) return;
+  const before = readCredits_(), info = igLookup('https://www.instagram.com/p/' + r[0] + '/', true), ok = !!(info && info.user);
+  if (ok) saveIgRow_(sh, cacheRow10(r[0], info));
+  const t = 'link ' + r[0] + ': ' + (ok ? 'answered (@' + info.user + ')' : 'no answer') + '; account before ' + before + '; ' + LAST_CREDITS;
+  logRow_('info', 'sheet', 'One test call', '', 0, t);
+}
 // One-time count (user, 28 Dec 2026: "how many API calls did we really make?"). Every look-up of a link of our pages saved its pictures
 // in Drive with the exact time, "<link code>-1.jpg" first, so one such file = one paid look-up. Tab "Look-up audit": code + time, one row each.
 function auditLookups() {
