@@ -72,6 +72,12 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   L.X.auditLookups(); const a = (t['Look-up audit'] || []).slice(1).map((r) => r[0] + ' ' + r[1]);
   ok('one row per look-up, not per picture', a.join('|') === 'FakeA 2026-12-07 11:30:10|Fake-B 2026-12-07 11:30:12|FakeA 2026-12-07 11:30:30', a); L.X.auditLookups(); ok('counted once only', t['Look-up audit'].length === 4, t['Look-up audit']); }
 
+// 5c2. the same link is not looked up again for its pictures, also when reading them fails; and not for the caption when its row is on the dashboard
+{ const t = empty(), D = Date.UTC(2026, 11, 7, 6) / 1000, post = JSON.stringify({ success: true, data: { xdt_shortcode_media: { taken_at_timestamp: D, display_url: 'https://pic.test/a.jpg', owner: { username: 'someone.else' } } } });
+  t['IG cache'].push(['FakeText1aa', 'Post', '07-12-2026 11:30 AM', 'someone.else', '07-12-2026 11:40 AM', D]);
+  const n = [1, 2, 3].map(() => { const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => (/scrapecreators/.test(u) ? [200, post] : null) }); try { L.X.MEDIA.postText('FakeText1aa', 'https://www.instagram.com/p/FakeText1aa/'); } catch (e) {} return L.fetched.filter((u) => /scrapecreators.*instagram/.test(u)).length; });
+  ok('pictures that cannot be read: one look-up in all', n.join() === '1,0,0', n); }
+
 // 5d. work left over waits for 4 fixed times a day, never "again in a minute" for ever (user, 28 Dec 2026)
 { const at = (x) => new Date(x + '+05:30').getTime(), show = (x) => new Date(x + 19800000).toISOString().slice(0, 16), L = load(empty()), N = (x) => show(L.X.nextLeftoverTime_(at(x)));
   ok('the next fixed time', [N('2026-12-07T09:00:00'), N('2026-12-07T10:42:00'), N('2026-12-07T15:00:00'), N('2026-12-07T23:30:00')].join() === '2026-12-07T10:43,2026-12-07T14:43,2026-12-07T18:43,2026-12-08T10:43', N('2026-12-07T10:42:00'));

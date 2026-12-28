@@ -1812,7 +1812,7 @@ function igCache() {
       // so the link is not given up after 3 days of a full key (28 Dec 2026: 189 links failed with 402 in one run)
       const f = failed[r[0]] = failed[r[0]] || { n: 0, at: 0, type: '' }; if (!IG_KEY_REFUSED.test(String(r[1]))) f.n++; f.type = String(r[1]); f.at = Math.max(f.at, istEpoch(String(r[4]).replace(/^'/, ''))); return;
     }
-    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), slideText: String(r[12] || ''), row: i + 2,
+    map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), slideText: String(r[12] || '').replace(/^–$/, ''), textRead: String(r[12] || '') !== '', row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
   Object.keys(failed).forEach(c => { const f = failed[c]; if (!map[c] && (f.n >= 3 || Date.now() / 1000 - f.at < 86400))
@@ -1854,22 +1854,8 @@ function saveLinkImages(code, info) {
 }
 function cacheRow10(code, info) { saveLinkImages(code, info); const m = info && info.media; return cacheRow(code, info).concat([String((m && m.caption) || '').slice(0, 2000), m && m.slides ? m.slides.length : '', slideCapsOf(info)]); }
 
-// The caption of a post, for brand checks when two asks could fit one link. Read from the IG cache;
-// fetched once from Instagram (1 call) only when missing – so only in confusing cases.
-function captionFor(sh, map, code) {
-  const info = map[code];
-  if (!info) return '';
-  if (info.caption) return info.caption;
-  if (info.slidesN !== '') return '';   // looked up before (the Slides count is filled): the post has no caption – not asked again
-  if (info.captionTried || !timeLeft() || !CONFIG.SCRAPE_KEY || /PASTE_/.test(CONFIG.SCRAPE_KEY)) return '';
-  info.captionTried = true;
-  const f = igLookup('https://www.instagram.com/p/' + code + '/');
-  if (!f || !f.media) return '';   // lookup failed: may be tried again later
-  const cap = String(f.media.caption || '').slice(0, 2000);
-  info.caption = cap; info.slideCaps = slideCapsOf(f); info.slidesN = String((f.media.slides || []).length);
-  if (info.row) sh.getRange(info.row, 10, 1, 3).setValues([[cap, (f.media.slides || []).length, info.slideCaps]]);
-  return cap;
-}
+// The caption of a post, for brand checks when two asks could fit one link. Read from the IG cache, only what the first look-up saved: a known link is never looked up again for its caption (user: the API is not used again for the same links)
+function captionFor(sh, map, code) { return (map[code] && map[code].caption) || ''; }
 // caption + every slide's own caption of a link (no OCR)
 function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const i = map[code] || {}; return (cap + ' ' + (i.slideCaps || '')).trim(); }
 
@@ -7309,7 +7295,7 @@ var MEDIA = (function () {
   // text of the live post: caption + each slide's caption + the text on every slide (fresh lookup: image links expire)
   function postText(code, url, savedOnly) {
     // read before → the text is in IG cache
-    try { const ci = igCache().map[code]; if (ci && ci.slideText) return { text: [ci.caption, ci.slideCaps, ci.slideText].join(' '), caption: ci.caption, slides: ci.slideText }; } catch (e) {}
+    try { const ci = igCache().map[code]; if (ci && ci.textRead) return { text: [ci.caption, ci.slideCaps, ci.slideText].join(' '), caption: ci.caption, slides: ci.slideText }; } catch (e) {}
     // saved at the first lookup → read those (no Instagram call); caption + slide captions from IG cache
     try {
       const saved = savedImages(code);
@@ -7318,16 +7304,21 @@ var MEDIA = (function () {
         const slideText = []; let cut = false;
         saved.forEach((f, i) => { if (!timeLeft()) { cut = true; return; } try { const t = ocrFile(f.id, f.mimeType); if (t) slideText.push('slide ' + (i + 1) + ': ' + t); } catch (e) {} });
         if (cut && savedOnly) return { text: '', caption: '', cut: true };
-        if (ci.row) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000)); } catch (e) { problem_('save the text of a post', e); }
+        if (ci.row && !cut) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000) || NO_TEXT); } catch (e) { problem_('save the text of a post', e); }
         return { text: [ci.caption || '', ci.slideCaps || '', slideText.join(' ')].join(' '), caption: ci.caption || '', slides: slideText.join(' ') };
       }
     } catch (e) { if (savedOnly) return { text: '', caption: '', cut: true }; }
     if (savedOnly) return { text: '', caption: '', none: true };
     const info = igLookup(url);
     if (!info || !info.media) return { text: '', caption: '' };
-    const sl = info.media.slides || [], dir = folder('Campaign bot media/Posts');
+    const sl = info.media.slides || [];
     const slideCaps = sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ');
     const slideText = [];
+    // saved before the pictures are read: whatever goes wrong after this, the link is never looked up a second time
+    let c = igCache(); if (!(c.map[code] && c.map[code].row)) { saveIgRow_(c.sh, cacheRow10(code, info)); c = igCache(); }
+    const row = c.map[code] && c.map[code].row, keep = t => { if (row) c.sh.getRange(row, 10, 1, 4).setValues([[String(info.media.caption || '').slice(0, 2000), sl.length, slideCaps.slice(0, 4000), t.slice(0, 20000) || NO_TEXT]]); };
+    keep('');
+    const dir = folder('Campaign bot media/Posts');
     sl.slice(0, 20).forEach((x, i) => {
       if (!x.img || !timeLeft()) return;              // stop before Google's 6-minute limit
       try {
@@ -7338,8 +7329,7 @@ var MEDIA = (function () {
       } catch (e) { problem_('read the text on a slide', e); }
     });
     try {
-      const c = igCache(); const row = c.map[code] && c.map[code].row;
-      if (row) c.sh.getRange(row, 10, 1, 4).setValues([[String(info.media.caption || '').slice(0, 2000), sl.length, slideCaps.slice(0, 4000), slideText.join(' | ').slice(0, 20000)]]);
+      if (slideText.length) keep(slideText.join(' | '));
     } catch (e) { problem_('save the text of a post', e); }
     return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '', slides: slideText.join(' ') };
   }
