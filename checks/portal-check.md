@@ -18,6 +18,17 @@ Then, inside the page, keep only cards whose submitted_at is in the period, on o
 
 3. SAVE in the tab "Portal cards": Link code | Live link | Page | Campaign name | Portal card status | Went live (IST) | Added on portal (IST) | Likes | Comments | Views | Read at (IST). One row per link: a link that is there already is updated, not added again. If a link has an Approved and a Rejected card, write Approved.
 
+3B. INSTAGRAM LINKS IN THE BROWSER (user, 28 Dec 2026: the API is paused, so the links are opened by hand here). Same built-in browser. Only posts from 1 November 2026 on. This step never stops the rest of the portal check: whatever happens here, go on with step 4.
+a) List A: rows of the tab "IG cache" (bot sheet) whose column B is "Waiting: open in browser" and whose code (column A) has no other row with an account in column D. List B: Live rows on the dashboard with a post or reel link (no story), went live more than 7 days ago, with Likes, Comments and Views all empty. First A, then B, newest first, AT MOST 25 LINKS PER RUN. The rest is for the next run.
+b) Open one link after the other in the same tab, https://www.instagram.com/p/<code>/, wait about 5 seconds, read, then wait another 5 to 10 seconds before the next one. Read with javascript_tool only what the page shows:
+JSON.stringify({url:location.href,own:(document.querySelector('meta[property="og:url"]')||{}).content,d:(document.querySelector('meta[property="og:description"]')||{}).content,t:(document.querySelector('time')||{}).dateTime,next:!!document.querySelector('[aria-label="Next"]')})
+"og:url" has the page name and p or reel; "og:description" starts with likes, comments and page name, then the caption. The code of the address must be the code you opened, else read nothing from it. Reel = "/reel/", Carousel = "Next" is there, else Post. The page name comes from og:url. If the post is a collab, the first name is the owner; when one of our pages (Pages tab, or the 16 pages in the rulebook) is named next to it in the header, write our page.
+c) List A: fill THAT row of "IG cache", columns A to K: Code (unchanged) | Reel, Carousel or Post | Posted at (dd-mm-yyyy h:mm AM/PM, IST; empty if the page shows no time) | page name without @ | checked now (dd-mm-yyyy h:mm AM/PM) | empty | Likes | Comments | "-" | Caption (at most 2000 characters) | empty. Likes and Comments only when the post is more than 7 days old, else leave them empty. "Page not available" / removed / private: column B "Check failed (404): not available in the browser", nothing else.
+List B: write Likes and Comments into the dashboard row (columns K, L). Views stay empty: Instagram does not show them there. A number like "55K" is written as 55000. Hidden likes: leave them empty and write the comments.
+d) STOP this step at once, and open no more Instagram pages in this run, when Instagram shows a login page, "Try again later", "suspicious activity", a check that you are human, or two pages in a row that do not load. Never log in, never solve a check, never try another browser or address, never like, follow, comment or message.
+e) Never decide anything here: which request a link belongs to is for the Smart tracker and the next Claude check.
+In the Daily check row (step 7) write: "Instagram: <n> opened, <n> filled, <n> not available, <n> still waiting", and if it was stopped, what Instagram showed.
+
 4. COMPLETE THE ROWS (dashboard, tab Requests), by apps-script/RULEBOOK.md, "Portal rules":
 - A card is matched BY ITS LINK (column S). Approved card: its name is the campaign name; fill Portal card status; Source "Slack" → "Portal + Slack", "WhatsApp" → "Portal + WhatsApp"; missing likes, comments, views.
 - A request with no link takes a card's link only when it is the same page, went live within 20 days after the ask, the brand matches and only one card fits: Notes "Link found on portal, not on Slack". A name many campaigns share ("TBD x DP Amplification") is no proof: open the post.
@@ -30,4 +41,4 @@ Then, inside the page, keep only cards whose submitted_at is in the period, on o
 
 7. LOG: one row in Daily check: "PORTAL <period>" | Checked on (dd-mm-yyyy h:mm AM/PM) | Done, or "Not done – <reason>" | cards read, new, changed | Still pending or None. No Slack message.
 
-NEVER upload, edit or submit anything on the portal. No new tabs or sheets.
+NEVER upload, edit or submit anything on the portal or on Instagram. No new tabs or sheets.

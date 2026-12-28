@@ -93,12 +93,15 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   const r = S().filter((x) => /read media/.test(x)); ok('same error for another file: one message, no key in it', r.length === 1 && !/SECRET/.test(S().join() + JSON.stringify(t.Logs)), r);
   L.post({ action: 'log', row: { level: 'error', part: 'website', event: 'load', ms: 5, details: 'errors 7' } }); ok('website errors too', S().some((x) => /website: load/.test(x)), L.slack); }
 
-// 5f. one test call on request: exactly one look-up, never a second one
-{ const t = empty(), body = JSON.stringify({ success: true, credits_remaining: 900, credits_charged: 1, api_key_credits_used: 11, data: { xdt_shortcode_media: { taken_at_timestamp: 1796620000, owner: { username: 'theindianmemes' } } } });
-  t['IG cache'].push(['FakeWait1aa', 'Check failed (402): limit', '', '', '28-12-2026 5:43 AM']); t['IG cache'].push(['FakeGone1aa', 'Check failed (404): gone', '', '', '28-12-2026 5:43 AM']);
-  const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => (/credit-balance/.test(u) ? [200, '{"creditCount":901}'] : /scrapecreators/.test(u) ? [200, body] : null) }), p = L.g.PropertiesService.getScriptProperties();
-  L.X.creditTest_(p); L.X.creditTest_(p); const n = L.fetched.filter((u) => /instagram\/post/.test(u)), row = (t.Logs || []).slice(-1)[0] || [];
-  ok('one test call: one look-up, numbers noted, answer saved', n.length === 1 && /FakeWait1aa/.test(n[0]) && /before 901; status 200, credits_remaining:900, credits_charged:1, api_key_credits_used:11/.test(row[6]) && t['IG cache'].some((r) => r[0] === 'FakeWait1aa' && r[3] === 'theindianmemes'), [n, row]); }
+// 5f. API paused: no paid call; unknown links from 1 November on wait in "IG cache" for the browser, once; a row filled from the browser is used
+{ const t = empty(), al = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const code = (ms) => { let n = BigInt(ms - 1314220021721) << 23n, s = ''; while (n > 0n) { s = al[Number(n & 63n)] + s; n >>= 6n; } return s; }, A = code(Date.UTC(2026, 11, 7)), B = code(Date.UTC(2026, 9, 7)), D = Date.UTC(2026, 11, 7, 6) / 1000;
+  [A, B].forEach((c, i) => t['Slack log'].push(['C0TEST0001|' + (D + i * 60) + '.000100', '', '#x', 'theindianmemes', 'Shivalika Talukdar', 'https://www.instagram.com/p/' + c + '/', '', '', '', '', 'No', '', '', '', '']));
+  const run = () => { delete t['Smart requests']; const L = load(t, { apiPaused: true, props: { SCRAPE_KEY: 'k' } }); L.g.Utilities.sleep = () => {}; L.X.draftRows(true); return L; };
+  const n = run().fetched.concat(run().fetched).filter((u) => /scrapecreators/.test(u)).length, w = t['IG cache'].filter((r) => /^Waiting/.test(r[1]));
+  ok('paused: no call, the November/December link waits once', n === 0 && w.length === 1 && w[0][0] === A, [n, w]);
+  w[0].splice(1, 4, 'Post', '07-12-2026 5:30 AM', 'theindianmemes', '08-12-2026 5:30 AM'); const L = run(), m = L.X.igCache().map[A];
+  ok('filled in from the browser: known, and not waiting again', m && m.user === 'theindianmemes' && !t['IG cache'].some((r) => /^Waiting/.test(r[1])), t['IG cache']); }
 
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
