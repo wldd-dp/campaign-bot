@@ -48,6 +48,15 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('speed line of the nightly message', /2 visits, 95 of 100 were ready within 2\.9 s \(questions 2\.5 s\)\. 1 error/.test(L.X.speedText_()), L.X.speedText_());
   for (let i = 0; i < 5010; i++) g.push([new Date(), 'info', 'website', 'load', '', 1, '']); const cut = L.X.trimLogs_(); ok('old log rows are removed', cut === 5013 - 5000 && g.length === 5001, [cut, g.length]); }
 
+// 5b. a link is looked up ONCE, in all runs together (28 Dec 2026: the answers were never saved, 10,000 credits were used up; made-up links)
+{ const t = empty(), D = Date.UTC(2026, 11, 7, 6) / 1000, post = JSON.stringify({ success: true, data: { xdt_shortcode_media: { is_video: false, taken_at_timestamp: D, owner: { username: 'theindianmemes' }, edge_media_to_caption: { edges: [{ node: { text: 'a made-up caption' } }] } } } });
+  for (let i = 0; i < 3; i++) t['Slack log'].push(['C0TEST0001|' + (D + i * 60) + '.000100', '', '#x', 'theindianmemes', 'Shivalika Talukdar', 'https://www.instagram.com/p/FakeLink' + i + 'aa/', '', '', '', '', 'No', '', '', '', '']);
+  const runs = [1, 2, 3].map(() => { delete t['Smart requests']; const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => (/scrapecreators/.test(u) ? [200, post] : null) }); L.g.Utilities.sleep = () => {}; L.X.draftRows(true); return L.fetched.filter((u) => /scrapecreators.*instagram/.test(u)).length; });
+  ok('three new links = three look-ups, and none again in the next runs', runs.join() === '3,0,0' && t['IG cache'].filter((r) => /^FakeLink/.test(r[0]) && r[3] === 'theindianmemes').length === 3, [runs, t['IG cache']]);
+  const u = empty(); for (let i = 0; i < 8; i++) u['Slack log'].push(['C0TEST0001|' + (D + i * 60) + '.000100', '', '#x', 'theindianmemes', 'Shivalika Talukdar', 'https://www.instagram.com/p/FakeMore' + i + 'aa/', '', '', '', '', 'No', '', '', '', '']);
+  const d = new Date(Date.now() + 19800000).toISOString().slice(0, 10), L = load(u, { props: { SCRAPE_KEY: 'k', IG_CALLS: JSON.stringify({ [d]: 497 }) }, fetch: (x) => (/scrapecreators/.test(x) ? [200, post] : null) }); L.g.Utilities.sleep = () => {}; L.X.draftRows(true);
+  ok('never more than 500 look-ups a day, and the user is told once', L.fetched.filter((x) => /scrapecreators.*instagram/.test(x)).length === 3 && L.slack.filter((x) => /500/.test(x)).length === 1, [L.fetched, L.slack]); }
+
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
   for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }

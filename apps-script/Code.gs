@@ -1645,11 +1645,10 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
       if (!timeLeft()) { more = true; LINKS_LEFT++; return; }
       calls++;
       const info = igLookup(c.url);
-      if (info) { info.caption = String((info.media && info.media.caption) || ''); map[c.code] = info; add.push(cacheRow10(c.code, info)); }
+      if (info) { info.caption = String((info.media && info.media.caption) || ''); map[c.code] = info; saveIgRow_(csh, cacheRow10(c.code, info)); }
       Utilities.sleep(300);
     });
   }));
-  if (add.length) csh.getRange(csh.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
   if (more) markSmartDirty(true); // more links left – continue in the next run
 
   const out = [], used = {}, inGroup = {};                 // inGroup: which chats a link was posted in – a link posted in one group is never taken "from the portal" by another
@@ -1852,6 +1851,17 @@ function captionFor(sh, map, code) {
 // caption + every slide's own caption of a link (no OCR)
 function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const i = map[code] || {}; return (cap + ' ' + (i.slideCaps || '')).trim(); }
 
+// Every answer is saved the moment it comes, never "at the end of the run": one failed save once threw the answers of a whole run away,
+// and the next run asked (and paid) for the same links again, all day long (23 to 28 Dec 2026: 10,000 credits).
+function saveIgRow_(sh, row) { sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]); }
+// Safety stop: a normal day needs 10 to 30 look-ups, a big backfill a few hundred.
+const IG_DAILY_MAX = 500;
+function igDayFull_() {
+  try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+    if ((JSON.parse(p.getProperty('IG_CALLS') || '{}')[d] || 0) < IG_DAILY_MAX) return false;
+    if (p.getProperty('IG_FULL_WARNED') !== d) { p.setProperty('IG_FULL_WARNED', d); slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: The bot stopped looking up Instagram links for today: ' + IG_DAILY_MAX + ' look-ups are its own daily limit, so a mistake can never use up the credits. The other links follow tomorrow.' }); }
+    return true; } catch (e) { return false; }
+}
 function countIgCall_() {
   try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
     const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) {}
@@ -1868,6 +1878,7 @@ function igKeyRefused_(code, body) {
   } catch (e) { Logger.log('key refused: ' + e); }
 }
 function igLookup(url) {
+  if (igDayFull_()) return null;
   countIgCall_();
   let res;   // one failed lookup must not stop the caption check of all the other links
   try { res = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true }); }
@@ -1927,7 +1938,7 @@ function enrichFromInstagram(requests) {
     if ((!info || stale) && timeLeft()) {
       calls++;
       const fresh = igLookup(c.url);
-      if (!info) { info = fresh; if (info) { map[c.code] = info; add.push(cacheRow10(c.code, info)); } }
+      if (!info) { info = fresh; if (info) { map[c.code] = info; saveIgRow_(sh, cacheRow10(c.code, info)); } }
       else if (fresh && fresh.user) { fresh.row = info.row; map[c.code] = info = fresh; sh.getRange(info.row, 1, 1, 9).setValues([cacheRow(c.code, fresh)]); }
       Utilities.sleep(300);
     }
@@ -1948,7 +1959,6 @@ function enrichFromInstagram(requests) {
       }
     }
   });
-  if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, add[0].length).setValues(add);
   if (moreSlack) markSmartDirty(true);
 }
 
@@ -2065,9 +2075,9 @@ function resolveShare(url) {
     if (ok(u)) return u.split('?')[0];
   }
   // fallback: ScrapeCreators reads the share link and tells us the post code
-  if (CONFIG.SCRAPE_KEY && !/PASTE_/.test(CONFIG.SCRAPE_KEY)) {
+  if (CONFIG.SCRAPE_KEY && !/PASTE_/.test(CONFIG.SCRAPE_KEY) && !igDayFull_()) {
     try {
-      const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
+      countIgCall_(); const r = UrlFetchApp.fetch('https://api.scrapecreators.com/v1/instagram/post?url=' + encodeURIComponent(url), { headers: { 'x-api-key': CONFIG.SCRAPE_KEY }, muteHttpExceptions: true });
       if (r.getResponseCode() === 200) {
         const j = JSON.parse(r.getContentText()); const d = j.data || j;
         const m = d.xdt_shortcode_media || d.shortcode_media || (d.items && d.items[0]) || (j.items && j.items[0]) || null;
@@ -2087,14 +2097,13 @@ function prefetchOwners(rows) {
   rows.forEach(r => {
     String(r[5] + '\n' + r[6]).replace(/https?:\/\/(?:www\.)?instagram\.com\/[^\s|>]+/g, u => { const c = SMART.igCode(u); if (c && c.kind !== 'story' && !map[c.code]) codes[c.code] = c.url; return u; });
   });
-  const add = [];
+  let n = 0; const { sh } = igCache();
   Object.keys(codes).forEach(code => {
-    if (!timeLeft() || add.length >= 40) { LINKS_LEFT++; return; }
+    if (!timeLeft() || n >= 40) { LINKS_LEFT++; return; }
     const info = igLookup(codes[code]);
-    if (info) add.push(cacheRow10(code, info));
+    if (info) { saveIgRow_(sh, cacheRow10(code, info)); n++; }
     Utilities.sleep(300);
   });
-  if (add.length) { const { sh } = igCache(); sh.getRange(sh.getLastRow() + 1, 1, add.length, 10).setValues(add); }
   if (LINKS_LEFT) markSmartDirty(true);
 }
 
@@ -7509,13 +7518,17 @@ function verifyWithOCR(all) {
   });
 }
 
+// how many Instagram links the bot looked up per day, and the account's balance per day (tab "Logs", once a day)
+function logLookups_() { const p = PropertiesService.getScriptProperties(); logRow_('info', 'sheet', 'Instagram look-ups', '', 0, 'per day ' + (p.getProperty('IG_CALLS') || '{}')); logRow_('info', 'sheet', 'API balance', '', 0, 'per day ' + (p.getProperty('CREDIT_HISTORY') || '{}')); p.setProperty('LOOKUPS_LOGGED', '1'); }
 // Once a day (from the hourly hook): delete saved images older than 45 days, and warn when ScrapeCreators credits are low.
 const LOW_CREDITS = 2000;
 function dailyHousekeeping_() {
   const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+  if (p.getProperty('LOOKUPS_LOGGED') !== '1') try { logLookups_(); } catch (e) { Logger.log('look-ups: ' + e); }
   if (p.getProperty('NIGHT_REREAD_DAY') !== today && nightlyReread_()) p.setProperty('NIGHT_REREAD_DAY', today);   // first hourly run after midnight; busy → next hour
   if (p.getProperty('HOUSEKEEPING_DAY') === today) return;
   p.setProperty('HOUSEKEEPING_DAY', today);
+  try { logLookups_(); } catch (e) { Logger.log('look-ups: ' + e); }
   try { trimLogs_(); } catch (e) { Logger.log('logs: ' + e); }
   try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
   try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { Logger.log('WA cleanup: ' + e); }

@@ -16,7 +16,7 @@ module.exports = function load(tabs, o = {}) {
     getRange: (r, c, h, w) => { const g = {
       getValues: () => Array.from({ length: h || 1 }, (_, i) => Array.from({ length: w || 1 }, (_, k) => { const v = ((tabs[n] || [])[r - 1 + i] || [])[c - 1 + k]; return v === undefined ? '' : v; })),
       getDisplayValues() { return g.getValues().map((x) => x.map((y) => (y instanceof Date ? formatDate(y, '', 'dd-MM-yyyy HH:mm') : String(y)))); }, getValue: () => g.getValues()[0][0], getDisplayValue: () => String(g.getValues()[0][0]),
-      setValues(v) { const t = (tabs[n] = tabs[n] || []); v.forEach((row, i) => { const x = (t[r - 1 + i] = t[r - 1 + i] || []); row.forEach((y, k) => { x[c - 1 + k] = unq(y); }); }); return g; }, setValue: (v) => g.setValues([[v]]) };
+      setValues(v) { if (v.some((x) => x.length !== v[0].length) || (w !== undefined && v[0].length !== w) || (h !== undefined && v.length !== h)) throw new Error('The number of columns in the data does not match the number of columns in the range (' + n + ')'); const t = (tabs[n] = tabs[n] || []); v.forEach((row, i) => { const x = (t[r - 1 + i] = t[r - 1 + i] || []); row.forEach((y, k) => { x[c - 1 + k] = unq(y); }); }); return g; }, setValue: (v) => g.setValues([[v]]) };
       ['setNumberFormat', 'setFontWeight', 'setWrap', 'clearContent', 'setBackground', 'setNote', 'sort'].forEach((k) => { g[k] = () => g; }); return g; },
   });
   const ss = { getId: () => 'BOTSHEET', getSheetByName: (n) => (tabs[n] ? mk(n) : null), insertSheet: (n) => { tabs[n] = []; return mk(n); }, getSheets: () => Object.keys(tabs).map(mk) };
