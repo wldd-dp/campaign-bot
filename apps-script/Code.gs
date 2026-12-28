@@ -4664,7 +4664,6 @@ function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
-  if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { Logger.log('audit: ' + e); }
   try { GEMDAY.ensure(); } catch (e) { Logger.log('Gemini day: ' + e); }
   try { fixOldLinks_(p); } catch (e) { Logger.log('old links: ' + e); }
   if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) {}
@@ -7021,10 +7020,6 @@ var MEDIA = (function () {
     const f = JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=50').getContentText()).files || [];
     return f.filter(x => x.name.indexOf(code + '-') === 0).sort((a, b) => parseInt(a.name.slice(code.length + 1)) - parseInt(b.name.slice(code.length + 1)));
   }
-  function listPosts(token) {
-    const q = "'" + folder('Campaign bot media/Posts') + "' in parents and trashed = false";
-    return JSON.parse(api('get', 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=nextPageToken,files(name,createdTime)&pageSize=1000' + (token ? '&pageToken=' + encodeURIComponent(token) : '')).getContentText());
-  }
   // delete our saved images older than 30 days (only files this bot made – tagged campaignbot=1)
   function cleanup() {
     const cut = new Date(Date.now() - 30 * 86400000).toISOString();   // 20-day look-back + 10 days spare
@@ -7310,7 +7305,7 @@ var MEDIA = (function () {
     } catch (e) {}
     return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '', slides: slideText.join(' ') };
   }
-  return { saveWhatsAppMedia: saveWhatsAppMedia, continueWhatsApp: continueWhatsApp, postFps: postFps, requestText: requestText, readNew: readNew, savedText: savedText, postText: postText, known: known, tab: tab, saveImages: saveImages, listPosts: listPosts, cleanup: cleanup };
+  return { saveWhatsAppMedia: saveWhatsAppMedia, continueWhatsApp: continueWhatsApp, postFps: postFps, requestText: requestText, readNew: readNew, savedText: savedText, postText: postText, known: known, tab: tab, saveImages: saveImages, cleanup: cleanup };
 })();
 
 let SLACK_ROWS_BY_TS = {};
@@ -7523,24 +7518,6 @@ function verifyWithOCR(all) {
   });
 }
 
-// One-time count (user, 28 Dec 2026: "how many API calls did we really make?"). Every look-up of a link of our pages saved its pictures
-// in Drive with the exact time, "<link code>-1.jpg" first, so one such file = one paid look-up. Tab "Look-up audit": code + time, one row each.
-function auditLookups() {
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'auditLookups') ScriptApp.deleteTrigger(t); });
-  const p = PropertiesService.getScriptProperties(), t0 = Date.now(); if (p.getProperty('LOOKUP_AUDIT') === 'done') return;
-  const ss = book_(); let sh = ss.getSheetByName('Look-up audit');
-  if (!sh) { sh = ss.insertSheet('Look-up audit'); sh.getRange(1, 1, 1, 3).setValues([['Link code', 'Looked up at (IST)', 'All picture files up to here']]); sh.setFrozenRows(1); }
-  let st = JSON.parse(p.getProperty('LOOKUP_AUDIT') || '{"token":"","files":0}');
-  do {
-    const j = MEDIA.listPosts(st.token), add = [];
-    st = { token: j.nextPageToken || '', files: st.files + (j.files || []).length };
-    (j.files || []).forEach(f => { const m = String(f.name).match(/^(.+)-1\.jpg$/); if (m) add.push(["'" + m[1], "'" + Utilities.formatDate(new Date(f.createdTime), CONFIG.TZ, 'yyyy-MM-dd HH:mm:ss'), st.files]); });
-    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 3).setValues(add);
-    p.setProperty('LOOKUP_AUDIT', st.token ? JSON.stringify(st) : 'done');
-  } while (st.token && Date.now() - t0 < 200000);
-  if (st.token) ScriptApp.newTrigger('auditLookups').timeBased().after(20 * 1000).create();
-  else logRow_('info', 'sheet', 'Look-up audit', '', Date.now() - t0, 'done: ' + st.files + ' picture files, ' + (sh.getLastRow() - 1) + ' look-ups');
-}
 // how many Instagram links the bot looked up per day, and the account's balance per day (tab "Logs", once a day)
 function logLookups_() { const p = PropertiesService.getScriptProperties(); logRow_('info', 'sheet', 'Instagram look-ups', '', 0, 'per day ' + (p.getProperty('IG_CALLS') || '{}')); logRow_('info', 'sheet', 'API balance', '', 0, 'per day ' + (p.getProperty('CREDIT_HISTORY') || '{}')); p.setProperty('LOOKUPS_LOGGED', '1'); }
 // Once a day (from the hourly hook): delete saved images older than 45 days, and warn when ScrapeCreators credits are low.
