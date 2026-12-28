@@ -478,7 +478,7 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 | Campaign / Brand | The **portal’s campaign name** once a card exists; before that, the name from the chat (brand, brief title, hashtags); else “Not named”. Names from Shanu’s sheet are never used |
 | Deliverable | Post, Reel, Carousel or Story, from Instagram once live (the real type wins over what the brief said) |
 | Live Link / Old link | The request’s live link; a removed-and-reposted post keeps the old link in Old link |
-| Requested by | The person who asked, never the page team. Phone numbers are replaced by the saved name (+91 78929 62479 = Shanu, +91 93110 67678 = Smayra) |
+| Requested by | The person who asked, never the page team. Phone numbers are replaced by the saved name (the bot knows them; numbers never go into this public file) |
 | Slack link / WhatsApp group | The ask’s Slack link; the WhatsApp group name exactly as in the WhatsApp log (“Rahul DP Campaign”, not “Rahul grp”) |
 | Likes, Comments, Views | From the Instagram API **7 days after the post went live** (final numbers). Portal numbers only where the API has none |
 | Portal card status | Only the latest: Approved beats Rejected |

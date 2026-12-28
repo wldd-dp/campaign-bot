@@ -851,7 +851,7 @@ function slackType_(o) {
   return m && SLACK_FOC[m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))] ? 'FOC' : 'Internal';
 }
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
-const WA_NAMES_BASE = { '+91 78929 62479': 'Shanu', '+91 93110 67678': 'Smayra' };
+const WA_NAMES_BASE = {};                         // the names are in the script's own settings (WA_ALIASES), never in this public code
 // + names learned automatically when the same message shows a phone number in one export and a name in another
 var WA_NAMES = (function () { try { return Object.assign({}, WA_NAMES_BASE, JSON.parse(PropertiesService.getScriptProperties().getProperty('WA_ALIASES') || '{}')); } catch (e) { return WA_NAMES_BASE; } })();
 
@@ -1822,7 +1822,8 @@ function igCache() {
     map[r[0]] = { type: r[1], at: String(r[2]).replace(/^'/, ''), user: r[3], epoch: Number(r[5]) || shortcodeTime(r[0]), likes: r[6], comments: r[7], views: r[8], caption: String(r[9] || ''), slideCaps: String(r[11] || ''), slidesN: String(r[10] === undefined ? '' : r[10]), fps: String(r[13] || ''), slideText: String(r[12] || '').replace(/^–$/, ''), textRead: String(r[12] || '') !== '', row: i + 2,
       checked: istEpoch(String(r[4]).replace(/^'/, '')) };
   });
-  Object.keys(failed).forEach(c => { const f = failed[c]; if (!map[c] && (f.n >= 3 || Date.now() / 1000 - f.at < 86400))
+  Object.keys(failed).forEach(c => { const f = failed[c]; if (IG_API_PAUSED && IG_KEY_REFUSED.test(f.type)) return;   // refused key: with the API paused the browser opens it, no waiting
+    if (!map[c] && (f.n >= 3 || Date.now() / 1000 - f.at < 86400))
     map[c] = { type: f.type, at: '', user: '', epoch: shortcodeTime(c), likes: '', comments: '', views: '', caption: '', slideCaps: '', slidesN: '0', checked: f.at }; });
   return { sh, map };
 }
@@ -4731,10 +4732,8 @@ function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
-  // once: the names known by phone number move from the (public) code into the script's own settings
-  if (p.getProperty('WA_NAMES_MOVED') !== '1') { p.setProperty('WA_ALIASES', JSON.stringify(Object.assign({}, WA_NAMES_BASE, JSON.parse(p.getProperty('WA_ALIASES') || '{}')))); p.setProperty('WA_NAMES_MOVED', '1'); logRow_('info', 'sheet', 'Names moved', '', 0, 'known names: ' + Object.keys(JSON.parse(p.getProperty('WA_ALIASES'))).length); }
   // once: list the links that wait for the browser
-  if (IG_API_PAUSED && p.getProperty('IG_PAUSE_LISTED') !== '1' && !paused_()) { p.setProperty('IG_PAUSE_LISTED', '1'); markSmartDirty(true); }
+  if (IG_API_PAUSED && p.getProperty('IG_PAUSE_LISTED') !== '2' && !paused_()) { p.setProperty('IG_PAUSE_LISTED', '2'); markSmartDirty(true); }
   if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { problem_('count the API calls', e); }
   try { GEMDAY.ensure(); } catch (e) { problem_('Gemini day', e); }
   try { fixOldLinks_(p); } catch (e) { problem_('repair old links', e); }
