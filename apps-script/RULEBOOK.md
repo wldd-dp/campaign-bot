@@ -501,6 +501,7 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 | Pending, approved | Approved, but no slot on 24 Dec |
 | Pending, nobody answers | Shivalika asked on 21 Dec if it is still on, no reply yet |
 | Pending, page team says hold | Shivalika (page team) wrote it is on hold on 22 Dec, requester has not confirmed |
+| Pending, page team answered something else | <Name> (page team) replied on <date>, not posted yet. Any reply of the page team counts: “No reply from the page team yet” only when the page team wrote nothing at all after the request |
 | Cancelled / On hold / Rejected | The requester’s own words; else “Neha asked to stop it on 21 Nov, no reason given” |
 | Page changed | Page changed: shifted to Newsline, plus the page team’s reason |
 | Link only on the portal | Link found on portal, not on Slack |

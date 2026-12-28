@@ -25,6 +25,16 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('request without a link stays Pending', s('Person Three').length === 1 && s('Person Three')[0][8] === 'Pending' && !s('Person Three')[0][5], rows);
   ok('chatter makes no row', rows.length === 2, rows.length); }
 
+// a plain reply of the page team under a request without a link: the note never says "no reply"
+{ const t = empty(), C = 'C0TEST0002', base = 1798300000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+  const add = (k, who, text, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+  const P = L.X.SLACK2.POSTERS.theindianmemes[0];
+  add(0, 'Person Five', 'hey @' + P + ' new brief - Mango Juice campaign, please take this live'); add(90000, P, '@Person Five we spoke about this yesterday.', 0);
+  add(200000, 'Person Six', 'hey @' + P + ' new brief - Kiwi Shoes campaign, please take this live');
+  const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); const rows = t['Smart requests'].slice(1), s = (x) => rows.filter((y) => y.join(' ').includes(x));
+  ok('page team answered in the thread: note says who replied, not "no reply"', s('Person Five').length === 1 && s('Person Five')[0][8] === 'Pending' && /\(page team\) replied on/.test(s('Person Five')[0][18]) && !/No reply/.test(s('Person Five')[0][18]), rows.map((x) => [x[9], x[8], x[18]]));
+  ok('no answer at all: still "no reply"', s('Person Six').length === 1 && /No reply from the page team yet/.test(s('Person Six')[0][18]), rows.map((x) => [x[9], x[18]])); }
+
 // 3. questions on the website
 { const H = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], t = empty();
   const row = (time, page, note) => { const x = Array(21).fill(''); x[0] = time; x[2] = page; x[19] = note; return x; };

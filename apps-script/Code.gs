@@ -3508,6 +3508,7 @@ var SLACK2 = (function () {
         else if (!pg && A1.test(t)) st = 'Approved on ' + d + ', not posted yet';
         else if (!pg && /^Draft/.test(st) && FWD.test(t)) st = 'Draft is with the client since ' + d;
         else if (!pg && /^Draft/.test(st) && t.length > 12 && !CHASER.test(t)) st = 'Changes asked on ' + d + ', new draft pending';
+        else if (pg && t && (!st || / \(page team\) replied on /.test(st))) st = first(x.who) + ' (page team) replied on ' + d + ', not posted yet';   // any other reply of the page team: never "no reply"
       });
       return st || 'No reply from the page team yet';
     }
