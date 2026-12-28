@@ -1877,7 +1877,7 @@ function linkText(sh, map, code) { const cap = captionFor(sh, map, code); const 
 // and the next run asked (and paid) for the same links again, all day long (23 to 28 Dec 2026: 10,000 credits).
 function saveIgRow_(sh, row) { sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]); }
 // Safety stop: a normal day needs 10 to 30 look-ups, a big backfill a few hundred.
-const IG_DAILY_MAX = 500;
+const IG_DAILY_MAX = 200;   // user, 28 Dec 2026 (before: 500)
 function igDayFull_() {
   try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
     if ((JSON.parse(p.getProperty('IG_CALLS') || '{}')[d] || 0) < IG_DAILY_MAX) return false;

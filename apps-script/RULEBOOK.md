@@ -548,7 +548,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 - **Never re-check old data** in a daily run: only new messages, new uploads and new portal cards (except a new page’s 40-day catch-up). The one exception: a new link may fill an open request’s row from the last 20 days.
 - **Never put keys or tokens** in GitHub, the sheets or memory.
 - **Every error goes to the user in Slack**, never only into a log (user, 28 Dec 2026). The same error within an hour is counted, not sent again.
-- **Never look up the same Instagram link twice.** Every answer is saved the moment it comes. The bot stops by itself at 500 look-ups a day (28 Dec 2026: answers were not saved, the same links were asked again all day, and 10,000 credits were gone).
+- **Never look up the same Instagram link twice.** Every answer is saved the moment it comes. The bot stops by itself at 200 look-ups a day (28 Dec 2026: answers were not saved, the same links were asked again all day, and 10,000 credits were gone).
 - **Never push website changes** unless the user says so (except adding a new page).
 
 ## Worked examples (December)
