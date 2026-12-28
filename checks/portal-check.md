@@ -6,7 +6,7 @@ HARD RULE: unless you are 100% sure, you do not make the decision, no matter wha
 
 SHEETS: bot sheet "DP Campaign Tracker – Slack log", ID 1IlPhDDjnxtJ9ZIjPXeVMtq7m14sfTg9lbFCU-QJFGDQ (tabs Daily check, Portal cards, Pages). Dashboard "Instagram Posting Data", ID 1iXCD53fOFceeSX900gb61AR-xb6qevmavGafsZjm3sU (tabs Requests and Sync log).
 
-0. GATE: the last Claude Done row in Daily check ("Date covered" does not start with "PORTAL") must be newer than the last Done PORTAL row. If not, there is nothing new to finish: stop.
+0. GATE: the last Claude Done row in Daily check ("Date covered" does not start with "PORTAL") must be newer than the last Done PORTAL row. If not, there is nothing new to finish on the portal: skip the portal steps. Then look at the tab "IG cache": rows with "Waiting: open in browser" (or live rows without numbers, list B in step 3B)? Do ONLY step 3B and write one Daily check row with "Date covered" = "INSTAGRAM", Status "Links only" (never "Done", so that the period of the next portal check stays right); mark nothing as final. No such links either: stop.
 
 1. PERIOD: from "Checked on" of the last Done row in Daily check whose "Date covered" starts with "PORTAL", until now. No such row yet: the first full reading (1 October 2026 on) is being done with the user in chat: write nothing and stop. A missed run (laptop off) is covered by the next one. If the last Done PORTAL row is less than 2 hours old, stop.
 
