@@ -72,6 +72,21 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   L.X.auditLookups(); const a = (t['Look-up audit'] || []).slice(1).map((r) => r[0] + ' ' + r[1]);
   ok('one row per look-up, not per picture', a.join('|') === 'FakeA 2026-12-07 11:30:10|Fake-B 2026-12-07 11:30:12|FakeA 2026-12-07 11:30:30', a); L.X.auditLookups(); ok('counted once only', t['Look-up audit'].length === 4, t['Look-up audit']); }
 
+// 5d. work left over waits for 4 fixed times a day, never "again in a minute" for ever (user, 28 Dec 2026)
+{ const at = (x) => new Date(x + '+05:30').getTime(), show = (x) => new Date(x + 19800000).toISOString().slice(0, 16), L = load(empty()), N = (x) => show(L.X.nextLeftoverTime_(at(x)));
+  ok('the next fixed time', [N('2026-12-07T09:00:00'), N('2026-12-07T10:42:00'), N('2026-12-07T15:00:00'), N('2026-12-07T23:30:00')].join() === '2026-12-07T10:43,2026-12-07T14:43,2026-12-07T18:43,2026-12-08T10:43', N('2026-12-07T10:42:00'));
+  L.X.continueLater_(); ok('left over on a normal day: a fixed time', /T(10|14|18|22):43$/.test(show(Number(L.props.SMART_DUE))), show(Number(L.props.SMART_DUE)));
+  const props = {}, mins = []; for (let i = 0; i < 12; i++) { const M = load(empty(), { props: i ? { ...props } : {} }); if (!i) M.X.afterBackfill_(); delete M.props.SMART_DUE; M.X.continueLater_(); mins.push(Math.round((Number(M.props.SMART_DUE) - Date.now()) / 60000)); Object.assign(props, M.props); }
+  ok('after a backfill straight on, at most 10 times', mins.slice(0, 10).every((x) => x === 1) && mins.slice(10).every((x) => x >= 4), mins); }
+// 5e. every error comes to the user in Slack, without keys, and the same one is not sent again within the hour
+{ const t = empty(); t['Slack log'].push(['C0TEST0001|1796620000.000100', '', '#x', 'theindianmemes', 'Shivalika Talukdar', 'https://www.instagram.com/p/FakeLink1aa/', '', '', '', '', 'No', '', '', '', '']);
+  const L = load(t, { props: { SCRAPE_KEY: 'k' }, fetch: (u) => { if (/scrapecreators/.test(u)) throw new Error('Timeout: https://api.test/x?key=SECRET123&a=1'); return null; } }); L.g.Utilities.sleep = () => { throw new Error('The number of columns does not match'); };
+  L.X.draftRows(true); const S = () => L.slack.map(decodeURIComponent), m = S().filter((x) => /number of columns/.test(x));
+  ok('an error while saving look-ups is sent to Slack, once', m.length >= 1 && new Set(m).size === m.length, L.slack);
+  L.X.problem_('read media abc123', new Error('fetch https://api.test/x?key=SECRET123&a=1 failed')); L.X.problem_('read media xyz789', new Error('fetch https://api.test/x?key=SECRET123&a=1 failed'));
+  const r = S().filter((x) => /read media/.test(x)); ok('same error for another file: one message, no key in it', r.length === 1 && !/SECRET/.test(S().join() + JSON.stringify(t.Logs)), r);
+  L.post({ action: 'log', row: { level: 'error', part: 'website', event: 'load', ms: 5, details: 'errors 7' } }); ok('website errors too', S().some((x) => /website: load/.test(x)), L.slack); }
+
 // 6. Instagram look-ups: a refused API key (402) is no try of the link (made-up links)
 { const t = empty(), old = '01-12-2026 10:00 AM', body = '{"success":false,"credits_charged":0,"api_key_credits_used":500,"api_key_credit_limit":500}';
   for (let i = 0; i < 3; i++) { t['IG cache'].push(['FakeCodeAAA1', 'Check failed (402): ' + body, '', '', old]); t['IG cache'].push(['FakeCodeBBB2', 'Check failed (500): oops', '', '', old]); }

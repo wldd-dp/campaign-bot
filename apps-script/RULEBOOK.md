@@ -91,7 +91,7 @@ This is the one set of rules for campaign tracking. The Smart tracker (bot code)
 ## How it works end to end
 
 1. **Log.** The bot saves every Slack message and thread reply at once. **Every night it reads the last 2 days of Slack again** (and new replies in threads of the last 20 days) and adds only what was missed. An edited message counts with its newest text. WhatsApp comes in when a chat export is uploaded.
-2. **Draft.** The Smart tracker makes a draft **30 minutes** after a new message; everything that came in those 30 minutes is in it. The draft stays in the bot sheet; it is never shown on the dashboard.
+2. **Draft.** The Smart tracker makes a draft **30 minutes** after a new message; everything that came in those 30 minutes is in it. The draft stays in the bot sheet; it is never shown on the dashboard. Work left over (links or pictures it had no time for) waits for one of **4 fixed times a day: 10:43 AM, 2:43 PM, 6:43 PM, 10:43 PM**, 30 minutes before each Claude check. Only after a backfill it goes straight on, at most 10 runs (user, 28 Dec 2026).
 3. **Claude check.** Claude reads the **real new messages first**, then the draft, and decides the rows.
 4. **Portal check = the last step.** After the Claude check, on the laptop: new portal cards complete the rows, and each finished row gets its time in “Final sync (IST)”.
 5. **Dashboard.** A row appears only after **all** steps are done for it, portal included. “Last sync” on the website is the time of the portal check (user, 25 Dec 2026).
@@ -547,6 +547,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 - **Never review a message without its thread:** replies belong to their parent message, even in old threads.
 - **Never re-check old data** in a daily run: only new messages, new uploads and new portal cards (except a new page’s 40-day catch-up). The one exception: a new link may fill an open request’s row from the last 20 days.
 - **Never put keys or tokens** in GitHub, the sheets or memory.
+- **Every error goes to the user in Slack**, never only into a log (user, 28 Dec 2026). The same error within an hour is counted, not sent again.
 - **Never look up the same Instagram link twice.** Every answer is saved the moment it comes. The bot stops by itself at 500 look-ups a day (28 Dec 2026: answers were not saved, the same links were asked again all day, and 10,000 credits were gone).
 - **Never push website changes** unless the user says so (except adding a new page).
 

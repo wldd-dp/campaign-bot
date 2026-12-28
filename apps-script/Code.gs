@@ -83,12 +83,13 @@ let REQ = null;                                  // what the web request being h
 function doPost(e) {
   const t0 = Date.now();
   let o;
-  try { o = doPost_(e); } catch (err) { alertUser('doPost', err); o = out({ ok: false, error: String(err) }); }
+  try { o = doPost_(e); } catch (err) { alertUser('doPost', err); if (REQ) REQ.told = true; o = out({ ok: false, error: String(err) }); }
   try {                                           // errors and slow answers go to the "Logs" tab, with the ID of the website visit
     const ms = Date.now() - t0;
     if (REQ && REQ.action !== 'log') {
       const t = o.getContent().slice(0, 400), bad = /^\{"ok":false/.test(t);
       if (bad || ms > 10000) logRow_(bad ? 'error' : 'slow', 'sheet', REQ.action, REQ.id, ms, bad ? t : '');
+      if (bad && !REQ.told) tellProblem_('website or bot answer: ' + REQ.action, t);
     }
   } catch (err) { Logger.log('log: ' + err); }
   return o;
@@ -104,7 +105,7 @@ function logRow_(level, part, event, id, ms, details) {
     if (!sh) { sh = ss.insertSheet(LOGS_TAB); sh.getRange(1, 1, 1, 7).setValues([['Time (IST)', 'Level', 'Part', 'Event', 'ID', 'Took (ms)', 'Details']]); sh.setFrozenRows(1); }
     const clean = (x, n) => String(x == null ? '' : x).replace(/^[=+\-@]/, "'$&").slice(0, n);
     sh.appendRow([new Date(), clean(level, 10), clean(part, 20), clean(event, 40), id ? "'" + clean(id, 12) : '', Number(ms) || '', clean(details, 400)]);
-  } catch (e) { Logger.log('log row: ' + e); }
+  } catch (e) { problem_('write to the Logs tab', e, true); }
 }
 function trimLogs_() {
   const sh = book_().getSheetByName(LOGS_TAB), n = sh ? sh.getLastRow() - 1 : 0;
@@ -202,14 +203,35 @@ function guard(name, fn) {
   if ((name === 'runSmart' ? paused_() : PRODUCTION_PAUSED) && PAUSED_JOBS.indexOf(name) >= 0) { Logger.log(name + ': paused by the user'); return; }
   try { return fn(); } catch (err) { alertUser(name, err); throw err; }
 }
+// Every error comes to the user in Slack (user, 28 Dec 2026: "I want every message in the Slack bot"); before, small ones were only in
+// Google's own log, and a failed save went unseen for 5 days. The same error again within an hour is counted, not sent again.
+function problem_(what, err, noLog) {
+  const text = noKeys_(err && err.message || err);
+  Logger.log(what + ': ' + text);
+  const sent = tellProblem_(what, text);
+  if (sent && !noLog) logRow_('error', 'sheet', what, REQ && REQ.id, '', text);
+}
+// keys and tokens never go into a message
+function noKeys_(t) { return String(t).replace(/([?&](?:key|token|secret|access_token)=)[^&\s"')]+/gi, '$1…').replace(/\b(?:xox[a-z]-|xapp-|ghp_|github_pat_|AIza|AQ\.)[A-Za-z0-9_.-]+/g, '…').replace(/(Bearer )\S+/gi, '$1…'); }
+function tellProblem_(what, text) {
+  try {
+    text = noKeys_(text);
+    const c = CacheService.getScriptCache(), k = (String(what) + '|' + String(text)).replace(/[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g, '#').replace(/\s+/g, ' ').slice(0, 150);
+    const key = 'PROB_' + Utilities.base64EncodeWebSafe(k, Utilities.Charset.UTF_8).slice(0, 220), again = c.get(key + 'H'), n = Number(c.get(key + 'N') || 0);
+    if (again) { c.put(key + 'N', String(n + 1), 21600); return false; }
+    c.put(key + 'H', '1', 3600); c.remove(key + 'N');
+    slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: *Campaign Tracker error* in “' + noKeys_(what) + '”: ' + String(text).slice(0, 300) + (n ? '\n(It happened ' + n + ' more time' + (n > 1 ? 's' : '') + ' since the last message.)' : '') });
+    return true;
+  } catch (e) { Logger.log('problem not sent: ' + e); return false; }
+}
 function alertUser(name, err) {
   try {
     const c = CacheService.getScriptCache();
     if (name !== 'daily backup') logRow_('error', 'sheet', name, REQ && REQ.id, '', String(err && err.message || err));
     if (c.get('ALERT_' + name)) return;
     c.put('ALERT_' + name, '1', 3600);
-    slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: Campaign Tracker error in *' + name + '*: ' + String(err && err.message || err).slice(0, 300) +
-      (name === 'daily backup' ? '\nToday\'s backup is missing; everything else works. The bot tries again every hour. Send this to Claude.' : '\nNew Slack messages may not be saved until this is fixed. Send this to Claude.') });
+    slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: Campaign Tracker error in *' + name + '*: ' + noKeys_(err && err.message || err).slice(0, 300) +
+      (name === 'daily backup' ? '\nToday\'s backup is missing; everything else works. The bot tries again every hour. Send this to Claude.' : (name === 'doPost' ? '\nNew Slack messages may not be saved until this is fixed.' : '') + '\nSend this to Claude.') });
   } catch (e) { Logger.log('alert failed: ' + e); }
 }
 
@@ -224,7 +246,7 @@ function doPost_(e) {
     const n = appendRows((body.rows || []).map(r => ({ ...r, source: r.kind || 'new' })));
     return out({ ok: true, added: n });
   }
-  if (body.action === 'log') { const r = body.row || {}; logRow_(r.level, r.part, r.event, body.rid, r.ms, r.details); return out({ ok: true }); }
+  if (body.action === 'log') { const r = body.row || {}; logRow_(r.level, r.part, r.event, body.rid, r.ms, r.details); if (r.level === 'error') tellProblem_(r.part + ': ' + r.event, r.details); return out({ ok: true }); }
   if (body.action === 'startBackfill') return out(startBackfill(body.from, body.channels, body.notify, null, body.to));
   if (body.action === 'whatsapp') return out(queueWhatsApp(body));
   if (body.action === 'waPending') {   // range picked in the backfill form; used for the next chat this person uploads
@@ -282,7 +304,7 @@ function appendRows(raw) {
       try {
         const j = slack('conversations.replies', { channel: r.channel, ts: r.thread_ts, limit: 200 });
         (j.messages || []).forEach(m => { if (m.ts !== r.ts) parents.push(Object.assign(fromMsg(r.channel, m), { source: 'thread-context' })); });
-      } catch (e) { Logger.log('old thread ' + r.thread_ts + ': ' + e); }
+      } catch (e) { problem_('old thread ' + r.thread_ts, e); }
     });
     parents.concat(raw).forEach(r => {
       const key = rowKey(r);
@@ -293,7 +315,7 @@ function appendRows(raw) {
     if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
     if (rows.some(x => x[2] === '#' + FIM_CHANNEL)) fixFimPages(sh);
     if (rows.length) markSmartDirty();
-    try { ensureDailyReport(); } catch (e) { Logger.log('daily report trigger: ' + e); }
+    try { ensureDailyReport(); } catch (e) { problem_('daily report trigger', e); }
     const props = PropertiesService.getScriptProperties();
     const maxTs = Math.max(Number(props.getProperty('LATEST_TS') || 0), ...raw.map(r => Number(r.ts) || 0));
     props.setProperty('LATEST_TS', String(maxTs));
@@ -551,7 +573,7 @@ function runBackfill_() {
       pages: state.all ? 'All pages' : state.names.join(', '), added: state.added }));
     state.chans.forEach(id => addCoverage(id, state.winStart, state.winEnd));   // remember what has been read
     state.chans.forEach(id => props.setProperty(MEM + 'LAST_BF_' + id, JSON.stringify({ from: state.from, finished: state.finished })));
-    try { markSmartDirty(true); } catch (e) { Logger.log('tracker after backfill: ' + e); }   // the draft is made after every backfill, also when nothing was new
+    try { afterBackfill_(); } catch (e) { problem_('start the tracker after a backfill', e); }   // the draft is made after every backfill, also when nothing was new
     // Tell the person who started it that it's done.
     if (state.notify) {
       try {
@@ -691,7 +713,7 @@ function dailyReport_() {
   try { text += '\n\n' + GEMDAY.text(true); } catch (e) { text += '\n\n:sparkles: *Gemini next to Claude*\nThe comparison failed: ' + e; }
   try { text = DASH.report() + '\n\n' + text; } catch (e) { text = ':warning: Dashboard check failed: ' + e + '\n\n' + text; }
   let tail = '';
-  try { tail = '\n\n' + [speedText_(), backupText_()].filter(Boolean).join('\n'); } catch (e) { Logger.log('speed text: ' + e); }
+  try { tail = '\n\n' + [speedText_(), backupText_()].filter(Boolean).join('\n'); } catch (e) { problem_('speed text', e); }
   slack('chat.postMessage', { channel: ALERT_USER, text: text.slice(0, 37000) + tail });
 }
 
@@ -736,7 +758,7 @@ function loadPages() {
       if (name && !PAGE_BY_CHANNEL[name]) PAGE_BY_CHANNEL[name] = pg;
       WA.addPage(pg, also ? also.split(',') : []); WACHAT.addPage(pg, also ? also.split(',') : []);
     });
-  } catch (e) { Logger.log('Pages tab: ' + e); }
+  } catch (e) { problem_('Pages tab', e); }
 }
 // Every ~30 min: any channel the bot is in but not on the Pages tab → add it and tell the user.
 function syncPages() {
@@ -764,7 +786,7 @@ function syncPages() {
   if (!PRODUCTION_PAUSED) try {
     const from = Utilities.formatDate(new Date(Date.now() - 40 * 86400000), CONFIG.TZ, 'yyyy-MM-dd');
     startBackfill(from, add.map(r => r[2]), ALERT_USER);
-  } catch (e) { Logger.log('new page backfill: ' + e); }
+  } catch (e) { problem_('new page backfill', e); }
   const lines = add.map(r => r[0] ? `• ${r[1]} → page *${r[0]}* (from the channel name)` : `• ${r[1]} → page not known yet`);
   slack('chat.postMessage', { channel: ALERT_USER, text: ':new: I was added to a new channel:\n' + lines.join('\n') +
     (PRODUCTION_PAUSED ? '\nThe bot is paused, so nothing was read. Start a backfill for it when you want.' : '\nIt is now tracked for Slack, WhatsApp and the portal. I am backfilling its last 40 days of Slack now; the next daily check adds its last 40 days of campaigns (Slack, WhatsApp, portal) to the dashboard and websites. If a page is wrong or missing, write the Instagram username in column A of the *Pages* tab (bot sheet).') });
@@ -837,7 +859,7 @@ function buildSmartTab(keepClock) {
   const d = draftRows(keepClock);
   const all = d.all, words = d.words, res = { unsure: d.unsure }, slackReqs = d.slack, waReqs = d.wa;
   // Gemini checks what the rules were unsure about; Claude's answers (from the daily check) always win
-  if (!PRODUCTION_PAUSED && USE_GEMINI) try { LEARN.run(all, res.unsure || [], words); } catch (e) { Logger.log('Gemini: ' + e); }
+  if (!PRODUCTION_PAUSED && USE_GEMINI) try { LEARN.run(all, res.unsure || [], words); } catch (e) { problem_('Gemini', e); }
   const out = writeSmartTab(all, slackReqs, waReqs);
   if (!PRODUCTION_PAUSED && DRAFTS_TO_DASHBOARD) try { out.dash = DASH.sync(all); } catch (e) { Logger.log('dashboard sync: ' + e); alertUser('dashboard sync', e); }
   return out;
@@ -857,16 +879,16 @@ function draftRows(keepClock) {
   const waData = wsh && wsh.getLastRow() > 1 ? wsh.getRange(2, 1, wsh.getLastRow() - 1, WA_HEADERS.length).getValues() : [];
   // instagram.com/share/… links → the real post / story link (looked up once, kept in "IG cache")
   let shares = {};
-  try { shares = resolveShares(rows.map(r => r[5] + ' ' + r[6]).concat(waData.map(r => String(r[4])))); } catch (e) { Logger.log('share links: ' + e); }
+  try { shares = resolveShares(rows.map(r => r[5] + ' ' + r[6]).concat(waData.map(r => String(r[4])))); } catch (e) { problem_('share links', e); }
   rows.forEach(r => { r[5] = applyShares(r[5], shares); r[6] = applyShares(r[6], shares); });
   // which page each recent post belongs to (needed to match live links to requests)
-  try { prefetchOwners(rows); } catch (e) { Logger.log('owners: ' + e); }
+  try { prefetchOwners(rows); } catch (e) { problem_('look up which page a link belongs to', e); }
   const ig = igCache().map;
   try { LINK_NAMES = SMART.insightNames(rows); } catch (e) { LINK_NAMES = {}; }
   // Portal cards (the daily portal check writes them to the dashboard): their campaign names are the best names,
   // and they help match a link to the right request (brand check). Free – already in the dashboard sheet.
   let PORTAL = {};
-  try { PORTAL = portalCards(); } catch (e) { Logger.log('portal cards: ' + e); }
+  try { PORTAL = portalCards(); } catch (e) { problem_('portal cards', e); }
   Object.keys(PORTAL).forEach(c => { if (PORTAL[c].name) LINK_NAMES[c] = PORTAL[c].name; });
   SLACK_FOC = slackFoc_(rows);
   const bopts = { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team, portalNames: LINK_NAMES,
@@ -881,7 +903,7 @@ function draftRows(keepClock) {
   const notOnSlack = o => { const c = SMART.igCode(o.live || ''); return !(c && slackCodes.has(c.code)); };
   const waReqs = buildWhatsAppRequests(words, shares, waData, PORTAL, slackReqs).filter(notOnSlack);
   const all = slackReqs.concat(waReqs);
-  try { enrichFromInstagram(all); } catch (e) { Logger.log('Instagram lookup: ' + e); }
+  try { enrichFromInstagram(all); } catch (e) { problem_('Instagram lookup', e); }
   LOWER_WORDS = everydayWords_(all);
   all.forEach(o => {
     o.campaign = cleanName(o.campaign);
@@ -896,18 +918,18 @@ function draftRows(keepClock) {
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
   });
-  try { sameCaption_(all, PORTAL); } catch (e) { Logger.log('same caption: ' + e); }
-  try { reconcileTables(all, PORTAL); } catch (e) { Logger.log('two-table match: ' + e); }
+  try { sameCaption_(all, PORTAL); } catch (e) { problem_('compare captions', e); }
+  try { reconcileTables(all, PORTAL); } catch (e) { problem_('match links to requests', e); }
   markMatchedBy(all);
   // pictures sent with Slack requests: read now, link or no link, so their text is ready when the link comes
   SLACK_ROWS_BY_TS = {}; rows.forEach(r => { SLACK_ROWS_BY_TS[r[0]] = r; });
   NEW_MEDIA_LEFT = 0;
-  if (!paused_()) try { NEW_MEDIA_LEFT = MEDIA.readNew(all).left; } catch (e) { Logger.log('new media: ' + e); }
+  if (!paused_()) try { NEW_MEDIA_LEFT = MEDIA.readNew(all).left; } catch (e) { problem_('read new pictures', e); }
   // OCR for every link we are not 100% sure about (rulebook Step C) – not only leftovers
-  try { resolveWithMedia(all, PORTAL); } catch (e) { Logger.log('media check: ' + e); }
-  try { verifyWithOCR(all); } catch (e) { Logger.log('OCR verify: ' + e); }
+  try { resolveWithMedia(all, PORTAL); } catch (e) { problem_('check with pictures', e); }
+  try { verifyWithOCR(all); } catch (e) { problem_('OCR verify', e); }
   markMatchedBy(all);
-  try { addChecks(all, PORTAL); } catch (e) { Logger.log('checks: ' + e); }
+  try { addChecks(all, PORTAL); } catch (e) { problem_('final checks of the rows', e); }
   hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
   wrongCampaign_(all, PORTAL);
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
@@ -1149,8 +1171,8 @@ function clearWhatsAppGroup_(group) {
   };
   // each part on its own: one failing part no longer skips the rest
   let a = 0, b = 0;
-  try { a = withLock_(() => delRows(waSheet(), 3, group)); } catch (e) { Logger.log('clear chat rows: ' + e); a = 'error: ' + e.message; }
-  try { b = withLock_(() => delRows(MEDIA.tab(), 1, 'WhatsApp: ' + group)); } catch (e) { Logger.log('clear media rows: ' + e); b = 'error: ' + e.message; }
+  try { a = withLock_(() => delRows(waSheet(), 3, group)); } catch (e) { problem_('clear chat rows', e); a = 'error: ' + e.message; }
+  try { b = withLock_(() => delRows(MEDIA.tab(), 1, 'WhatsApp: ' + group)); } catch (e) { problem_('clear media rows', e); b = 'error: ' + e.message; }
   // Drive: the uploaded exports and the saved photos of this group
   const tok = ScriptApp.getOAuthToken(), H = { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
   const list = q => JSON.parse(UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id,name,mimeType)&pageSize=1000', H).getContentText()).files || [];
@@ -1162,7 +1184,7 @@ function clearWhatsAppGroup_(group) {
     if (f.mimeType === 'application/vnd.google-apps.folder') { if (f.name === 'Done') list("'" + f.id + "' in parents and trashed = false").forEach(x => { del(x.id); c++; }); }
     else { del(f.id); c++; }
   });
-  } catch (e) { Logger.log('clear exports: ' + e); c = 'error: ' + e.message; }
+  } catch (e) { problem_('clear exports', e); c = 'error: ' + e.message; }
   // Drive "Campaign bot media/WhatsApp/<group>" (photos, previews, videos of this group)
   let m = 0, parent = 'root';
   try {
@@ -1171,7 +1193,7 @@ function clearWhatsAppGroup_(group) {
     if (!f) { parent = ''; return false; } parent = f.id; return true;
   });
   if (parent && parent !== 'root') list("'" + parent + "' in parents and trashed = false").forEach(x => { del(x.id); m++; });
-  } catch (e) { Logger.log('clear photos: ' + e); m = 'error: ' + e.message; }
+  } catch (e) { problem_('clear photos', e); m = 'error: ' + e.message; }
   const note = 'Cleared ' + group + ': ' + a + ' chat rows, ' + b + ' media rows, ' + c + ' export files, ' + m + ' saved photos/videos';
   Logger.log(note);
   try { addHistory({ kind: 'WhatsApp', what: 'cleared ' + group, from: '', to: '', state: 'done', finished: new Date().toISOString(), result: note }); } catch (e) {}
@@ -1204,7 +1226,7 @@ function waMediaWorker_(i) {
   const stop = () => { if (stopped) return true; if (Date.now() - lastCheck < 5000) return false; lastCheck = Date.now();
     stopped = isCancelled_(hid) || !JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')[g]; return stopped; };
   try { r = MEDIA.continueWhatsApp(g, t.srcs || [{ driveId: t.driveId, size: t.size }], tell, { i: i, n: WA_WORKERS, stop: stop }); }
-  catch (e) { Logger.log(me + ': ' + e); r = { left: 1 }; }
+  catch (e) { problem_(me, e); r = { left: 1 }; }
   if (stopped) return;   // ✕ pressed: this run ends, no next run
   if (r.left) { ScriptApp.newTrigger(me).timeBased().after(10 * 1000).create(); tell(); return; }
   // my share is done – the last one to finish closes the job
@@ -1216,8 +1238,8 @@ function waMediaWorker_(i) {
     delete now[g]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(now));
     const was = (history().find(x => x.id === hid) || {}).result || '';
     updateHistory(hid, { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + c.total + ' photos/videos read' });
-    try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); }
-    try { markSmartDirty(true); } catch (e) {}   // photos read → Smart tracker checks again with their text
+    try { WADRIVE.keepLatest(g); } catch (e) { problem_('keep latest export', e); }
+    try { afterBackfill_(); } catch (e) { problem_('start the tracker after photos', e); }   // photos read → Smart tracker checks again with their text
     if (Object.keys(now).length) ScriptApp.newTrigger('runWaMedia').timeBased().after(10 * 1000).create();   // next group
   });
 }
@@ -1250,7 +1272,7 @@ function runWaMediaSingle_() {
       const was = (history().find(x => x.id === String(t.hid)) || {}).result || '';
       if (r.left) updateHistory(String(t.hid), { state: 'running', pct: Math.min(pct, 99), detail: 'photos & videos: ' + (r.total - r.left) + ' of ' + r.total + ' copied to Drive' });
       else { delete todo[g]; p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo)); updateHistory(String(t.hid), { state: 'done', pct: 100, finished: new Date().toISOString(), result: (was ? was + ' · ' : '') + r.total + ' photos/videos in Drive' });
-        try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } }
+        try { WADRIVE.keepLatest(g); } catch (e) { problem_('keep latest export', e); } }
     } catch (e) { delete todo[g]; updateHistory(String(t.hid), { state: 'failed', result: 'photos/videos not copied: ' + String(e.message || e).slice(0, 120) }); }
     p.setProperty('WA_MEDIA_TODO', JSON.stringify(todo));
   } finally {
@@ -1316,8 +1338,8 @@ function runWhatsAppJobs_(p) {
     else updateHistory(hid, { state: 'done', finished: new Date().toISOString(), pct: 100, result: res0 });
     WA_JOB_HID = '';
     finished();
-    groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { Logger.log('keep latest export: ' + e); } });
-    if (newMsgs) try { markSmartDirty(true); } catch (e) {}   // chat is in → Smart tracker can run (it waits only while a backfill is queued/running)
+    groups.forEach(g => { try { WADRIVE.keepLatest(g); } catch (e) { problem_('keep latest export', e); } });
+    if (newMsgs) try { afterBackfill_(); } catch (e) { problem_('start the tracker after a WhatsApp chat', e); }   // chat is in → Smart tracker can run (it waits only while a backfill is queued/running)
     if (job.channel) {
       try { slack('chat.postMessage', { channel: job.channel, text: ':white_check_mark: WhatsApp chat read.\n' + lines.join('\n') + summary }); } catch (e) {}
     }
@@ -1426,7 +1448,7 @@ var WADRIVE = (function () {
       // always a fresh start in ~5 s: an older start that Google delays (or that never fires) must not keep the job waiting
       // (a run that is already busy is safe: the new one sees WA_RUNNING and waits its turn)
       try { ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runWhatsApp') ScriptApp.deleteTrigger(t); });
-        ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create(); } catch (e) { Logger.log('start WhatsApp run: ' + e); }
+        ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create(); } catch (e) { problem_('start WhatsApp run', e); }
       return { ok: true, started: started, missing: missing, hid: hid };
     }
     return { ok: true, started: started, missing: missing };
@@ -1618,7 +1640,7 @@ function readWhatsAppFile(f, from, to) {
   }
   addCoverage('WA_' + group, winStart, winEnd);
   // replaced while being read (new version of the same file)? → leave it in the folder; the next hourly check reads it again
-  if (f.driveId && f.folderId && !f.fromDone) try { if (WADRIVE.unchanged(f.driveId, f.modifiedAt)) WADRIVE.toDone(f.driveId, f.folderId); } catch (e) { Logger.log('move to Done: ' + e); }
+  if (f.driveId && f.folderId && !f.fromDone) try { if (WADRIVE.unchanged(f.driveId, f.modifiedAt)) WADRIVE.toDone(f.driveId, f.folderId); } catch (e) { problem_('move to Done', e); }
   return { group, read: msgs.length, added: rows.length, media: mediaNote };
 }
 
@@ -1649,7 +1671,7 @@ function buildWhatsAppRequests(words, shares, data, PORTAL, slackReqs) {
       Utilities.sleep(300);
     });
   }));
-  if (more) markSmartDirty(true); // more links left – continue in the next run
+  if (more) continueLater_(); // more links left
 
   const out = [], used = {}, inGroup = {};                 // inGroup: which chats a link was posted in – a link posted in one group is never taken "from the portal" by another
   Object.keys(byGroup).forEach(g => byGroup[g].forEach(m => WA.links(m.text).forEach(c => { (inGroup[c.code] = inGroup[c.code] || {})[g] = 1; })));
@@ -1828,7 +1850,7 @@ function cacheRow(code, info) {
 // Comes free with the one lookup the bot already makes per link.
 function slideCapsOf(info) { const sl = (info && info.media && info.media.slides) || []; return sl.map((x, i) => x.caption ? 'slide ' + (i + 1) + ': ' + x.caption : '').filter(String).join(' | ').slice(0, 4000); }
 function saveLinkImages(code, info) {
-  try { if (info && info.user && PAGE_USERS.indexOf(info.user) >= 0 && timeLeft()) MEDIA.saveImages(code, info); } catch (e) { Logger.log('save images ' + code + ': ' + e); }
+  try { if (info && info.user && PAGE_USERS.indexOf(info.user) >= 0 && timeLeft()) MEDIA.saveImages(code, info); } catch (e) { problem_('save images ' + code, e); }
 }
 function cacheRow10(code, info) { saveLinkImages(code, info); const m = info && info.media; return cacheRow(code, info).concat([String((m && m.caption) || '').slice(0, 2000), m && m.slides ? m.slides.length : '', slideCapsOf(info)]); }
 
@@ -1864,7 +1886,7 @@ function igDayFull_() {
 }
 function countIgCall_() {
   try { const p = PropertiesService.getScriptProperties(), d = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
-    const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) {}
+    const c = JSON.parse(p.getProperty('IG_CALLS') || '{}'); c[d] = (c[d] || 0) + 1; Object.keys(c).sort().slice(0, -60).forEach(k => delete c[k]); p.setProperty('IG_CALLS', JSON.stringify(c)); } catch (e) { problem_('count the API calls', e); }
 }
 // ScrapeCreators refused the key itself (402 = the key's credit limit is used up, 429 = too many calls). The account balance can still be
 // high (the key has its own limit), so the daily low-credit warning does not see it: the user is told once a day from here.
@@ -1875,7 +1897,7 @@ function igKeyRefused_(code, body) {
     const lim = /api_key_credit_limit"?\s*:\s*(\d+)/.exec(String(body || ''));
     slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators refuses the bot\'s API key (' + code + ')' + (lim ? ': the key\'s own limit of ' + lim[1] + ' credits is used up' : '') +
       '. Until it is raised (or a new key is set) the bot cannot tell which page a link belongs to. Raise the key limit at app.scrapecreators.com; the links are looked up again by themselves.' });
-  } catch (e) { Logger.log('key refused: ' + e); }
+  } catch (e) { problem_('key refused', e); }
 }
 function igLookup(url) {
   if (igDayFull_()) return null;
@@ -1959,7 +1981,7 @@ function enrichFromInstagram(requests) {
       }
     }
   });
-  if (moreSlack) markSmartDirty(true);
+  if (moreSlack) continueLater_();
 }
 
 // ===================== TRACKER WORDS (what the tracker has learned) =====================
@@ -2104,7 +2126,7 @@ function prefetchOwners(rows) {
     if (info) { saveIgRow_(sh, cacheRow10(code, info)); n++; }
     Utilities.sleep(300);
   });
-  if (LINKS_LEFT) markSmartDirty(true);
+  if (LINKS_LEFT) continueLater_();
 }
 
 // ===================== GEMINI CHECK =====================
@@ -2346,33 +2368,38 @@ var LEARN = (function () {
     }
     saveUsage(u);
     if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, WORDS_HEADERS.length).setValues(add);
-    if (more) markSmartDirtyLater();
+    if (more) continueLater_();
   }
-  function markSmartDirtyLater() { try { markSmartDirty(true); } catch (e) {} }
-  // Gemini busy: run the tracker again in 5 minutes by itself (at most 24 times a day, so it can't loop forever)
-  function busyRetry() {
-    try {
-      var p = PropertiesService.getScriptProperties();
-      var day = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
-      var b = {}; try { b = JSON.parse(p.getProperty('GEMINI_BUSY') || '{}'); } catch (e) {}
-      if (b.day !== day) b = { day: day, n: 0 };
-      if (b.n >= 24) return;
-      b.n++; p.setProperty('GEMINI_BUSY', JSON.stringify(b));
-      scheduleSmart_(5 * 60 * 1000);
-    } catch (e) {}
-  }
+  // Gemini busy: the rest waits for the next fixed time
+  function busyRetry() { continueLater_(); }
   return { run: run, prompt: prompt, itemOf: itemOf, ask: ask, pickOne: pickOne, apply: apply, rowFrom: rowFrom };
 })();
 
 // The Smart tracker runs 30 minutes after a new message (user, 28 Dec 2026; before: 10): the first new message starts the
-// 30 minutes, later ones do not push it back. soon = true (chat or photos just read, or links left over): in 1 minute.
+// 30 minutes, later ones do not push it back. soon = true (chat or photos just read): in 1 minute.
 const SMART_EVERY_MIN = 30;
-function markSmartDirty(soon) {
+function markSmartDirty(soon) { smartAt_(Date.now() + (soon ? 60 * 1000 : SMART_EVERY_MIN * 60 * 1000)); }
+// Work left at the end of a run (links, pictures) waits for the next of 4 fixed times a day, 30 minutes before each Claude check
+// (user, 28 Dec 2026; before: again after 1 minute, which became an endless loop). Only after a backfill the bot goes straight on, at most 10 runs.
+const LEFTOVER_TIMES = ['10:43', '14:43', '18:43', '22:43'], CHAIN_MAX = 10;
+let LEFTOVER_ASKED = false;
+function afterBackfill_() { PropertiesService.getScriptProperties().setProperty('SMART_CHAIN', String(CHAIN_MAX)); markSmartDirty(true); }
+function nextLeftoverTime_(now) {
+  const day = d => Utilities.formatDate(new Date(d), CONFIG.TZ, 'yyyy-MM-dd');
+  const all = [now, now + 86400000].reduce((a, d) => a.concat(LEFTOVER_TIMES.map(t => new Date(day(d) + 'T' + t + ':00+05:30').getTime())), []);
+  return all.filter(t => t > now + 5 * 60 * 1000)[0];
+}
+function continueLater_() {
+  if (LEFTOVER_ASKED) return; LEFTOVER_ASKED = true;
+  const p = PropertiesService.getScriptProperties(), n = Number(p.getProperty('SMART_CHAIN') || 0);
+  if (n > 0) { p.setProperty('SMART_CHAIN', String(n - 1)); markSmartDirty(true); return; }
+  smartAt_(nextLeftoverTime_(Date.now()));
+}
+function smartAt_(want) {
   if (paused_()) return;
   const p = PropertiesService.getScriptProperties(), now = Date.now();
   let due = Number(p.getProperty('SMART_DUE') || 0);
   if (now - due > 5 * 60 * 1000) due = 0;                                  // an old one that never ran
-  const want = now + (soon ? 60 * 1000 : SMART_EVERY_MIN * 60 * 1000);
   if (due && due <= want && ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runSmart')) return;   // already coming (or about to start)
   scheduleSmart_(due && due < want ? Math.max(5 * 1000, due - now) : want - now);
 }
@@ -2399,12 +2426,13 @@ function runSmart_() {
   const busy = backfillBusy_();
   if (busy) { Logger.log('Smart tracker waits: ' + busy + ' still running');
     scheduleSmart_(5 * 60 * 1000); return; }
-  try { syncPages(); } catch (e) { Logger.log('syncPages: ' + e); }
+  try { syncPages(); } catch (e) { problem_('update the list of pages', e); }
   PropertiesService.getScriptProperties().deleteProperty('SMART_DUE');
   ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'runSmart') ScriptApp.deleteTrigger(t); });
   const res = buildSmartTab();
   sendDoubts_();
-  if (DOUBT_LEFT || NEW_MEDIA_LEFT || VERIFY_LEFT) markSmartDirty(true);
+  if (DOUBT_LEFT || NEW_MEDIA_LEFT || VERIFY_LEFT) continueLater_();
+  if (!LEFTOVER_ASKED) PropertiesService.getScriptProperties().deleteProperty('SMART_CHAIN');   // all done
   const p = PropertiesService.getScriptProperties();
   const by = p.getProperty('SMART_MANUAL');
   if (by && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runSmart')) {   // started by hand, and nothing left to do
@@ -4470,7 +4498,7 @@ var DOUBTS = (function () {
       const all = (old ? old + '\n' : '') + line;
       sh.getRange(hit.n, C['Answers'] + 1).setValue(all);
       const dunno = !txt && /don.?t know/i.test(o[k - 1]);                 // "I don't know" settles nothing: the question stays open for somebody else
-      let noted = false; if (txt) try { noted = noteToRow_(hit.r[C['Dashboard key']], hit.r[C['Page']], txt); } catch (e) { Logger.log('note: ' + e); }      // the text goes into the row's Notes
+      let noted = false; if (txt) try { noted = noteToRow_(hit.r[C['Dashboard key']], hit.r[C['Page']], txt); } catch (e) { problem_('save a note', e); }      // the text goes into the row's Notes
       if (hit.r[C['Used on']].trim()) sh.getRange(hit.n, C['Used on'] + 1).setValue('');      // changed after it was used: the next Claude check uses the new one
       if (!dunno) sh.getRange(hit.n, C['Status'] + 1).setValue('Answered');          // an answered question is not counted in the Slack message any more
       return { ok: true, answers: lines(all), open: !!dunno, noted: noted };
@@ -4553,15 +4581,15 @@ function setup() {
 }
 
 function updateFromGitHub() {
-  try { guard('hourlyJobs', hourlyJobs_); } catch (e) {}
+  try { guard('hourlyJobs', hourlyJobs_); } catch (e) {}   // guard has already sent it
   return guard('updateFromGitHub', () => updateFromGitHub_(false));
 }
 // Tests on GitHub (.github/workflows/test.yml): new code is used only after they passed. When GitHub says nothing about them
 // (e.g. right after an automatic undo), the code must be 10 minutes old – by then a failed push has been undone.
 function testsOf_(gh, branch) {
   let runs = [], age = 99;
-  try { age = (Date.now() - new Date(gh('/commits/' + branch).commit.committer.date).getTime()) / 60000; } catch (e) { Logger.log('commit age: ' + e); }
-  try { runs = (gh('/commits/' + branch + '/check-runs').check_runs || []).filter(r => r.name === 'test'); } catch (e) { Logger.log('check runs: ' + e); }
+  try { age = (Date.now() - new Date(gh('/commits/' + branch).commit.committer.date).getTime()) / 60000; } catch (e) { problem_('look for new code', e); }
+  try { runs = (gh('/commits/' + branch + '/check-runs').check_runs || []).filter(r => r.name === 'test'); } catch (e) { problem_('look for new code', e); }
   const r = runs[0];
   if (r && r.status === 'completed') return { state: /^(success|skipped|neutral)$/.test(r.conclusion) ? 'ok' : 'failed' };
   if (age < 10) return { state: 'wait', min: r ? 2 : Math.ceil(10 - age) };
@@ -4665,18 +4693,18 @@ function hourlyJobs_() {
   const p = PropertiesService.getScriptProperties();
   freshStart_(p);
   dailyBackup_();                                 // first thing after midnight
-  if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { Logger.log('audit: ' + e); }
-  try { GEMDAY.ensure(); } catch (e) { Logger.log('Gemini day: ' + e); }
-  try { fixOldLinks_(p); } catch (e) { Logger.log('old links: ' + e); }
-  if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) {}
+  if (p.getProperty('LOOKUP_AUDIT') !== 'done') try { try { readCredits_(); logLookups_(); } catch (e) {} ScriptApp.newTrigger('auditLookups').timeBased().after(5 * 1000).create(); } catch (e) { problem_('count the API calls', e); }
+  try { GEMDAY.ensure(); } catch (e) { problem_('Gemini day', e); }
+  try { fixOldLinks_(p); } catch (e) { problem_('repair old links', e); }
+  if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) { problem_('daily housekeeping', e); }
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
-  try { WADRIVE.autoPickup(); } catch (e) { Logger.log('WhatsApp Drive pickup: ' + e); }
+  try { WADRIVE.autoPickup(); } catch (e) { problem_('WhatsApp Drive pickup', e); }
   // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
   try {
     const trig = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
     if (JSON.parse(p.getProperty('WA_QUEUE') || '[]').length && trig.indexOf('runWhatsApp') < 0) ScriptApp.newTrigger('runWhatsApp').timeBased().after(5 * 1000).create();
     if (Object.keys(JSON.parse(p.getProperty('WA_MEDIA_TODO') || '{}')).length && !trig.some(h => /^runWaMedia/.test(h))) ScriptApp.newTrigger('runWaMedia').timeBased().after(60 * 1000).create();
-  } catch (e) { Logger.log('restart waiting work: ' + e); }
+  } catch (e) { problem_('restart waiting work', e); }
 }
 // One time (user, 27 Dec 2026): two messages to Ritik were sent with a link that opens the top of the page. The link in them is
 // replaced by the one that opens at the questions; the text stays.
@@ -4725,7 +4753,7 @@ var GEMDAY = (function () {
     slackRows.forEach(r => { const k = String(r[0]).split('|'); if (k.length !== 2 || String(r[11]) === 'deleted') return;
       out.push({ key: String(r[0]), t: Number(k[1]), at: secs(r[13]), where: String(r[2]), page: String(r[3]), from: String(r[4]), text: edited[r[0]] || String(r[5]), file: String(r[8] || ''), parent: r[10] === 'Yes' ? real[k[0] + '|' + Number(String(r[9]).replace(/^'/, ''))] || '' : '', slack: true }); });
     get(WA_TAB, 12).forEach(r => out.push({ key: String(r[0]), t: Number(r[6]), at: secs(r[7]), where: String(r[2]), page: '', from: String(r[3]), text: String(r[4]), file: String(r[10] || ''), parent: String(r[9] || '') }));
-    let sh = {}; try { sh = resolveShares(out.map(m => m.text)); } catch (e) { Logger.log('share links: ' + e); }      // instagram.com/share/… → the real post
+    let sh = {}; try { sh = resolveShares(out.map(m => m.text)); } catch (e) { problem_('share links', e); }      // instagram.com/share/… → the real post
     out.forEach(m => { m.text = applyShares(m.text, sh); });
     return out.filter(m => m.t).sort((a, b) => a.t - b.t);
   }
@@ -6999,7 +7027,7 @@ var MEDIA = (function () {
         const pn = 'preview-' + String(name).replace(/\.\w+$/, '') + '.jpg';
         out.link = upload(Utilities.newBlob(r.preview, 'image/jpeg', pn), pn, dir, 'keep').webViewLink || '';
       }
-    } catch (e) { Logger.log('fingerprint ' + name + ': ' + e); }
+    } catch (e) { problem_('fingerprint ' + name, e); }
     const tmp = upload(blob, name, folder('Campaign bot media/tmp'));
     try { out.text = ocrFile(tmp.id, blob.getContentType()); } finally { try { api('delete', 'https://www.googleapis.com/drive/v3/files/' + tmp.id); } catch (e) {} }
     return out;
@@ -7012,7 +7040,7 @@ var MEDIA = (function () {
     let n = 0;
     sl.slice(0, 20).forEach((x, i) => {
       if (!x.img || !timeLeft()) return;
-      try { const r = UrlFetchApp.fetch(x.img, { muteHttpExceptions: true }); if (r.getResponseCode() === 200) { upload(r.getBlob(), code + '-' + (i + 1) + '.jpg', dir); n++; } } catch (e) {}
+      try { const r = UrlFetchApp.fetch(x.img, { muteHttpExceptions: true }); if (r.getResponseCode() === 200) { upload(r.getBlob(), code + '-' + (i + 1) + '.jpg', dir); n++; } } catch (e) { problem_('save a picture of a post', e); }
     });
     return n;
   }
@@ -7192,7 +7220,7 @@ var MEDIA = (function () {
         const want = wanted(o), todo = Object.keys(want).filter(id => !(m[id] && m[id].done) && !cache.get('MEDIA_FAIL_' + id));
         if (!todo.length) return;
         if (read >= 8 || Date.now() - t0 > 100 * 1000 || !timeLeft()) { left += todo.length; return; }
-        try { requestText(o, have, sh, []); } catch (e) { Logger.log('read media ' + o.key + ': ' + e); }
+        try { requestText(o, have, sh, []); } catch (e) { problem_('read media ' + o.key, e); }
         const after = byMessage(have);
         todo.forEach(id => { if (after[id] && after[id].done) m[id] = after[id]; else if (!after[id]) cache.put('MEDIA_FAIL_' + id, '1', 21600); else left++; });   // could not be opened: again in 6 hours
         read += todo.length;
@@ -7287,7 +7315,7 @@ var MEDIA = (function () {
         const slideText = []; let cut = false;
         saved.forEach((f, i) => { if (!timeLeft()) { cut = true; return; } try { const t = ocrFile(f.id, f.mimeType); if (t) slideText.push('slide ' + (i + 1) + ': ' + t); } catch (e) {} });
         if (cut && savedOnly) return { text: '', caption: '', cut: true };
-        if (ci.row) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000)); } catch (e) {}
+        if (ci.row) try { c0.sh.getRange(ci.row, 13).setValue(slideText.join(' | ').slice(0, 20000)); } catch (e) { problem_('save the text of a post', e); }
         return { text: [ci.caption || '', ci.slideCaps || '', slideText.join(' ')].join(' '), caption: ci.caption || '', slides: slideText.join(' ') };
       }
     } catch (e) { if (savedOnly) return { text: '', caption: '', cut: true }; }
@@ -7304,12 +7332,12 @@ var MEDIA = (function () {
         if (r.getResponseCode() !== 200) return;
         const t = ocrBlob(r.getBlob().setName(code + '-' + (i + 1) + '.jpg'), code + '-' + (i + 1) + '.jpg', dir).text;
         if (t || x.alt) slideText.push('slide ' + (i + 1) + ': ' + (t || '') + (x.alt ? ' [' + x.alt + ']' : ''));
-      } catch (e) {}
+      } catch (e) { problem_('read the text on a slide', e); }
     });
     try {
       const c = igCache(); const row = c.map[code] && c.map[code].row;
       if (row) c.sh.getRange(row, 10, 1, 4).setValues([[String(info.media.caption || '').slice(0, 2000), sl.length, slideCaps.slice(0, 4000), slideText.join(' | ').slice(0, 20000)]]);
-    } catch (e) {}
+    } catch (e) { problem_('save the text of a post', e); }
     return { text: [info.media.caption, slideCaps, slideText.join(' ')].join(' '), caption: info.media.caption || '', slides: slideText.join(' ') };
   }
   return { saveWhatsAppMedia: saveWhatsAppMedia, continueWhatsApp: continueWhatsApp, postFps: postFps, requestText: requestText, readNew: readNew, savedText: savedText, postText: postText, known: known, tab: tab, saveImages: saveImages, listPosts: listPosts, cleanup: cleanup };
@@ -7499,9 +7527,9 @@ function verifyWithOCR(all) {
     if (post.cut) { later(o); return; }                                // Google's time ran out in the middle: read again next run
     let t = String(o.text || '') + ' ' + String(o.campaign || '').replace(/^Not named$/, '');
     const fps = [];
-    try { t += ' ' + MEDIA.requestText(o, have, sh, fps); } catch (e) {}
+    try { t += ' ' + MEDIA.requestText(o, have, sh, fps); } catch (e) { problem_('read a request picture', e); }
     const sc = mediaScore(t, post.text);
-    let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) {}
+    let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) { problem_('compare pictures', e); }
     if (fps.length && pfps.length && IMGFP.same(fps, pfps)) {
       const why = 'Image check: the live post is the same picture as the request\'s photo';
       done[k] = why; mem.save(k); o.why = String(o.why || '') + '; ' + why; return;
@@ -7549,18 +7577,18 @@ function logLookups_() { const p = PropertiesService.getScriptProperties(); logR
 const LOW_CREDITS = 2000;
 function dailyHousekeeping_() {
   const p = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
-  if (p.getProperty('LOOKUPS_LOGGED') !== '1') try { logLookups_(); } catch (e) { Logger.log('look-ups: ' + e); }
+  if (p.getProperty('LOOKUPS_LOGGED') !== '1') try { logLookups_(); } catch (e) { problem_('note the API calls', e); }
   if (p.getProperty('NIGHT_REREAD_DAY') !== today && nightlyReread_()) p.setProperty('NIGHT_REREAD_DAY', today);   // first hourly run after midnight; busy → next hour
   if (p.getProperty('HOUSEKEEPING_DAY') === today) return;
   p.setProperty('HOUSEKEEPING_DAY', today);
-  try { logLookups_(); } catch (e) { Logger.log('look-ups: ' + e); }
-  try { trimLogs_(); } catch (e) { Logger.log('logs: ' + e); }
-  try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { Logger.log('cleanup: ' + e); }
-  try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { Logger.log('WA cleanup: ' + e); }
+  try { logLookups_(); } catch (e) { problem_('note the API calls', e); }
+  try { trimLogs_(); } catch (e) { problem_('clean up the Logs tab', e); }
+  try { const n = MEDIA.cleanup(); if (n) Logger.log('deleted ' + n + ' old images'); } catch (e) { problem_('delete old pictures', e); }
+  try { const n = WADRIVE.cleanup(); if (n) Logger.log('deleted ' + n + ' old WhatsApp exports'); } catch (e) { problem_('delete old WhatsApp exports', e); }
   try {
     const left = readCredits_(new Date().getHours() < 3); const m = left == null ? null : [0, String(left)];
     if (m) { if (Number(m[1]) < LOW_CREDITS) slack('chat.postMessage', { channel: ALERT_USER, text: ':warning: ScrapeCreators credits are low: ' + m[1] + ' left. Without credits the bot cannot tell which page a link belongs to. Top up at app.scrapecreators.com.' }); }
-  } catch (e) { Logger.log('credits: ' + e); }
+  } catch (e) { problem_('read the API balance', e); }
 }
 
 // Every check a connected link passes, listed together (more checks = more certain):
@@ -7712,11 +7740,11 @@ function resolveWithMedia(all, PORTAL) {
     if (!have) { have = MEDIA.known(); sh = MEDIA.tab(); }
     let post;
     try { post = MEDIA.postText(c.code, o.live); } catch (e) { o.why += '; media check failed (' + String(e.message || e).slice(0, 60) + ')'; return; }
-    let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) {}
+    let pfps = []; try { pfps = MEDIA.postFps(c.code); } catch (e) { problem_('compare pictures', e); }
     const scored = cands.map(r => {
       let t = String(r.text || '') + ' ' + String(r.campaign || '').replace(/^Not named$/, '');
       const fps = [], texts = [];
-      try { t += ' ' + MEDIA.requestText(r, have, sh, fps, texts); } catch (e) {}
+      try { t += ' ' + MEDIA.requestText(r, have, sh, fps, texts); } catch (e) { problem_('read a request picture', e); }
       return { r: r, s: mediaScore(t, post.text), img: pfps.length && IMGFP.same(fps, pfps), txt: sameText_(texts, post.slides) };
     }).sort((a, b) => b.s.score - a.s.score);
     // Image check: exactly one request sent the same picture that went live → that request
