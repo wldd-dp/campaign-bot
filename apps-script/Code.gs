@@ -4472,6 +4472,9 @@ var WACHAT = (function () {
 const DOUBT_TAB = 'Doubts';
 const DOUBT_HEADERS = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'];
 const DOUBT_ALWAYS = 'U0BARFAHDL5';                       // Ritik: every doubt of every page
+// Pages the user starts with later (29 Dec 2026: sarcastic.ind from January): no question about them is written, shown or sent before that day. The rows stay as they are.
+const PAGE_STARTS = { 'sarcastic.ind': '01-01-2027 12:00 AM' };
+function notYet_(page) { const p = String(page || '').split(/\s*[\/,]\s*/).map(x => x.trim().replace(/^@/, '')).filter(Boolean); return p.length > 0 && p.every(x => PAGE_STARTS[x] && Date.now() / 1000 < istEpoch(PAGE_STARTS[x])); }
 const FOLLOWUP_DAYS = 7, FOLLOWUP_FROM = '01-11-2026 12:00 AM';
 const FOLLOWUP_OPTIONS = ['Yes, still pending', 'No, it is cancelled', 'It went live (add the link in the box)'];
 const DOUBTS_TO_MANAGERS = false;                         // user, 28 Dec 2026: "page managers ko mat bhej, mujhe hi bheja kar" – only Ritik gets the Slack message
@@ -4521,7 +4524,7 @@ var DOUBTS = (function () {
     const hour = Number(Utilities.formatDate(new Date(), CONFIG.TZ, 'H')); if (hour < 10 || hour >= 21) return 0;            // no DM to people at night: goes out from 10 AM
     if (!tab()) return 0;
     return locked(() => {
-      const sh = tab(), all = rows(sh).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && !/^answered$/i.test(x.r[C['Status']].trim()) && !x.r[C['Used on']].trim());
+      const sh = tab(), all = rows(sh).filter(x => !notYet_(x.r[C['Page']]) && x.r[C['ID']].trim() && x.r[C['Question']].trim() && !/^answered$/i.test(x.r[C['Status']].trim()) && !x.r[C['Used on']].trim());
       const fresh = all.filter(x => /^(new|sending)$/i.test(x.r[C['Status']].trim())).map(x => ({ x: x, done: sentOf(x.r), who: people(x.r[C['Page']]), bad: 0 }));
       const users = []; fresh.forEach(f => f.who.forEach(u => { if (users.indexOf(u) < 0 && !f.done.some(d => d[0] === u)) users.push(u); }));
       let n = 0;
@@ -4547,7 +4550,7 @@ var DOUBTS = (function () {
   // The website shows the same questions under All campaigns ("To check") and takes the answer there (user, 25 Dec 2026).
   // Used ones are sent too (the newest 300): the website keeps them under "Past questions", where an answer can still be changed (user, 28 Dec 2026).
   function list() {
-    const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim()), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
+    const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && (x.r[C['Used on']].trim() || /^answered$/i.test(x.r[C['Status']].trim()) || !notYet_(x.r[C['Page']]))), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
     return all.filter(x => !used(x) || old.indexOf(x) >= 0).map(x => ({ used: used(x), id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
       timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: used(x) || /^answered$/i.test(x.r[C['Status']].trim()),
       managers: used(x) ? [] : managersOf(x.r[C['Page']]).map(first), sent: managersGot(x) }));
@@ -4608,7 +4611,7 @@ var DOUBTS = (function () {
     const one = v => String(v === null || v === undefined ? '' : v).replace(/^'/, '').replace(/\s+/g, ' ').trim(), cut = (t, n) => { t = one(t); return t.length > n ? t.slice(0, n).replace(/\s\S*$/, '') + '…' : t; };
     const at = r => Number(String(r[0]).split('|')[1]) || 0, nice = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'd MMM, h:mm a'), nowS = now.getTime() / 1000, WEEK = FOLLOWUP_DAYS * 86400;
     const read = (s, w, show) => { const n = s ? s.getLastRow() : 0; if (n < 2) return []; const g = s.getRange(2, 1, n - 1, w); return show ? g.getDisplayValues() : g.getValues().map(r => r.map(String)); };
-    const dash = read(SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), 20, true).filter(r => one(r[9]) === 'Pending' && !one(r[5]) && istEpoch(one(r[0])) >= istEpoch(FOLLOWUP_FROM));
+    const dash = read(SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), 20, true).filter(r => one(r[9]) === 'Pending' && !one(r[5]) && !notYet_(one(r[2])) && istEpoch(one(r[0])) >= istEpoch(FOLLOWUP_FROM));
     if (!dash.length) { p.setProperty('FOLLOWUP_DAY', day); return 0; }
     const log = read(sheet(), 12), wa = read(book_().getSheetByName(WA_TAB), 10), threads = {}, byId = {};
     const root = r => String(r[0]).split('|')[0] + '|' + (Number(String(r[9] || '').replace(/^'/, '')) || at(r));

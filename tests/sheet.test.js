@@ -117,6 +117,14 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   t.Doubts.splice(1); delete L.props.FOLLOWUP_DAY; const old = Date.UTC(2026, 11, 20, 6), Real = Date; L.g.Date = class extends Real { constructor(...x) { super(...(x.length ? x : [old])); } static now() { return old; } };
   t.Decisions[2][0] = '18-12-2026'; L.X.DOUBTS.followUps(); const asked = t.Doubts.slice(1).map((x) => x[2]); ok('set back to Pending by hand: asked again only a week later', !asked.includes('theindianmemes') && asked.includes('sarcaxmic'), asked); }
 
+// (29 Dec 2026) a page the user starts with in January: no question about it before that
+{ const t = empty(), row = (page) => { const x = Array(21).fill(''); x[0] = '05-11-2026\n1:39 PM'; x[2] = page; x[9] = 'Pending'; return x; }, q = (id, page, st) => [id, '', page, 'Zebra', page + ' x', 'Request: x', 'q?', 'Yes\nNo', st, '', '', ''];
+  t.Requests.push(row('sarcastic.ind'), row('sarcaxmic')); t.Doubts = [['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], q('D-1', 'sarcastic.ind', 'New'), q('D-2', 'sarcastic.ind / sarcaxmic', 'Sent'), q('D-3', 'sarcastic.ind', 'Answered')];
+  const L = load(t), Real = Date; let at; L.g.Date = class extends Real { constructor(...x) { super(...(x.length ? x : [at])); } static now() { return at; } }; const ids = () => L.post({ action: 'doubts' }).doubts.map((d) => d.id).join();
+  at = Real.UTC(2026, 11, 30, 6); const a = ids(); L.X.DOUBTS.send(); const st = t.Doubts[1][8]; L.X.DOUBTS.followUps(); const asked = t.Doubts.slice(4).map((x) => x[2]).join();
+  ok('before its start: its open question is hidden and not sent, no new one; other pages as usual', a === 'D-2,D-3' && st === 'New' && asked === 'sarcaxmic', [a, st, asked]);
+  at = Real.UTC(2027, 0, 2, 6); ok('from January on it is there', ids().startsWith('D-1,'), ids()); }
+
 // (29 Dec 2026) the campaign name can be changed in the table, but not when the campaign is on the portal
 { const t = empty(), row = (o) => { const x = Array(21).fill(''); x[0] = '05-11-2026\n1:39 PM'; x[2] = 'theindianmemes'; x[8] = 'Slack'; x[9] = 'Live'; Object.assign(x, o); return x; };
   t.Requests.push(row({ 3: 'Zebra', 18: 'DzName00001' }), row({ 3: 'Portal Name', 8: 'Portal + Slack', 13: 'Approved', 18: 'DzName00002' }), row({ 3: 'New Card', 18: 'DzName00003' }), row({ 3: 'Not named', 4: 'Post' }), row({ 3: 'Second', 4: 'Reel' }));
