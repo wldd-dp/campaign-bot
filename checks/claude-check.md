@@ -72,7 +72,8 @@ First use the answers: every Doubts row with Status "Answered" and empty "Used o
   - Found and 100% sure → change the dashboard row (Notes: where it was found, in the exact words), a Decisions row, Doubts: Status "Answered", Answers "Chat (<dd-mm-yyyy h:mm AM/PM>): <what was found>", fill "Used on (IST)".
   - Nothing found, or not sure → Status "New" (the bot then asks the user) and add to the Timeline, before "Why not sure", one line with what you found, if anything.
   Never leave a row on "Claude first".
-Your own questions follow the same rule: a message that points to another place ("sent on TIM group", "shared in the other channel", "sent on WhatsApp") is always followed there first.
+Every doubt and every flaw in an answer goes to the website as a question, also one found while talking with the user in chat (user, 29 Dec 2026: "I want minimum interaction with Claude and maximum with the website"). Never ask him in chat or in a report; he answers or changes it on the website.
+Your own questions follow the same rule as "Claude first": a message that points to another place ("sent on TIM group", "shared in the other channel", "sent on WhatsApp") is always followed there first.
 Then new doubts: only when chat, caption, slides and portal card do not settle it. One row in Doubts (add the tab with this header once if missing: ID | Written at (IST) | Page | Campaign | Dashboard key | Timeline | Question | Options | Status | Sent to | Answers | Used on (IST)):
 - ID = "D-" + date + number. Page = our username. Dashboard key = the row's key, or page + request time if it has no link.
 - The same row is shown on the website under All campaigns ("To check"), where people also answer it (user, 25 Dec 2026). So the Timeline has a fixed form, one line each, in English:

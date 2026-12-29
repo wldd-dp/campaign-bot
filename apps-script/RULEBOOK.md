@@ -433,6 +433,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 
 When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there.
 
+- **Always on the website** (user, 29 Dec 2026): every doubt, and every answer that has a flaw (example: the same link given for two pages), is sent to the website again as a question. He is not asked in the Claude chat.
 - **Who gets it:** **only Ritik (the user), for every page.** The page managers get no Slack message (user, 28 Dec 2026: “page managers ko mat bhej, mujhe hi bheja kar”). Anyone who opens the website can still see and answer the questions.
 - **Send to page manager** (user, 29 Dec 2026): each open question on the website has this button, with the manager’s name. One press sends that one question to the page’s manager on Slack, with a link that opens only this question. It stays open on the website and shows “Sent to <name> on <time>” until it is answered. Never sent by itself, never twice to the same person. Ritik’s own pages have no button.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.
