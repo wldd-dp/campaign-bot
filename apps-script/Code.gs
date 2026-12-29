@@ -3110,6 +3110,10 @@ var SLACK2 = (function () {
   var SAMPLE = /\b(?:for ex(?:ample)?|e\.?g\.?|example|reference|like this|something like)\b/i;                            // a link shown as a sample is not a live link
   var MORE = /\b(?:today|tomorrow|kal|aaj)\b.{0,12}\b(?:as well|also|too|bhi)\b|\b(?:another|one more|ek aur) (?:post|meme ?dump|content|reel)\b/i;       // the same campaign asked once more for another day
   var ANOTHER = /\b(?:do|need|want|make|have to do|chahiye) (?:another|one more|ek aur) (?:post|meme ?dump|reel)\b/i;
+  // (29 Dec 2026) a "2nd deliverable" asked with a picture or ask words in the thread of an open brief: one more post asked
+  var NTH = /\b(2nd|second|dusr[aie]|3rd|third|teesr[aie]|4th|fourth)\s+(?:del[ie]{1,2}ve?ra?bl?es?|posts?|meme ?dumps?|reels?|carousels?|statics?|creatives?)\b/i;
+  var NTH_NO = { second: '2nd', dusra: '2nd', dusri: '2nd', dusre: '2nd', third: '3rd', teesra: '3rd', teesri: '3rd', teesre: '3rd', fourth: '4th' };
+  function nth(t) { var x = NTH.exec(t); return x ? (NTH_NO[x[1].toLowerCase()] || x[1].toLowerCase()) : ''; }
   var POINTER = /(?:go through|check|see|look at) (?:the|this|above) brief/i;          // points at a brief already sent
   var RESEND = /shared (?:this |it )?earlier|got missed|sharing (?:this |it )?again|re-?sending/i;
   var APPROVED = /\bgtg\b|good to go|\bapproved\b|take (?:this|it) live/i;
@@ -3293,6 +3297,12 @@ var SLACK2 = (function () {
         var hisOpen = R.filter(function (a) { return a.who === m.who && !a.story && m.t - a.t > 0 && m.t - a.t <= 3 * DAY && !stopped(a, m.t) && !closed(a, m.t); });
         if (hisOpen.length === 1) { (hisOpen[0].also = hisOpen[0].also || []).push(m.th); ex.push(hisOpen[0]); return; }
       }
+      var nthAsk = m.reply && ex.length && !side(m.who) && !team(m.who) && !STORY.test(m.text) && nth(m.text) && !CHASER.test(clean(m.text)) && (asset(m) || ASK.test(m.text) || /\b(?:can|could|pls|please)\s+(?:u|you|ya)?\b/i.test(m.text));
+      if (nthAsk) {                                                    // its own row, once for each "2nd", "3rd"… of the thread
+        var no = nth(m.text);
+        if (!ex.some(function (x) { return x.nth === no; })) ex.push(make(m, { group: ex[0].group, page: ex[0].page, nth: no, notes: ['one more post asked in thread'] }));
+        return;
+      }
       if (!asky(m) && !(m.reply && ex.length && !side(m.who) && ANOTHER.test(m.text))) {
         if (!m.reply && !side(m.who) && !insight(m.text) && !tagonly(m) && batchOf[m.id]) skip(m);
         return;
@@ -3353,7 +3363,7 @@ var SLACK2 = (function () {
     function byT() { return R.slice().sort(function (a, b) { return a.t - b.t || a.id - b.id; }); }
     // the asset for an open brief joins that brief (same person, two brand words in common)
     byT().forEach(function (q) {
-      if (q.story || NEWBRIEF0.test(q.full) || BRIEF.test(q.full)) return;
+      if (q.story || q.nth || NEWBRIEF0.test(q.full) || BRIEF.test(q.full)) return;     // a "2nd deliverable" ask is one more post, never the same one
       R.some(function (a) {
         if (a === q || a.dead || a.followup || a.who !== q.who || a.story || !(q.t - a.t > 0 && q.t - a.t <= 5 * DAY) || !(a.full.length > 250 && BRIEF.test(a.full)) || closed(a, q.t) || stopped(a, q.t)) return false;
         if (byth[a.th].some(function (x) { return x.who === a.who && x.t > a.t && x.t < q.t && APPROVED.test(x.text); })) return false;       // it already has its own approved draft
@@ -3374,7 +3384,7 @@ var SLACK2 = (function () {
     R = R.filter(live);
     // a short "please take it live" with no new brief, after an announcement that had no asset and no link = the same request
     byT().forEach(function (q) {
-      if (q.dead) return;
+      if (q.dead || q.nth) return;
       R.some(function (a) {
         if (a === q || a.dead || a.who !== q.who || !(q.t - a.t > 0 && q.t - a.t <= 20 * DAY)) return false;
         // a slot ask is its own request (user, 25 Dec 2026). Only what the same person sends within a day after it can be its content, and Claude looks at that
@@ -3446,6 +3456,8 @@ var SLACK2 = (function () {
       function copy(q, k) { var c = {}; Object.keys(q).forEach(function (x) { c[x] = q[x]; }); c.id = ++n; c.links = []; delete c.old; Object.keys(k).forEach(function (x) { c[x] = k[x]; }); R.push(c); return c; }
       if (st && !want.length) pick = copy(cand[0], { story: true, notes: ['story link, no story ask'] });
       else pick = (want.length ? want : cand).slice(-1)[0];
+      if (want.length > 1 && want.some(function (q) { return q.nth; })) { pick = want[0]; pick.doubt = true; }   // "2nd deliverable" open in the same thread: the first link goes to the first ask, and Claude checks it
+
       if (pick.links.length) {                                         // one live link = one row
         var since = byth[pick.th].filter(function (x) { return x.t > pick.last && x.t <= l.t; });
         if (since.some(function (x) { return REPOST.test(x.text); })) { pick.old = (pick.old || []).concat(pick.links); pick.links = []; }

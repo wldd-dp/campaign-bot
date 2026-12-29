@@ -394,6 +394,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 - **“Please take the approved content live” with nothing new in it:** the person’s one open request, not a new one. (Palak, 12 Oct.)
 - **The page team opens the thread with a draft (“@Aditi taking this live, is it okay?”):** it is about that person’s open request. (Ayush, 21 Dec.)
 - **“Align this for a post today as well”, “we have to do another post”:** one more request in the same thread. (Gautami, 1 Oct; Aditi, 22 Dec.)
+- **A “2nd deliverable” (or 2nd post, 3rd post…) asked in the thread of an open brief,** with a picture or with ask words: one more request, its own row, at the time of that message; once per “2nd”, “3rd”… of the thread. A chaser about it is no new ask. It is never merged into the brief. While both are open, the first link in the thread goes to the first ask and Claude checks it. (29 Dec 2026.)
 - **“You can brief here”, “use this channel”** from Pradheeksha is an invitation, never a request.
 - **“For example …” with a link** is a sample, not a live link. The same on WhatsApp for “will this work?”.
 - **The same link sent again under another request of the same person:** the second place is the right one. (Aditya, 19 and 20 Oct.)

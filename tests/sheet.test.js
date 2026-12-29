@@ -35,6 +35,19 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('page team answered in the thread: note says who replied, not "no reply"', s('Person Five').length === 1 && s('Person Five')[0][8] === 'Pending' && /\(page team\) replied on/.test(s('Person Five')[0][18]) && !/No reply/.test(s('Person Five')[0][18]), rows.map((x) => [x[9], x[8], x[18]]));
   ok('no answer at all: still "no reply"', s('Person Six').length === 1 && /No reply from the page team yet/.test(s('Person Six')[0][18]), rows.map((x) => [x[9], x[18]])); }
 
+// (29 Dec 2026) a "2nd deliverable" asked with a picture in the thread of an open brief = one more request
+{ const t = empty(), C = 'C0TEST0003', base = 1798000000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+  const add = (k, who, text, th, file) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', file || '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+  const P = L.X.SLACK2.POSTERS.theindianmemes[0];
+  add(0, 'Person Seven', 'hey @' + P + ' new brief - Plum Soda campaign, please take this live'); add(400000, P, '@Person Seven posting', 0);
+  add(400200, 'Person Seven', 'the 2nd delieverable is this pic, could you fit it in?', 0, 'Plum.png'); add(400500, 'Person Seven', 'any meme dump works for it', 0);
+  add(401500, 'Person Seven', '2nd post kab live hoga? any update', 0); add(403000, 'Person Seven', 'for the 2nd deliverable pls use this one instead', 0, 'Plum2.png');
+  const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); const rows = t['Smart requests'].slice(1), s = (x) => rows.filter((y) => y.join(' ').includes(x));
+  ok('2nd deliverable asked in the thread: its own Pending row, only once', s('Person Seven').length === 2 && s('Person Seven').every((x) => x[8] === 'Pending' && !x[5]) && s('Person Seven').some((x) => x[0] === D(400200).replace(' ', '\n')), rows.map((x) => [x[0], x[9], x[8]]));
+  add(410000, P, 'https://www.instagram.com/p/DzTestPlum1/', 0);
+  const r2 = L.X.draftRows(true); L.X.writeSmartTab(r2.all, r2.slack, r2.wa); const rows2 = t['Smart requests'].slice(1).filter((y) => y.join(' ').includes('Person Seven'));
+  ok('the first link goes to the first ask, marked for Claude', rows2.length === 2 && rows2.filter((x) => x[5]).length === 1 && rows2.filter((x) => x[5])[0][0] === D(0).replace(' ', '\n') && rows2.filter((x) => x[5])[0][17] === 'Needs check', rows2.map((x) => [x[0], x[5], x[17]])); }
+
 // 3. questions on the website
 { const H = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], t = empty();
   const row = (time, page, note) => { const x = Array(21).fill(''); x[0] = time; x[2] = page; x[19] = note; return x; };
