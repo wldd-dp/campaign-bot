@@ -375,7 +375,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 - **No news does not cancel; a weekly follow-up asks** (user, 29 Dec 2026: a page manager may forget to send the link although the post is live). A Pending request with no link and no news for one week gets the question “Is this request still pending on <page>?” with the answers “Yes, still pending”, “No, it is cancelled”, “It went live (add the link in the box)”. Still pending = asked again a week later, until it is live or cancelled. The bot writes these questions itself, once a day, for requests from 1 November 2026 on.
 - **Look in the other chat before asking** (user, 29 Dec 2026). “Sent on TIM group” in sarcaxmic’s thread means: read the theindianmemes thread of the same brief. There it said “Options for TIM and sarcaxmic as well” and then “Client rejected it”, so sarcaxmic’s request is Rejected by client too. The bot finds the same brief in other channels by itself (same person, same text, within 15 minutes) and takes over a stop (rejected, cancelled, on hold) when that thread names the page. When a weekly question could be answered somewhere else, it is marked “Claude first”: Claude looks there, and the user is asked only when nothing is found.
-- Only the **requester’s side** changes a status to On hold or Cancelled. A page-team question (“is it cancelled?”) with no answer changes nothing.
+- **On hold** counts from the requester’s side and from the page team (user, 30 Dec 2026): when the page manager writes “This on hold”, the request is On hold, no confirmation is needed. **Cancelled** still needs the requester’s side. A page-team question (“is it cancelled?”, “is this on hold?”) with no answer changes nothing.
 - A later live link turns On hold or Pending into Live.
 - A later “take it live” from the requester’s side lifts a hold: back to Pending.
 - **Page changed** (“replace Indian Memes with Newsline”) = Cancelled here, with the new page in Notes. A row for the new page only if it is one of our pages. **The words “replace” or “cancel” are not needed:** no slot here, and then the requester sends the same campaign to another page (“take it live on Sarcaxmic”, “change the handle to Sarcaxmic”, “any other pages available?” and it goes there) is a page change too. If the note says it was shifted, the status must be Cancelled, never Pending. (Swiggy Meetha Paan, 25 Dec; Roadies x Swiggy, 17 Oct.) “If they agree” or “I’ll see whether” is not a change yet.
@@ -509,7 +509,7 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 | Pending, draft sent | Draft shared on 24 Dec, waiting for approval |
 | Pending, approved | Approved, but no slot on 24 Dec |
 | Pending, nobody answers | Shivalika asked on 21 Dec if it is still on, no reply yet |
-| Pending, page team says hold | Shivalika (page team) wrote it is on hold on 22 Dec, requester has not confirmed |
+| On hold, page team said it | Shivalika: “This on hold” (22 Dec) |
 | Pending, page team answered something else | <Name> (page team) replied on <date>, not posted yet. Any reply of the page team counts: “No reply from the page team yet” only when the page team wrote nothing at all after the request |
 | Cancelled / On hold / Rejected | The requester’s own words; else “Neha asked to stop it on 21 Nov, no reason given” |
 | Page changed | Page changed: shifted to Newsline, plus the page team’s reason |
@@ -578,7 +578,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Palak, 3 Dec “take live on tim” in the theindianmemes channel | Request for theindianmemes | TIM = theindianmemes |
 | Mohit, 9 Dec “slot abhi?” + post, link in the same thread | Request, Live | A slot ask is a request |
 | Pradheeksha, 22 Dec, Masters’ Union thread: first live link 8:20 PM, then “revised live link” 9:38 PM after a logo fix. Also Ridhima’s OfBusiness thread (sarcaxmic): post DhHrNnYkq\_x on 19 Dec, “pls take this down, client ne bola”, then reposted as a reel DhNa6-ZSpEi on 21 Dec | **One** row: new link in Live Link, first link in Old link | A post removed (or taken down) and reposted is the same campaign |
-| Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, stays **Pending** | Only the requester’s side sets On hold |
+| Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, **On hold** | The page manager says it is on hold (rule of 30 Dec 2026; before that it stayed Pending) |
 | Aditi, 22 Dec, in her old sarcaxmic thread: “we will have to do another post” (1:04 PM) + “can we do another meme dump… before 7 pm” (1:07 PM) | **One new** request (Pending), time 1:04 PM | A replacement post the client asks for is a new request; the second message only adds details |
 | Vishwas, 22 Dec Slack: “This is going to be a FOC Story” (FIM, TIC) | Request, Type **FOC** | The requester says FOC in the request (rule of 29 Dec 2026; before that it was Internal) |
 | Ritik, 15 Dec, The Indian Memes Internal: shares a theindianmemes post (Dg-WZ0pE\_SP) and asks Pradheeksha “will this work?” | **Not** the live link of her request | A link shared as an example is not a live link |

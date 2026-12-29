@@ -143,6 +143,14 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
     ok('the weekly question about it goes to Claude first, with the other thread in it', sx[8] === 'Claude first' && /Same brief in #theindianmemes/.test(sx[5]) && /Options for TIM/.test(sx[5]) && lone[8] === 'New', q);
     c.L.X.DOUBTS.send(); ok('until then nobody is asked: not on the website, not sent', !c.L.post({ action: 'doubts' }).doubts.some((d) => d.page === 'sarcaxmic') && sx[8] === 'Claude first'); c.L.X.DOUBTS.followUps(); ok('and it is not written twice', c.t.Doubts.filter((x) => x[2] === 'sarcaxmic').length === 1); } }
 
+// (30 Dec 2026) the page manager writes "This on hold": On hold, without a confirmation
+{ const A = 'C0TEST0001', base = Math.floor(Date.now() / 1000) - 5 * 86400;
+  const status = (...talk) => { const t = empty(), L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a'), P = L.X.SLACK2.POSTERS.theindianmemes[0];
+    const add = (k, who, text, th) => { const ts = base + k + '.000100'; t['Slack log'].push([A + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who || P, text, '', '', '', th === undefined ? ts : base + th + '.000100', th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+    add(0, 'Person Eight', '@' + P + ' please take this live, Zebra Pens campaign'); talk.forEach(([who, text], i) => add(4000 + i * 4000, who, text, 0)); const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); const s = t['Smart requests'].slice(1).find((x) => x[2] === 'theindianmemes') || []; return [s[8], s[18]]; };
+  const a = status([null, 'This on hold']); ok('"This on hold" from the page manager → On hold, with these words in the note', a[0] === 'On hold' && /This on hold/.test(a[1]), a);
+  ok('a question about it changes nothing', ['is this on hold?', 'Is it on hold', 'tell me if this is on hold'].every((x) => status([null, x])[0] === 'Pending')); const b = status([null, 'This on hold'], ['Person Eight', 'please take this live today']); ok('the requester asks again: Pending', b[0] === 'Pending', b); }
+
 // (29 Dec 2026) a page the user starts with in January: no question about it before that
 { const t = empty(), row = (page) => { const x = Array(21).fill(''); x[0] = '05-11-2026\n1:39 PM'; x[2] = page; x[9] = 'Pending'; return x; }, q = (id, page, st) => [id, '', page, 'Zebra', page + ' x', 'Request: x', 'q?', 'Yes\nNo', st, '', '', ''];
   t.Requests.push(row('sarcastic.ind'), row('sarcaxmic')); t.Doubts = [['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], q('D-1', 'sarcastic.ind', 'New'), q('D-2', 'sarcastic.ind / sarcaxmic', 'Sent'), q('D-3', 'sarcastic.ind', 'Answered')];

@@ -3175,6 +3175,7 @@ var SLACK2 = (function () {
   var STATUS = [[/\bdrop (it|this)\b(?!\s+(?:in|into|below|here|on)\b)|lets drop|let's drop|\bcancel(led)?\b(?!.*\?)|not needed|other direction/i, 'Cancelled'], [MOVED, 'Cancelled'],
     [/(?:don.?t|do not) (?:take|post)\b(?!\s+(?:(?:this|it)\s+)?down\b)(?!\s+(?:(?:this|it)\s+)?(?:live\s+)?(?:after|before|till|until|at|as|with|without|in (?:any|a|the))\b)/i, 'Cancelled'],
     [/\bpause\b|\bon hold\b|please hold|pls hold|skip for now/i, 'On hold'], [/client (has )?reject/i, 'Rejected by client']];
+  function teamHold(t) { return /\bon hold\b/i.test(t) && !/\?|\bnot on hold\b|\b(?:is|are) (?:this|it|that|these)\b.*\bon hold\b|\bif\b.*\bon hold\b/i.test(t); }
   var DONT = /\b(?:don.?t|do not) (?:take|post)\b[^.\n]*/i;                          // "dont take live after 8" is a timing note, never an ask
   var INVITE = /\b(?:you can|please|pls|kindly|can you)\s+(?:now\s+)?(?:share (?:the )?)?brief\b.{0,40}\bhere\b|\bbrief (?:for .{1,40} )?here\b|use this channel|going forward/i;   // Pradheeksha opens a channel for somebody: not a request
   var SAMPLE = /\b(?:for ex(?:ample)?|e\.?g\.?|example|reference|like this|something like)\b/i;                            // a link shown as a sample is not a live link
@@ -3548,12 +3549,14 @@ var SLACK2 = (function () {
       if (!q) return;
       l.req = q; (q.wrong = q.wrong || []).push(l); delete ctx.used[l.code];         // that page's own channel may still use the link
     });
-    // ---- 5) status, only from the requester's side ----
+    // ---- 5) status, from the requester's side; "on hold" also from the page team ----
     R.forEach(function (q) {
       if (q.links.length) { q.status = 'Live'; return; }
       var st = '';
       byth[q.th].forEach(function (x) {
-        if (x.t < q.t || (q.until && x.t >= q.until) || team(x.who)) return;
+        if (x.t < q.t || (q.until && x.t >= q.until)) return;
+        // (user, 30 Dec 2026) the page team SAYS it is on hold ("This on hold") → On hold. A question ("is this on hold?") changes nothing.
+        if (team(x.who)) { if (teamHold(x.text)) st = 'On hold'; return; }
         var hit = false; STATUS.forEach(function (s) { if (s[0].test(x.text)) { st = s[1]; hit = true; } });
         if (!hit && st === 'On hold' && ASK.test(x.text)) st = '';      // hold lifted by a new "take it live"
       });
@@ -3660,7 +3663,9 @@ var SLACK2 = (function () {
           var no = th.filter(function (x) { return team(x.who) && REFUSE.test(x.text); })[0]; if (no) a.push(quote(no));
         } else {
           var hit = th.filter(function (x) { return !team(x.who) && STATUS.some(function (s) { return s[1] === q.status && s[0].test(x.text); }); }).pop();
-          if (hit) {
+          var held = q.status === 'On hold' && th.filter(function (x) { return team(x.who) && teamHold(x.text); }).pop();
+          if (held && !(hit && hit.t > held.t)) a.push(quote(held));
+          else if (hit) {
             var rest = clean(hit.text); STATUS.forEach(function (s) { rest = rest.replace(s[0], ' '); }); rest = rest.replace(/\b(please|pls|live|this|it)\b/gi, ' ');
             var nx = th[th.indexOf(hit) + 1]; if (!(nx && nx.who === hit.who && nx.t - hit.t <= GAP && clean(nx.text).length > 8)) nx = null;
             a.push((rest.match(/\w{3,}/g) || []).length >= 2 ? quote(hit) : nx ? quote(nx) : first(hit.who) + ' asked to stop it on ' + day(hit.t) + ', no reason given');
