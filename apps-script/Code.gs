@@ -823,6 +823,8 @@ const WA_EXTERNAL_PEOPLE = /\b(sid|sudarsan|sudarshan|pradheeksha)\b/i;
 //   External when Sid / Pradheeksha ask, Internal for anyone else.
 const WA_FOC_GROUPS = /^\W*dp\s*\(?\s*all\s*pages|dp\s*pages\s*x\s*meme/i;
 const WA_INTERNAL_GROUPS = /rahul|wldd\s*x\s*dp\s*handles/i;
+// one brief sent in two groups: the dashboard shows both, "Campaign Central + The Indian Memes Internal" (user, 29 Dec 2026)
+function groupsOf_(v) { return String(v || '').split(/\s+\+\s+/).map(x => x.trim()).filter(Boolean); }
 function waType_(group, from) {
   if (WA_FOC_GROUPS.test(String(group || ''))) return 'FOC';
   if (WA_INTERNAL_GROUPS.test(String(group || ''))) return 'Internal';
@@ -2554,7 +2556,7 @@ var DASH = (function () {
           if (x.page !== o.page) return false;
           if (code && x.key && x.key !== code) return false;            // that row already has another link
           if (ts) return x.ts === ts && x.story === story;
-          return o.source === 'WhatsApp' && x.group === norm(o.group) && Math.abs(x.t - (o.requestTs || 0)) <= 300 && x.story === story;
+          return o.source === 'WhatsApp' && groupsOf_(x.group).indexOf(norm(o.group)) >= 0 && Math.abs(x.t - (o.requestTs || 0)) <= 300 && x.story === story;
         });
         if (cands.length) idx = cands[0].i;
       }
@@ -4603,10 +4605,10 @@ var DOUBTS = (function () {
           if (last.length) { tl.push('Last messages in this thread:'); last.slice(-2).forEach(x => tl.push(nice(at(x)) + ', ' + one(x[4]) + ': “' + (cut(x[5], 150) || 'a file') + '”')); }
           else tl.push('No replies in this thread.');
         } else {
-          const g = one(r[17]), nm = one(r[3]).toLowerCase(), f = one(r[15]).split(' ')[0].toLowerCase(), wt = x => Number(x[6]) || istEpoch(one(x[1]));
-          const msg = wa.filter(x => x[2] === g && Math.abs((wt(x) || 0) - t0) <= 90 && one(x[3]).split(' ')[0].toLowerCase() === f).sort((a, b) => b[4].length - a[4].length)[0];
-          wa.forEach(x => { if (x[2] === g) till = Math.max(till, wt(x) || 0); });
-          wa.forEach(x => { if (x[2] === g && ((msg && x[9] === msg[0]) || (nm.length > 3 && nm !== 'not named' && x[4].toLowerCase().indexOf(nm) >= 0))) news = Math.max(news, wt(x) || 0); });
+          const g = one(r[17]), gs = groupsOf_(g), inG = x => gs.indexOf(String(x[2]).trim()) >= 0, nm = one(r[3]).toLowerCase(), f = one(r[15]).split(' ')[0].toLowerCase(), wt = x => Number(x[6]) || istEpoch(one(x[1]));
+          const msg = wa.filter(x => inG(x) && Math.abs((wt(x) || 0) - t0) <= 90 && one(x[3]).split(' ')[0].toLowerCase() === f).sort((a, b) => b[4].length - a[4].length)[0];
+          gs.forEach(n => { let e = 0; wa.forEach(x => { if (String(x[2]).trim() === n) e = Math.max(e, wt(x) || 0); }); till = till ? Math.min(till, e) : e; });
+          wa.forEach(x => { if (inG(x) && ((msg && x[9] === msg[0]) || (nm.length > 3 && nm !== 'not named' && x[4].toLowerCase().indexOf(nm) >= 0))) news = Math.max(news, wt(x) || 0); });
           tl.push('Request: ' + nice(t0) + ', by ' + one(r[15]) + ' (WhatsApp, group ' + g + ')'); if (msg && one(msg[4])) tl.push('“' + cut(msg[4], 170) + '”');
         }
         if (nowS - Math.max(news, asked) < WEEK) return;
@@ -4984,7 +4986,7 @@ var GEMDAY = (function () {
     const sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), D = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 20).getDisplayValues();
     // the message a dashboard row starts with
     const byWa = {}; all.forEach(m => { if (!m.slack) (byWa[m.where] = byWa[m.where] || []).push(m); });
-    const startOf = r => { const l = /archives\/(\w+)\/p(\d{10})(\d{6})/.exec(r[16]); if (l) return by[l[1] + '|' + l[2] + '.' + l[3]] || null; const t = istEpoch(flat(r[0])); if (!t || !r[17]) return null; return (byWa[r[17]] || []).filter(m => Math.abs(m.t - t) < 60 && first(m.from) === first(r[15]))[0] || (byWa[r[17]] || []).filter(m => Math.abs(m.t - t) < 60)[0] || null; };
+    const startOf = r => { const l = /archives\/(\w+)\/p(\d{10})(\d{6})/.exec(r[16]); if (l) return by[l[1] + '|' + l[2] + '.' + l[3]] || null; const t = istEpoch(flat(r[0])); if (!t || !r[17]) return null; const here = groupsOf_(r[17]).reduce((a, g) => a.concat(byWa[g] || []), []); return here.filter(m => Math.abs(m.t - t) < 60 && first(m.from) === first(r[15]))[0] || here.filter(m => Math.abs(m.t - t) < 60)[0] || null; };
     // the same brief sent in two groups is one request: the longest message of that person in those 3 minutes is compared
     const brief = m => { if (m.brief === undefined) m.brief = all.filter(x => x.where === m.where && first(x.from) === first(m.from) && Math.abs(x.t - m.t) <= 180).map(x => x.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 150)).filter(x => x.length >= 120); return m.brief; };
     const same = (a, b) => near(a, b) || (!!a && !!b && a.where !== b.where && Math.abs(a.t - b.t) <= 2 * DAY && brief(a).some(x => brief(b).indexOf(x) >= 0));
