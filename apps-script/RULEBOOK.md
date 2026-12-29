@@ -382,7 +382,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 
 * **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
 
-**“Not named” on the website (user, 25 Dec 2026):** in the All campaigns table a name that is still “Not named” can be typed in by anyone; it goes straight into the dashboard and is noted in Decisions. The portal’s own name still wins when a card comes later.
+**“Not named” on the website (user, 25 Dec 2026):** in the All campaigns table a name that is still “Not named” can be typed in by anyone; it goes straight into the dashboard and is noted in Decisions. The portal’s own name still wins when a card comes later. **Every other name has a pencil next to it** (user, 29 Dec 2026): click it, change the name, Save. A campaign that is on the portal has no pencil, because its name comes from there.
 **Pending / Cancelled on the website (user, 29 Dec 2026):** in the All campaigns table a Pending or Cancelled campaign without a live link has a drop-down: pick the other one, press Save. It goes straight into the dashboard, is noted in Notes and Decisions, and answers the open weekly question about that request. Only a newer message in the chat, a live link or a portal card changes it again.
 
 ## Learned from the first full run (25 Dec 2026)

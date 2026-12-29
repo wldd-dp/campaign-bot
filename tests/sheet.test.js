@@ -117,6 +117,17 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   t.Doubts.splice(1); delete L.props.FOLLOWUP_DAY; const old = Date.UTC(2026, 11, 20, 6), Real = Date; L.g.Date = class extends Real { constructor(...x) { super(...(x.length ? x : [old])); } static now() { return old; } };
   t.Decisions[2][0] = '18-12-2026'; L.X.DOUBTS.followUps(); const asked = t.Doubts.slice(1).map((x) => x[2]); ok('set back to Pending by hand: asked again only a week later', !asked.includes('theindianmemes') && asked.includes('sarcaxmic'), asked); }
 
+// (29 Dec 2026) the campaign name can be changed in the table, but not when the campaign is on the portal
+{ const t = empty(), row = (o) => { const x = Array(21).fill(''); x[0] = '05-11-2026\n1:39 PM'; x[2] = 'theindianmemes'; x[8] = 'Slack'; x[9] = 'Live'; Object.assign(x, o); return x; };
+  t.Requests.push(row({ 3: 'Zebra', 18: 'DzName00001' }), row({ 3: 'Portal Name', 8: 'Portal + Slack', 13: 'Approved', 18: 'DzName00002' }), row({ 3: 'New Card', 18: 'DzName00003' }), row({ 3: 'Not named', 4: 'Post' }), row({ 3: 'Second', 4: 'Reel' }));
+  t['Portal cards'] = [['Link code'], ['DzName00003']]; t.Decisions = [['Date', 'Which', 'Question', 'Decision', 'Why', 'Decided by']]; t.Doubts = [['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'], ['D-1', '', 'theindianmemes', 'Zebra', 'DzName00001', '', 'q?', 'Yes', 'Sent', '', '', '']];
+  const L = load(t), R = t.Requests, set = (o) => L.post({ action: 'campaignName', request: '05-11-2026\n1:39 PM', post: '', page: 'theindianmemes', by: '', slack: '', ...o });
+  const a = set({ key: 'DzName00001', was: 'Zebra', name: 'Zebra x Lion' }); ok('a name can be changed: row, Decisions and the open question', a.ok && R[1][3] === 'Zebra x Lion' && /was Zebra/.test(t.Decisions[1][4]) && t.Decisions[1][5] === 'Website' && t.Doubts[1][3] === 'Zebra x Lion', [a, R[1], t.Decisions]);
+  ok('on the portal, or a card that is not in the row yet: refused', /portal/.test(set({ key: 'DzName00002', was: 'Portal Name', name: 'Other' }).error) && /portal/.test(set({ key: 'DzName00003', was: 'New Card', name: 'Other' }).error) && R[2][3] === 'Portal Name' && R[3][3] === 'New Card');
+  ok('somebody changed it before: refused, and it says the new name', /Zebra x Lion/.test(set({ key: 'DzName00001', was: 'Zebra', name: 'Third' }).error) && R[1][3] === 'Zebra x Lion');
+  const b = set({ was: 'Second', deliverable: 'Reel', name: 'Second B' }), c = set({ was: 'Not named', deliverable: 'Post', name: 'First A' }); ok('without a link: the right one of two rows', b.ok && c.ok && R[5][3] === 'Second B' && R[4][3] === 'First A', [b, c]);
+  ok('no name, or Not named: refused', !set({ key: 'DzName00001', was: 'Zebra x Lion', name: ' ' }).ok && !set({ key: 'DzName00001', was: 'Zebra x Lion', name: 'not named' }).ok); }
+
 // every link to the questions opens at the questions (?check=…)
 { const L = load(empty()), q = [['D1', '', 'theindianmemes', '', '', '', 'Still open?', '', 'Sent', '', '', '']], P = L.g.PropertiesService.getScriptProperties();
   ok('Slack message for everything: check=all', /cat=All&check=all$/.test(L.X.DOUBTS.text('U0BARFAHDL5', q))); ok('Slack message for a page manager: only the own pages', /&check=theindianmemes/.test(L.X.DOUBTS.text('U097Q6S7CSU', q))); ok('questions go only to Ritik, never to a page manager (user, 28 Dec)', JSON.stringify(L.X.DOUBTS.people('theindianmemes / sarcaxmic')) === '["U0BARFAHDL5"]');
