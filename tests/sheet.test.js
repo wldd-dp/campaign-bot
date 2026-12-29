@@ -14,7 +14,7 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('P95', X.p95_([...Array(100)].map((_, i) => i + 1)) === 95 && X.p95_([]) === 0 && X.p95_([7]) === 7); }
 
 // 2. tracker: made-up Slack messages
-{ const t = empty(), C = 'C0TEST0001', base = 1798200000, day = 86400; const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', code = (x) => { let n = (BigInt(x) * 1000n - 1314220021721n) << 23n, s = ''; while (n > 0n) { s = A[Number(n % 64n)] + s; n /= 64n; } return s; };   // an Instagram code holds its post time
+{ const t = empty(), C = 'C0TEST0001', base = Math.floor(Date.now() / 1000) - 500000, day = 86400; const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', code = (x) => { let n = (BigInt(x) * 1000n - 1314220021721n) << 23n, s = ''; while (n > 0n) { s = A[Number(n % 64n)] + s; n /= 64n; } return s; };   // an Instagram code holds its post time
   const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
   const add = (k, who, text, file, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100', l = (text.match(/https:\/\/www\.instagram\.com\/\S+/) || [''])[0]; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, l, '', file || '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
   add(0, 'Person One', '@Someone please take this live, Zebra Pens campaign', 'zebra.mp4'); const Z = code(base + 3900); t['IG cache'].push([Z, 'Reel', D(3900), 'theindianmemes', D(3900), String(base + 3900), '', '', '', 'Zebra Pens never run dry', '1']); add(4000, L.X.SLACK2.POSTERS.theindianmemes[0], 'https://www.instagram.com/p/' + Z + '/', '', 0);
@@ -26,7 +26,7 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('chatter makes no row', rows.length === 2, rows.length); }
 
 // a plain reply of the page team under a request without a link: the note never says "no reply"
-{ const t = empty(), C = 'C0TEST0002', base = 1798300000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+{ const t = empty(), C = 'C0TEST0002', base = Math.floor(Date.now() / 1000) - 500000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
   const add = (k, who, text, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
   const P = L.X.SLACK2.POSTERS.theindianmemes[0];
   add(0, 'Person Five', 'hey @' + P + ' new brief - Mango Juice campaign, please take this live'); add(90000, P, '@Person Five we spoke about this yesterday.', 0);
@@ -35,8 +35,36 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('page team answered in the thread: note says who replied, not "no reply"', s('Person Five').length === 1 && s('Person Five')[0][8] === 'Pending' && /\(page team\) replied on/.test(s('Person Five')[0][18]) && !/No reply/.test(s('Person Five')[0][18]), rows.map((x) => [x[9], x[8], x[18]]));
   ok('no answer at all: still "no reply"', s('Person Six').length === 1 && /No reply from the page team yet/.test(s('Person Six')[0][18]), rows.map((x) => [x[9], x[18]])); }
 
+// (29 Dec 2026) the brand is only in the request's picture, the post is only on the portal: joined when every word of the portal name is in the picture
+{ const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', code = (x) => { let n = (BigInt(x) * 1000n - 1314220021721n) << 23n, s = ''; while (n > 0n) { s = A[Number(n % 64n)] + s; n /= 64n; } return s; };
+  const go = (pic, twice) => { const now = Math.floor(Date.now() / 1000), t = empty(), C = 'C0TEST0005', base = now - 86400, c = code(base + 14400); const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+    t['Media text'] = [['Source', 'Message key', 'Time (IST)', 'Sent by', 'File name', 'Final creative', 'Text read', 'Drive link', 'Read at']];
+    const add = (k, who) => { const id = C + '|' + (base + k) + '.000100'; t['Slack log'].push([id, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, 'heres a creative, no mandates, take it live w relevant caption', '', '', 'pic.jpeg', '', 'No', 'new', '', '', 'Yes']); t['Media text'].push(['Slack', id, D(k), who, 'pic.jpeg', '', pic, '', D(k)]); };
+    add(0, 'Person Pic'); if (twice) add(3600, 'Person Pic Two');
+    t['Portal cards'] = [Array(11).fill('h'), [c, 'https://www.instagram.com/p/' + c + '/', 'theindianmemes', 'Papaya x Winter Clearance Sale', 'Approved', D(14400), '', '', '', '', D(15000)]];
+    const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); return t['Smart requests'].slice(1).filter((x) => /Person Pic/.test(x[9]) && x[5].includes(c)); };
+  const a = go('________ Papaya 8 Winter clearance sale Bazaar'); ok('portal name in the request picture: joined, Claude looks once more', a.length === 1 && a[0][8] === 'Live' && a[0][3] === 'Papaya x Winter Clearance Sale' && a[0][17] === 'Needs check', a);
+  ok('one word missing in the picture: not joined', go('________ Papaya sale Bazaar').length === 0); ok('two requests with the same picture: not joined', go('Papaya winter clearance sale', true).length === 0); }
+
+// (29 Dec 2026) nothing for a week = Cancelled by itself; a later message = Pending again, a later link = Live again
+{ const now = Math.floor(Date.now() / 1000), t = empty(), C = 'C0TEST0004', H = 3600, W = 7 * 86400; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((now + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+  const add = (k, who, text, th) => { const ts = now + k + '.000100', p = th === undefined ? '' : now + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+  const P = L.X.SLACK2.POSTERS.theindianmemes[0], run = () => { const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); return (x) => t['Smart requests'].slice(1).filter((y) => y.join(' ').includes(x))[0]; };
+  add(-W - H, 'Person Quiet', 'need one slot for today'); add(-W + H, 'Person Fresh', 'need one slot for today');
+  add(-W - 5 * H, 'Person Talks', 'need one slot for today'); add(-W + 2 * H, 'Person Talks', 'client has not approved it yet', -W - 5 * H);
+  add(-W - 9 * H, 'Person Botted', 'need one slot for today'); add(-H, 'Ops Assistant', 'Is it Paid or FOC?', -W - 9 * H);
+  let s = run();
+  ok('a week without any message: Cancelled, the note says since when', s('Person Quiet')[8] === 'Cancelled' && /Nothing came for a week after/.test(s('Person Quiet')[18]), s('Person Quiet'));
+  ok('less than a week: stays Pending', s('Person Fresh')[8] === 'Pending', s('Person Fresh')); ok('the week starts at the last message of the thread', s('Person Talks')[8] === 'Pending', s('Person Talks'));
+  ok('a question of the Ops bot does not count as news', s('Person Botted')[8] === 'Cancelled', s('Person Botted'));
+  add(-600, 'Person Quiet', 'here is the caption for it', -W - H); s = run(); ok('a new message later: Pending again', s('Person Quiet')[8] === 'Pending', s('Person Quiet'));
+  add(-300, P, 'https://www.instagram.com/p/DzTestQuiet/', -W - 9 * H); t['Slack log'][t['Slack log'].length - 1][6] = 'https://www.instagram.com/p/DzTestQuiet/'; s = run(); ok('a link later: Live again, in the same row', s('Person Botted')[8] === 'Live' && /DzTestQuiet/.test(s('Person Botted')[5]), s('Person Botted'));
+  const q = (up, rep) => { const o = { status: 'Pending', source: 'WhatsApp', group: 'Demo Group', request: 'x', requestTs: now - 9 * 86400, campaign: 'Lemon Soap', key: 'WA|Demo Group|1|a' };
+    L.X.quiet_([o], [], [['WA|Demo Group|1|a', '', 'Demo Group', 'A', 'Lemon Soap please', '', now - 9 * 86400, D(up), '', '', '', '']].concat(rep ? [['WA|Demo Group|2|b', '', 'Demo Group', 'B', 'ok on it', '', now - 86400, D(up), '', 'WA|Demo Group|1|a', '', '']] : []), now); return o.status; };
+  ok('WhatsApp: the chat was uploaded only 4 days after the request = not known, stays Pending', q(-5 * 86400) === 'Pending'); ok('WhatsApp: a whole quiet week in the uploaded chat = Cancelled', q(-60) === 'Cancelled'); ok('WhatsApp: a reply yesterday = Pending', q(-60, true) === 'Pending'); }
+
 // (29 Dec 2026) a "2nd deliverable" asked with a picture in the thread of an open brief = one more request
-{ const t = empty(), C = 'C0TEST0003', base = 1798000000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+{ const t = empty(), C = 'C0TEST0003', base = Math.floor(Date.now() / 1000) - 500000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
   const add = (k, who, text, th, file) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', file || '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
   const P = L.X.SLACK2.POSTERS.theindianmemes[0];
   add(0, 'Person Seven', 'hey @' + P + ' new brief - Plum Soda campaign, please take this live'); add(400000, P, '@Person Seven posting', 0);

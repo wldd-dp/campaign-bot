@@ -932,8 +932,62 @@ function draftRows(keepClock) {
   try { addChecks(all, PORTAL); } catch (e) { problem_('final checks of the rows', e); }
   hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
   wrongCampaign_(all, PORTAL);
+  try { pictureName_(all, PORTAL); } catch (e) { problem_('compare portal names with request pictures', e); }
+  quiet_(all, rows, waData, Date.now() / 1000);
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
+}
+
+// (29 Dec 2026) A post known only from its portal card, and an open request that names no brand in words: when EVERY word of the card's
+// name is written in the request's own picture (same page, post after the request), it is that request. Made for "heres a creative, take it
+// live" with the brand only in the picture. Exactly one request and one card, else nothing. Claude still looks at it once.
+function pictureName_(all, PORTAL) {
+  const used = {}, have = MEDIA.known(), hits = [], pageOf = o => String(o.page).split(/\s*\/\s*/);
+  all.forEach(o => { const c = SMART.igCode(o.live || ''); if (c) used[c.code] = 1; });
+  const wordsOf = t => (String(t).toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter((w, i, a) => a.indexOf(w) === i && !/^(the|and|for|with|tbd|wldd)$/.test(w));
+  const open = all.filter(o => o.source === 'Slack' && o.request && !o.live && o.status === 'Pending' && !/story/i.test(o.deliverable || '')).map(o => ({ o: o, w: wordsOf(MEDIA.savedText(o, have)) })).filter(x => x.w.length);
+  Object.keys(PORTAL || {}).forEach(c => {
+    const k = PORTAL[c], n = wordsOf(k.name), t = /^\d+$/.test(c) ? 0 : SLACK2.liveTime(c);
+    if (used[c] || !t || n.length < 2 || SHARED_PORTAL_NAME.test(k.name) || !/^approved$/i.test(k.status || '')) return;
+    open.filter(x => pageOf(x.o).indexOf(k.page) >= 0 && t > x.o.requestTs && t - x.o.requestTs <= QUIET_DAYS * 86400 && n.every(w => x.w.indexOf(w) >= 0)).forEach(x => hits.push({ o: x.o, c: c, t: t, k: k }));
+  });
+  hits.forEach(h => {
+    if (hits.filter(x => x.o === h.o || x.c === h.c).length !== 1) return;
+    const o = h.o; o.live = 'https://www.instagram.com/p/' + h.c + '/'; o.post = Utilities.formatDate(new Date(h.t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); o.page = h.k.page; o.status = 'Live'; o.campaign = h.k.name;
+    o.sourceHint = 'Portal + Slack'; o.matchedBy = 'Portal name in the request picture'; o.sure = false; o.forClaude = 'To check';
+    o.notes = 'Link found on portal, not on Slack; the campaign name is in the request’s picture'; o.why = String(o.why || '') + '; portal card “' + h.k.name + '”: all its words are in the request picture';
+  });
+}
+
+// (user, 29 Dec 2026) "Wait 1 week for anything Pending or any slot; after 1 week cancel it. If a link comes later, activate it again."
+// The week starts at the LAST message about the request (its Slack thread; on WhatsApp the replies to it and messages with its campaign name).
+// Runs on every draft, after all matching: a later message makes it Pending again and a later link makes it Live, by itself.
+// WhatsApp is only as new as the last upload, so days after that count as "not known", never as silence. On hold is not touched.
+const QUIET_DAYS = 7;
+function quiet_(all, rows, waData, now) {
+  const at = r => Number(String(r[0]).split('|')[1]) || 0, last = {}, seen = {}, reply = {}, num = v => String(v || '').replace(/^'/, '');
+  rows.forEach(r => { if (/^ops assistant$/i.test(String(r[4]).trim())) return; const k = String(r[0]).split('|')[0] + '|' + (Number(num(r[9])) || at(r)); if (at(r) > (last[k] || 0)) last[k] = at(r); });
+  const wt = r => Number(r[6]) || istEpoch(String(r[1]));
+  waData.forEach(r => { const up = r[7] instanceof Date ? r[7].getTime() / 1000 : istEpoch(num(r[7])); seen[r[2]] = Math.max(seen[r[2]] || 0, wt(r) || 0, up || 0); if (r[9]) (reply[r[9]] = reply[r[9]] || []).push(r); });
+  all.forEach(o => {                                                       // a link that may belong to it is still open = Claude decides first
+    if (o.status !== 'Pending' || o.live || !o.request || !o.requestTs || /right or wrong\?|possible link/.test(String(o.notes || '')) || /maybe live/.test(String(o.why || ''))) return;
+    let t = o.requestTs, known = now;
+    if (o.source === 'WhatsApp') {
+      known = Math.min(now, seen[o.group] || 0);
+      const name = String(o.campaign || '').toLowerCase(), todo = [String(o.key || '')].concat(o.msgs || []), done = {};
+      while (todo.length) { const k = todo.pop(); if (done[k]) continue; done[k] = 1; (reply[k] || []).forEach(r => { t = Math.max(t, wt(r) || 0); todo.push(String(r[0])); }); }
+      if (name.length > 3 && name !== 'not named') waData.forEach(r => { if (r[2] === o.group && String(r[4]).toLowerCase().indexOf(name) >= 0) t = Math.max(t, wt(r) || 0); });
+    } else {
+      const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(String(o.slack || '')); if (!m) return;
+      // a request can be several messages (mandates, then the sample caption): the answer can sit under any of them
+      [m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))].concat((o.msgs || []).map(k => String(k).split('|')[0] + '|' + Number(String(k).split('|')[1]))).forEach(k => { t = Math.max(t, last[k] || 0); });
+    }
+    if (known - t < QUIET_DAYS * 86400) return;
+    o.status = 'Cancelled'; o.quiet = true;
+    o.notes = 'Nothing came for a week after ' + Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'd MMM') + (o.notes ? '; ' + o.notes : '');
+    o.why = String(o.why || '') + '; cancelled after ' + QUIET_DAYS + ' quiet days';
+    if (o.source === 'WhatsApp') { o.sure = false; o.forClaude = 'To check'; }        // WhatsApp has no real threads: Claude looks once more
+  });
 }
 
 // (user, 25 Dec 2026) every link gets the free checks – account, caption, portal name, picture text – also in the right thread.
