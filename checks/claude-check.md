@@ -70,6 +70,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
 - Question: one short question in simple English. Options: one per line, no numbers (the bot adds them). Links in full. Leave empty when there is nothing to choose from.
 - Status "New". Leave the last three columns empty. Answers come from the website. The bot tells only Ritik (the user) the count and the link on Slack (10 AM to 9 PM), never the page managers (user, 28 Dec 2026); you never send a DM.
 - A campaign name typed on the website (Decisions, Decided by "Website", Question "Campaign name") stays: never put "Not named" back. Only a portal card's own name replaces it, unless the portal name is a shared one (TBD x DP Amplification …).
+- Questions only for requests and posts from 1 Nov 2026 on (user, 29 Dec 2026: "only November and December, remove October"). Older ones get no question; their dashboard row stays as it is. The October questions he took off are in the tab "Doubts removed": never put them back.
 - Never ask the same thing twice (only the one follow-up above): look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
 
 NEW MESSAGES BEAT OLD ANSWERS (user, 28 Dec 2026). An answer is about the chat as it was at that time. When something new comes in the same thread later, the row follows it by itself, without asking, whatever was answered before:
