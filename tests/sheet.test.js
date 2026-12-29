@@ -25,6 +25,15 @@ const empty = () => ({ 'Slack log': [LOG.slice()], Requests: [Array(21).fill('h'
   ok('request without a link stays Pending', s('Person Three').length === 1 && s('Person Three')[0][8] === 'Pending' && !s('Person Three')[0][5], rows);
   ok('chatter makes no row', rows.length === 2, rows.length); }
 
+// a post link still waiting to be opened in the browser: its post time comes from the link code, never from the time it was shared (29 Dec 2026)
+{ const t = empty(), C = 'C0TEST0009', base = Math.floor(Date.now() / 1000) - 500000; const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', code = (x) => { let n = (BigInt(x) * 1000n - 1314220021721n) << 23n, s = ''; while (n > 0n) { s = A[Number(n % 64n)] + s; n /= 64n; } return s; };
+  const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
+  const add = (k, who, text, file, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100', l = (text.match(/https:\/\/www\.instagram\.com\/\S+/) || [''])[0]; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, l, '', file || '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };
+  add(0, 'Person Nine', '@Someone please take this live in the meme dump', 'kite.png'); const K = code(base + 10800);
+  t['IG cache'].push([K, 'Waiting: open in browser', '', '', D(21000)]); add(21000, L.X.SLACK2.POSTERS.theindianmemes[0], 'https://www.instagram.com/p/' + K + '/', '', 0);
+  const r = L.X.draftRows(true); L.X.writeSmartTab(r.all, r.slack, r.wa); const row = t['Smart requests'].slice(1).find((y) => y[9] === 'Person Nine');
+  ok('a waiting post link: post time from the link code, not the time it was shared', row && row[5].includes(K) && row[1].replace(/\n/g, ' ') === D(10800), row && [row[1], D(10800), D(21000)]); }
+
 // a plain reply of the page team under a request without a link: the note never says "no reply"
 { const t = empty(), C = 'C0TEST0002', base = Math.floor(Date.now() / 1000) - 500000; const L = load(t), D = (k) => L.g.Utilities.formatDate(new Date((base + k) * 1000), '', 'dd-MM-yyyy h:mm a');
   const add = (k, who, text, th) => { const ts = base + k + '.000100', p = th === undefined ? ts : base + th + '.000100'; t['Slack log'].push([C + '|' + ts, D(k), '#theindianmemes-campaign-dp-team', 'theindianmemes', who, text, '', '', '', p, th === undefined ? 'No' : 'Yes', 'new', '', '', 'Yes']); };

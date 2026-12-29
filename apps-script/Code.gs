@@ -921,6 +921,10 @@ function draftRows(keepClock) {
     // a story's post time is read from the story id, not the time the link was shared
     const sc = String(o.live || '').match(/instagram\.com\/stories\/[^\/]+\/(\d{15,})/);
     if (sc) { try { const t = Math.floor((Number(BigInt(sc[1]) >> BigInt(23)) + 1314220021721) / 1000); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); } catch (e) {} }
+    // a post's or reel's live time is in its link code too: never the time the link was shared (29 Dec 2026: a link still
+    // waiting to be opened in the browser got the share time, 5:33 PM, although it went live at 2:30 PM). Instagram's own time,
+    // once known, is written over it later.
+    else if (lc && lc.kind !== 'story' && o.post && !(ig[lc.code] && ig[lc.code].at)) { const t = shortcodeTime(lc.code); if (t > 1.6e9) o.post = Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); }
   });
   try { sameCaption_(all, PORTAL); } catch (e) { problem_('compare captions', e); }
   try { reconcileTables(all, PORTAL); } catch (e) { problem_('match links to requests', e); }

@@ -496,6 +496,7 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 - **Campaign names are clean.** No links inside a name, no generic words alone (“Ad”, “Brief”, “Campaign”, “Premium Handles Brief”), nothing read out of a web address. Use, in order: the portal name; the name in an insight request for the same link (“Campaign name – X Post link – …”); the brand or title in the brief (“Spotify Wrapped”, “Diet Coke x BLUORNG”); else “Not named”.
 - **Post type is never guessed.** It comes from Instagram (post, reel, carousel, story). Until Instagram answers, leave the brief’s type; never write “Carousel” by default.
 - **A story’s post time is the time read from the story id**, not the time the link was shared. (Example: District story 4043090773989538348 went live 12:16 PM on 2 Dec; it was shared at 12:20.)
+- **The same for a post or reel that Instagram has not answered yet** (a link waiting to be opened in the browser): its post time is read from the link code until Instagram’s own time is known, never the time the link was shared. (Example: Triumph 700, theindianmemes, 29 Dec: DhhtNZoGILs went live 2:30 PM and was shared at 5:33 PM; the draft said 5:33 PM.)
 
 **Dates** are written as dd-mm-yyyy with the time on the next line (h:mm AM/PM, IST).
 
