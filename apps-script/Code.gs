@@ -933,7 +933,6 @@ function draftRows(keepClock) {
   hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
   wrongCampaign_(all, PORTAL);
   try { pictureName_(all, PORTAL); } catch (e) { problem_('compare portal names with request pictures', e); }
-  quiet_(all, rows, waData, Date.now() / 1000);
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
 }
@@ -949,44 +948,13 @@ function pictureName_(all, PORTAL) {
   Object.keys(PORTAL || {}).forEach(c => {
     const k = PORTAL[c], n = wordsOf(k.name), t = /^\d+$/.test(c) ? 0 : SLACK2.liveTime(c);
     if (used[c] || !t || n.length < 2 || SHARED_PORTAL_NAME.test(k.name) || !/^approved$/i.test(k.status || '')) return;
-    open.filter(x => pageOf(x.o).indexOf(k.page) >= 0 && t > x.o.requestTs && t - x.o.requestTs <= QUIET_DAYS * 86400 && n.every(w => x.w.indexOf(w) >= 0)).forEach(x => hits.push({ o: x.o, c: c, t: t, k: k }));
+    open.filter(x => pageOf(x.o).indexOf(k.page) >= 0 && t > x.o.requestTs && t - x.o.requestTs <= 7 * 86400 && n.every(w => x.w.indexOf(w) >= 0)).forEach(x => hits.push({ o: x.o, c: c, t: t, k: k }));
   });
   hits.forEach(h => {
     if (hits.filter(x => x.o === h.o || x.c === h.c).length !== 1) return;
     const o = h.o; o.live = 'https://www.instagram.com/p/' + h.c + '/'; o.post = Utilities.formatDate(new Date(h.t * 1000), CONFIG.TZ, 'dd-MM-yyyy h:mm a'); o.page = h.k.page; o.status = 'Live'; o.campaign = h.k.name;
     o.sourceHint = 'Portal + Slack'; o.matchedBy = 'Portal name in the request picture'; o.sure = false; o.forClaude = 'To check';
     o.notes = 'Link found on portal, not on Slack; the campaign name is in the request’s picture'; o.why = String(o.why || '') + '; portal card “' + h.k.name + '”: all its words are in the request picture';
-  });
-}
-
-// (user, 29 Dec 2026) "Wait 1 week for anything Pending or any slot; after 1 week cancel it. If a link comes later, activate it again."
-// The week starts at the LAST message about the request (its Slack thread; on WhatsApp the replies to it and messages with its campaign name).
-// Runs on every draft, after all matching: a later message makes it Pending again and a later link makes it Live, by itself.
-// WhatsApp is only as new as the last upload, so days after that count as "not known", never as silence. On hold is not touched.
-const QUIET_DAYS = 7;
-function quiet_(all, rows, waData, now) {
-  const at = r => Number(String(r[0]).split('|')[1]) || 0, last = {}, seen = {}, reply = {}, num = v => String(v || '').replace(/^'/, '');
-  rows.forEach(r => { if (/^ops assistant$/i.test(String(r[4]).trim())) return; const k = String(r[0]).split('|')[0] + '|' + (Number(num(r[9])) || at(r)); if (at(r) > (last[k] || 0)) last[k] = at(r); });
-  const wt = r => Number(r[6]) || istEpoch(String(r[1]));
-  waData.forEach(r => { const up = r[7] instanceof Date ? r[7].getTime() / 1000 : istEpoch(num(r[7])); seen[r[2]] = Math.max(seen[r[2]] || 0, wt(r) || 0, up || 0); if (r[9]) (reply[r[9]] = reply[r[9]] || []).push(r); });
-  all.forEach(o => {                                                       // a link that may belong to it is still open = Claude decides first
-    if (o.status !== 'Pending' || o.live || !o.request || !o.requestTs || /right or wrong\?|possible link/.test(String(o.notes || '')) || /maybe live/.test(String(o.why || ''))) return;
-    let t = o.requestTs, known = now;
-    if (o.source === 'WhatsApp') {
-      known = Math.min(now, seen[o.group] || 0);
-      const name = String(o.campaign || '').toLowerCase(), todo = [String(o.key || '')].concat(o.msgs || []), done = {};
-      while (todo.length) { const k = todo.pop(); if (done[k]) continue; done[k] = 1; (reply[k] || []).forEach(r => { t = Math.max(t, wt(r) || 0); todo.push(String(r[0])); }); }
-      if (name.length > 3 && name !== 'not named') waData.forEach(r => { if (r[2] === o.group && String(r[4]).toLowerCase().indexOf(name) >= 0) t = Math.max(t, wt(r) || 0); });
-    } else {
-      const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(String(o.slack || '')); if (!m) return;
-      // a request can be several messages (mandates, then the sample caption): the answer can sit under any of them
-      [m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))].concat((o.msgs || []).map(k => String(k).split('|')[0] + '|' + Number(String(k).split('|')[1]))).forEach(k => { t = Math.max(t, last[k] || 0); });
-    }
-    if (known - t < QUIET_DAYS * 86400) return;
-    o.status = 'Cancelled'; o.quiet = true;
-    o.notes = 'Nothing came for a week after ' + Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'd MMM') + (o.notes ? '; ' + o.notes : '');
-    o.why = String(o.why || '') + '; cancelled after ' + QUIET_DAYS + ' quiet days';
-    if (o.source === 'WhatsApp') { o.sure = false; o.forClaude = 'To check'; }        // WhatsApp has no real threads: Claude looks once more
   });
 }
 
@@ -4500,6 +4468,8 @@ var WACHAT = (function () {
 const DOUBT_TAB = 'Doubts';
 const DOUBT_HEADERS = ['ID', 'Written at (IST)', 'Page', 'Campaign', 'Dashboard key', 'Timeline', 'Question', 'Options', 'Status', 'Sent to', 'Answers', 'Used on (IST)'];
 const DOUBT_ALWAYS = 'U0BARFAHDL5';                       // Ritik: every doubt of every page
+const FOLLOWUP_DAYS = 7, FOLLOWUP_FROM = '01-11-2026 12:00 AM';
+const FOLLOWUP_OPTIONS = ['Yes, still pending', 'No, it is cancelled', 'It went live (add the link in the box)'];
 const DOUBTS_TO_MANAGERS = false;                         // user, 28 Dec 2026: "page managers ko mat bhej, mujhe hi bheja kar" – only Ritik gets the Slack message
 const PAGE_MANAGERS = {
   'theindianmemes': ['U097Q6S7CSU'], 'sarcaxmic': ['U097Q6S7CSU'], 'jhalla.wallah': ['U097Q6S7CSU'],                                    // Shivalika
@@ -4596,7 +4566,61 @@ var DOUBTS = (function () {
       return { ok: true, answers: lines(all), open: !!dunno, noted: noted };
     });
   }
-  return { send: send, reply: reply, text: text, people: people, list: list, web: web };
+  // (user, 29 Dec 2026) Nothing is cancelled just because no news came: a page manager may have forgotten to send the link. The row stays Pending
+  // and, one week after the last news about it, a question asks what happened. "Still pending" = asked again a week later, until it is live or cancelled.
+  // Once a day, from 10 AM. Requests from 1 Nov 2026 on (user, 29 Dec: no questions for October). One open question per request, never two.
+  function followUps() {
+    const p = PropertiesService.getScriptProperties(), now = new Date(), day = Utilities.formatDate(now, CONFIG.TZ, 'yyyy-MM-dd'), hour = Number(Utilities.formatDate(now, CONFIG.TZ, 'H'));
+    if (PRODUCTION_PAUSED || hour < 10 || hour >= 21 || p.getProperty('FOLLOWUP_DAY') === day || !tab()) return 0;
+    const one = v => String(v === null || v === undefined ? '' : v).replace(/^'/, '').replace(/\s+/g, ' ').trim(), cut = (t, n) => { t = one(t); return t.length > n ? t.slice(0, n).replace(/\s\S*$/, '') + '…' : t; };
+    const at = r => Number(String(r[0]).split('|')[1]) || 0, nice = t => Utilities.formatDate(new Date(t * 1000), CONFIG.TZ, 'd MMM, h:mm a'), nowS = now.getTime() / 1000, WEEK = FOLLOWUP_DAYS * 86400;
+    const read = (s, w, show) => { const n = s ? s.getLastRow() : 0; if (n < 2) return []; const g = s.getRange(2, 1, n - 1, w); return show ? g.getDisplayValues() : g.getValues().map(r => r.map(String)); };
+    const dash = read(SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), 20, true).filter(r => one(r[9]) === 'Pending' && !one(r[5]) && istEpoch(one(r[0])) >= istEpoch(FOLLOWUP_FROM));
+    if (!dash.length) { p.setProperty('FOLLOWUP_DAY', day); return 0; }
+    const log = read(sheet(), 12), wa = read(book_().getSheetByName(WA_TAB), 10), threads = {}, byId = {};
+    const root = r => String(r[0]).split('|')[0] + '|' + (Number(String(r[9] || '').replace(/^'/, '')) || at(r));
+    log.forEach(r => { if (/\|(edited|deleted)\b/.test(r[0])) return; byId[String(r[0]).split('|')[0] + '|' + at(r)] = r; (threads[root(r)] = threads[root(r)] || []).push(r); });
+    return locked(() => {
+      const sh = tab(), old = rows(sh), pre = 'D-' + Utilities.formatDate(now, CONFIG.TZ, 'ddMM') + Utilities.formatDate(now, CONFIG.TZ, 'yyyy').slice(2) + '-', done = {}, add = [];
+      let no = old.filter(x => x.r[C['ID']].indexOf(pre) === 0).reduce((m, x) => Math.max(m, Number(x.r[C['ID']].slice(pre.length)) || 0), 0);
+      dash.forEach(r => {
+        const page = one(r[2]), t0 = istEpoch(one(r[0])), key = page + ' ' + one(r[0]); if (done[key]) return; done[key] = 1;
+        const mine = old.filter(x => one(x.r[C['Dashboard key']]) === key);
+        if (mine.some(x => !x.r[C['Used on']].trim())) return;                                    // still open, or answered and waiting for the next Claude check
+        let news = t0, asked = 0, ans = '';
+        mine.forEach(x => lines(x.r[C['Answers']]).forEach(a => { const m = /\((\d\d-\d\d-\d{4} \d{1,2}:\d\d [AP]M)\): \d+ = ([^–]+)/i.exec(a), t = m ? istEpoch(m[1]) : 0; if (t > asked) { asked = t; ans = m[2].trim(); } }));
+        const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(one(r[16])), tl = []; let last = [], till = 0;
+        if (m) {
+          const id = m[1] + '|' + Number(m[2] + '.' + (m[3] || '0')), msg = byId[id], who = msg ? msg[4] : '';
+          // the answer can sit under any of the messages the request was sent in (brief, then the sample caption)
+          const near = who ? log.filter(x => String(x[0]).split('|')[0] === m[1] && x[4] === who && x[10] !== 'Yes' && Math.abs(at(x) - at(msg)) <= 120) : [];
+          const body = msg && one(msg[5]).length < 40 ? near.concat([msg]).sort((a, b) => b[5].length - a[5].length)[0] : msg;       // "new brief" in one message, the brief itself in the next one
+          const keys = [msg ? root(msg) : m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))].concat(who && !m[4] ? log.filter(x => String(x[0]).split('|')[0] === m[1] && x[4] === who && x[10] !== 'Yes' && at(x) > at(msg) && at(x) - at(msg) <= 900).map(root) : []);
+          last = keys.filter((k, i) => keys.indexOf(k) === i).reduce((a, k) => a.concat(threads[k] || []), []).filter(x => !/^ops assistant$/i.test(one(x[4])) && at(x) > (msg ? at(msg) : t0 + 59)).sort((a, b) => at(a) - at(b));
+          last.forEach(x => { news = Math.max(news, at(x)); });
+          tl.push('Request: ' + nice(t0) + ', by ' + one(r[15]) + ' (Slack' + (msg ? ', ' + one(msg[2]) : '') + ')'); if (body && one(body[5])) tl.push('“' + cut(body[5], 170) + '”');
+          tl.push('Open in Slack: ' + one(r[16]));
+          if (last.length) { tl.push('Last messages in this thread:'); last.slice(-2).forEach(x => tl.push(nice(at(x)) + ', ' + one(x[4]) + ': “' + (cut(x[5], 150) || 'a file') + '”')); }
+          else tl.push('No replies in this thread.');
+        } else {
+          const g = one(r[17]), nm = one(r[3]).toLowerCase(), f = one(r[15]).split(' ')[0].toLowerCase(), wt = x => Number(x[6]) || istEpoch(one(x[1]));
+          const msg = wa.filter(x => x[2] === g && Math.abs((wt(x) || 0) - t0) <= 90 && one(x[3]).split(' ')[0].toLowerCase() === f).sort((a, b) => b[4].length - a[4].length)[0];
+          wa.forEach(x => { if (x[2] === g) till = Math.max(till, wt(x) || 0); });
+          wa.forEach(x => { if (x[2] === g && ((msg && x[9] === msg[0]) || (nm.length > 3 && nm !== 'not named' && x[4].toLowerCase().indexOf(nm) >= 0))) news = Math.max(news, wt(x) || 0); });
+          tl.push('Request: ' + nice(t0) + ', by ' + one(r[15]) + ' (WhatsApp, group ' + g + ')'); if (msg && one(msg[4])) tl.push('“' + cut(msg[4], 170) + '”');
+        }
+        if (nowS - Math.max(news, asked) < WEEK) return;
+        if (ans) tl.push('Last answer: ' + ans + ' (' + nice(asked).split(',')[0] + ')');
+        const nt = one(r[19]).replace(/\.$/, '');
+        tl.push('Why not sure: No live link and no news since ' + nice(news).split(',')[0] + '.' + (till && nowS - till > 86400 ? ' The uploaded WhatsApp chat ends on ' + nice(till).split(',')[0] + '.' : '') + (nt ? ' ' + nt + '.' : ''));
+        no++; add.push([pre + ('0' + no).slice(-2), stamp(), page, one(r[3]) || 'Not named', key, tl.join('\n'), 'Is this request still pending on ' + page + '?', FOLLOWUP_OPTIONS.join('\n'), 'New', '', '', '']);
+      });
+      if (add.length) { const n = sh.getLastRow() + 1; if (sh.getMaxRows() < n + add.length) sh.insertRowsAfter(sh.getMaxRows(), add.length + 20); sh.getRange(n, 1, add.length, DOUBT_HEADERS.length).setNumberFormat('@').setValues(add); SpreadsheetApp.flush(); }
+      p.setProperty('FOLLOWUP_DAY', day);
+      return add.length;
+    });
+  }
+  return { send: send, reply: reply, text: text, people: people, list: list, web: web, followUps: followUps };
 })();
 // "Anything to add" on the website → Notes of the question's dashboard row, after what is there already (user, 27 Dec 2026).
 // key = the live link's code, or "<page> <request date & time>". Not exactly one row = nothing is written; the text stays in the Doubts tab.
@@ -4806,6 +4830,7 @@ function hourlyJobs_() {
   try { GEMDAY.ensure(); } catch (e) { problem_('Gemini day', e); }
   try { fixOldLinks_(p); } catch (e) { problem_('repair old links', e); }
   if (!PRODUCTION_PAUSED) try { dailyHousekeeping_(); } catch (e) { problem_('daily housekeeping', e); }
+  try { DOUBTS.followUps(); } catch (e) { problem_('weekly follow-up of Pending requests', e); }
   sendDoubts_();                                  // Claude's open questions → page managers (tab "Doubts"), every hour and with every tracker run
   try { WADRIVE.autoPickup(); } catch (e) { problem_('WhatsApp Drive pickup', e); }
   // safety net: work waiting in line but nothing set to run it (e.g. a run that was cut off) → start it again
