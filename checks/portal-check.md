@@ -18,6 +18,8 @@ Then, inside the page, keep only cards whose submitted_at is in the period, on o
 
 2B. ONE TIME (29 Dec 2026, user: "why are you in doubt?"): the cards of the two stories 4037521973776771653 (Coca Cola) and 4057611917723441569 (Ather), portal page "Relatablegram", are saved too, also if they are older than the period, and their dashboard rows are completed by link like every other row. When both are in "Portal cards", skip this step. A card whose link is on the dashboard already is never a question for the user.
 
+2C. sarcastic.ind: cards without a dashboard row are saved in "Portal cards" as always, but not listed as waiting: the user starts its WhatsApp group in January 2027 (user, 29 Dec 2026). The paused ScrapeCreators API is known too: no USER ACTION for it.
+
 3. SAVE in the tab "Portal cards": Link code | Live link | Page | Campaign name | Portal card status | Went live (IST) | Added on portal (IST) | Likes | Comments | Views | Read at (IST). One row per link: a link that is there already is updated, not added again. If a link has an Approved and a Rejected card, write Approved.
 
 3B. INSTAGRAM LINKS IN THE BROWSER (user, 28 Dec 2026: the API is paused, so the links are opened by hand here). Same built-in browser. Only posts from 1 November 2026 on. This step never stops the rest of the portal check: whatever happens here, go on with step 4.

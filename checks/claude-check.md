@@ -102,6 +102,9 @@ STEP 5 – WRITE THE FINAL ROWS (dashboard, tab Requests)
 - Counts (Likes, Comments, Views): copy from Smart requests once a post is 7 days old, only into empty cells.
 - Never add: the 4 ACKO stories of 30 Nov, Shark Ninja sarcastic.ind DgfS3LETRzr, Bluestone sarcastic.ind DgiCFNczeZv.
 
+- sarcastic.ind (The Sarcastic Indian, its own WhatsApp group): the user starts it in January 2027 (user, 29 Dec 2026). Until then do not list its missing chat or its portal-only cards under "Still pending" and do not ask for them; add no rows for them. Its rows that come from other groups go on as usual.
+- ScrapeCreators stays paused until the user says the key works (user, 29 Dec 2026): links are opened on Instagram in the browser by the portal check. Do not write it as a USER ACTION in every report.
+
 STEP 6 – TIME ON THE DASHBOARD
 Sync log tab: the row Section "Check", Key "claude" (add it once if missing): Name "ok", Synced at = now, IST, "yyyy-mm-dd hh:mm". This time is not shown on the website; "Last sync" there is the portal check's time.
 
