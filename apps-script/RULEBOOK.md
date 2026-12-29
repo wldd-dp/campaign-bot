@@ -383,6 +383,7 @@ If two requests could fit, or anything does not match, **do not pair**. Leave th
 * **Hold, pause, skip, later and cancel words count the same in WhatsApp as in Slack threads.** (Example: Sid, 1 Dec, The Indian Memes Internal: “Pls HOLD for today… Thursday with new copy” = the Hotstar brief is **On hold**; it stays On hold until a link for *that* brief comes.)
 
 **“Not named” on the website (user, 25 Dec 2026):** in the All campaigns table a name that is still “Not named” can be typed in by anyone; it goes straight into the dashboard and is noted in Decisions. The portal’s own name still wins when a card comes later.
+**Pending / Cancelled on the website (user, 29 Dec 2026):** in the All campaigns table a Pending or Cancelled campaign without a live link has a drop-down: pick the other one, press Save. It goes straight into the dashboard, is noted in Notes and Decisions, and answers the open weekly question about that request. Only a newer message in the chat, a live link or a portal card changes it again.
 
 ## Learned from the first full run (25 Dec 2026)
 
@@ -432,6 +433,7 @@ Mistakes the Smart tracker made on October to December data, and the rule now in
 When Claude has read the chat, the post and the portal and is still not sure, it goes on the website under All campaigns (“To check”), in two lists: **Questions** and **Links to check**, with the request, the live link, the Slack message links and the reason. Anyone on the team can answer it there.
 
 - **Who gets it:** **only Ritik (the user), for every page.** The page managers get no Slack message (user, 28 Dec 2026: “page managers ko mat bhej, mujhe hi bheja kar”). Anyone who opens the website can still see and answer the questions.
+- **Send to page manager** (user, 29 Dec 2026): each open question on the website has this button, with the manager’s name. One press sends that one question to the page’s manager on Slack, with a link that opens only this question. It stays open on the website and shows “Sent to <name> on <time>” until it is answered. Never sent by itself, never twice to the same person. Ritik’s own pages have no button.
 - **When:** between 10 AM and 9 PM. A doubt from the 11 PM check goes out the next morning.
 - **On Slack** (user, 25 Dec 2026): only one short message per person, “There are 2 questions waiting for you and 3 links to check”, with the link to the website. The questions themselves are not sent on Slack, and answers are taken on the website only.
 - **The answer** is used at the next Claude check and noted in Decisions. Until then the row stays “To check”. No answer = it stays “To check”.

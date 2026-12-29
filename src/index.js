@@ -97,7 +97,7 @@ async function handleControl(request, env, ctx, fresh) {
     }
     if (request.method === "GET" && new URL(request.url).searchParams.get("doubts")) {   // the questions under All campaigns ("To check")
       const r = await doubtsList(env, ctx, fresh);
-      return send({ ok: !!(r && r.ok), error: (r && r.error) || undefined, doubts: (r && r.doubts) || [], names: !!(r && r.names) });
+      return send({ ok: !!(r && r.ok), error: (r && r.error) || undefined, doubts: (r && r.doubts) || [], names: !!(r && r.names), status: !!(r && r.status) });
     }
     if (request.method === "GET") {
       const list = await botPages(env);
@@ -132,6 +132,20 @@ async function handleControl(request, env, ctx, fresh) {
       const r = await sendToSheet(env, { action: "doubtWeb", id: String(b.id || "").slice(0, 40), choice: Number(b.choice) || 0, text: String(b.text || "").slice(0, 600) });
       doubtsMem = null;
       return send(r && r.ok ? { ok: true, answers: r.answers || [], open: !!r.open } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    // "Send to page manager" on a question → a Slack message to the page's manager
+    if (b.kind === "doubtSend") {
+      doubtsMem = null;
+      const r = await sendToSheet(env, { action: "doubtToManager", id: String(b.id || "").slice(0, 40) });
+      doubtsMem = null;
+      return send(r && r.ok ? { ok: true, sent: r.sent || [] } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
+    }
+    // Pending <-> Cancelled changed in the All campaigns table
+    if (b.kind === "requestStatus") {
+      const s = (v, n) => String(v || "").slice(0, n); doubtsMem = null;
+      const r = await sendToSheet(env, { action: "requestStatus", request: s(b.request, 60), post: s(b.post, 60), page: s(b.page, 80), by: s(b.by, 100), slack: s(b.slack, 300), name: s(b.name, 200), deliverable: s(b.deliverable, 60), from: s(b.from, 20), to: s(b.to, 20) });
+      doubtsMem = null;
+      return send(r && r.ok ? { ok: true, status: r.status } : { ok: false, error: (r && r.error) || "the sheet did not answer" });
     }
     // a campaign name typed into a "Not named" cell of the All campaigns table → straight into the dashboard row
     if (b.kind === "campaignName") {

@@ -262,7 +262,9 @@ function doPost_(e) {
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
   if (body.action === 'doubtReply') return out(Object.assign({ ok: true }, DOUBTS.reply({ user: String(body.user || ''), channel: String(body.channel || ''), thread: String(body.thread || ''), text: String(body.text || '') })));
-  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list(), names: true });
+  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list(), names: true, status: true });
+  if (body.action === 'doubtToManager') return out(DOUBTS.toManager({ id: String(body.id || '') }));
+  if (body.action === 'requestStatus') return out(requestStatus_(body));
   if (body.action === 'campaignName') return out(campaignName_(body));
   if (body.action === 'doubtWeb') return out(DOUBTS.web({ id: String(body.id || ''), choice: body.choice, text: body.text }));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
@@ -4547,7 +4549,36 @@ var DOUBTS = (function () {
   function list() {
     const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim()), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
     return all.filter(x => !used(x) || old.indexOf(x) >= 0).map(x => ({ used: used(x), id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
-      timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: used(x) || /^answered$/i.test(x.r[C['Status']].trim()) }));
+      timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: used(x) || /^answered$/i.test(x.r[C['Status']].trim()),
+      managers: used(x) ? [] : managersOf(x.r[C['Page']]).map(first), sent: managersGot(x) }));
+  }
+  // "Send to page manager" on a question (user, 29 Dec 2026): questions still go to Ritik only; one goes to the page's manager when it is sent from the website.
+  // The question stays open and shows who has it.
+  const first = u => { const n = String(userName(u) || '').trim().split(/\s+/)[0]; return !n || n === u ? 'the page manager' : n; };
+  const managersOf = page => { const out = []; String(page || '').split(/\s*[\/,]\s*/).forEach(p => (PAGE_MANAGERS[p.trim().replace(/^@/, '')] || []).forEach(u => { if (u !== DOUBT_ALWAYS && out.indexOf(u) < 0) out.push(u); })); return out; };
+  const managersGot = x => sentOf(x.r).filter(d => d[0] !== DOUBT_ALWAYS).map(d => ({ name: first(d[0]), at: Utilities.formatDate(new Date(Number(d[2]) * 1000), CONFIG.TZ, 'd MMM, h:mm a') }));
+  function toManager(m) {
+    if (!tab()) return { ok: false, error: 'No questions found.' };
+    return locked(() => {
+      const sh = tab(), hit = rows(sh).filter(x => x.r[C['ID']].trim() === m.id)[0];
+      if (!hit) return { ok: false, error: 'This question was not found. Please reload the page.' };
+      if (hit.r[C['Used on']].trim() || /^answered$/i.test(hit.r[C['Status']].trim())) return { ok: false, error: 'This question is already answered. Please reload the page.' };
+      const who = managersOf(hit.r[C['Page']]), done = sentOf(hit.r); if (!who.length) return { ok: false, error: 'No page manager is saved for this page.' };
+      const tl = lines(hit.r[C['Timeline']]).filter(l => !/^Why not sure:/.test(l)).slice(0, 3), name = hit.r[C['Campaign']].trim();
+      const t = 'A question for you about ' + hit.r[C['Page']].trim() + (name && !/^not named$/i.test(name) ? ' (' + name + ')' : '') + ':\n*' + hit.r[C['Question']].trim() + '*\n' + tl.join('\n') + '\nPlease answer here: ' + SITE + '&check=' + encodeURIComponent(m.id);
+      who.filter(u => !done.some(d => d[0] === u)).forEach(u => {              // a second press never sends it twice
+        const j = post(u, t); done.push([u, j.channel, j.ts]); sh.getRange(hit.n, C['Sent to'] + 1).setValue(done.map(d => d.join('|')).join('\n')); SpreadsheetApp.flush();
+      });
+      hit.r[C['Sent to']] = done.map(d => d.join('|')).join('\n');
+      return { ok: true, sent: managersGot(hit) };
+    });
+  }
+  // Pending <-> Cancelled was changed in the table: the weekly question about that request is answered with it (called while the lock is held)
+  function settle(key, status) {
+    if (!tab()) return 0; const sh = tab(), one = v => String(v || '').replace(/\s+/g, ' ').trim(), k = status === 'Cancelled' ? 2 : 1;
+    const mine = rows(sh).filter(x => one(x.r[C['Dashboard key']]) === key && !x.r[C['Used on']].trim() && lines(x.r[C['Options']]).join('|') === FOLLOWUP_OPTIONS.join('|'));
+    mine.forEach(x => { const old = x.r[C['Answers']]; sh.getRange(x.n, C['Answers'] + 1).setValue((old ? old + '\n' : '') + 'Website (' + stamp() + '): ' + k + ' = ' + FOLLOWUP_OPTIONS[k - 1] + ' – changed in the table'); sh.getRange(x.n, C['Status'] + 1).setValue('Answered'); });
+    return mine.length;
   }
   // an answer from the website: { id, choice (1..n), text } → { ok, answers }
   function web(m) {
@@ -4582,6 +4613,7 @@ var DOUBTS = (function () {
     const log = read(sheet(), 12), wa = read(book_().getSheetByName(WA_TAB), 10), threads = {}, byId = {};
     const root = r => String(r[0]).split('|')[0] + '|' + (Number(String(r[9] || '').replace(/^'/, '')) || at(r));
     log.forEach(r => { if (/\|(edited|deleted)\b/.test(r[0])) return; byId[String(r[0]).split('|')[0] + '|' + at(r)] = r; (threads[root(r)] = threads[root(r)] || []).push(r); });
+    const dec = read(book_().getSheetByName('Decisions'), 6, true).filter(d => d[2] === 'Status' && d[5] === 'Website' && d[3] === 'Pending');      // set back to Pending in the table: the week starts again
     return locked(() => {
       const sh = tab(), old = rows(sh), pre = 'D-' + Utilities.formatDate(now, CONFIG.TZ, 'ddMM') + Utilities.formatDate(now, CONFIG.TZ, 'yyyy').slice(2) + '-', done = {}, add = [];
       let no = old.filter(x => x.r[C['ID']].indexOf(pre) === 0).reduce((m, x) => Math.max(m, Number(x.r[C['ID']].slice(pre.length)) || 0), 0);
@@ -4591,6 +4623,7 @@ var DOUBTS = (function () {
         if (mine.some(x => !x.r[C['Used on']].trim())) return;                                    // still open, or answered and waiting for the next Claude check
         let news = t0, asked = 0, ans = '';
         mine.forEach(x => lines(x.r[C['Answers']]).forEach(a => { const m = /\((\d\d-\d\d-\d{4} \d{1,2}:\d\d [AP]M)\): \d+ = ([^–]+)/i.exec(a), t = m ? istEpoch(m[1]) : 0; if (t > asked) { asked = t; ans = m[2].trim(); } }));
+        dec.forEach(d => { if (one(d[1]) === key) news = Math.max(news, istEpoch(one(d[0]) + ' 12:00 AM') || 0); });
         const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(one(r[16])), tl = []; let last = [], till = 0;
         if (m) {
           const id = m[1] + '|' + Number(m[2] + '.' + (m[3] || '0')), msg = byId[id], who = msg ? msg[4] : '';
@@ -4622,7 +4655,7 @@ var DOUBTS = (function () {
       return add.length;
     });
   }
-  return { send: send, reply: reply, text: text, people: people, list: list, web: web, followUps: followUps };
+  return { send: send, reply: reply, text: text, people: people, list: list, web: web, followUps: followUps, toManager: toManager, settle: settle };
 })();
 // "Anything to add" on the website → Notes of the question's dashboard row, after what is there already (user, 27 Dec 2026).
 // key = the live link's code, or "<page> <request date & time>". Not exactly one row = nothing is written; the text stays in the Doubts tab.
@@ -4656,6 +4689,28 @@ function campaignName_(m) {
     sh.getRange(x.n, 4).setNumberFormat('@').setValue(name); SpreadsheetApp.flush();
     if (dec) dec.appendRow([Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy'), ref, 'Campaign name', name, 'Typed on the website', 'Website']);
     return { ok: true, name: name };
+  } finally { l.releaseLock(); }
+}
+// Pending <-> Cancelled in the All campaigns table (user, 29 Dec 2026): anyone can change it there and press Save. Only these two, only rows without a live link.
+// m: { request, post, page, by, slack, name, deliverable, from, to }. Not exactly one row, or changed in the meantime = nothing is written.
+function requestStatus_(m) {
+  const one = v => String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim(), two = ['Pending', 'Cancelled'], from = one(m.from), to = one(m.to);
+  if (two.indexOf(from) < 0 || two.indexOf(to) < 0 || from === to) return { ok: false, error: 'Only Pending and Cancelled can be changed here.' };
+  const l = LockService.getScriptLock(); l.waitLock(30000);
+  try {
+    const sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), last = sh.getLastRow(), id = [m.request, m.post, m.page, m.by, m.slack].map(one);
+    if (!id[0] || !id[2]) return { ok: false, error: 'This row was not found. Please reload the page.' };
+    let hit = (last > 1 ? sh.getRange(2, 1, last - 1, 20).getDisplayValues() : []).map((r, i) => ({ r: r, n: i + 2 })).filter(x => [0, 1, 2, 15, 16].every((c, i) => one(x.r[c]) === id[i]));
+    if (hit.length > 1) hit = hit.filter(x => one(x.r[3]) === one(m.name) && one(x.r[4]) === one(m.deliverable));
+    if (hit.length !== 1) return { ok: false, error: hit.length ? 'Two rows look the same, so nothing was changed.' : 'This row was not found. Please reload the page.' };
+    const x = hit[0], now = one(x.r[9]); if (one(x.r[5])) return { ok: false, error: 'This campaign has a live link now. Please reload the page.' };
+    if (now === to) return { ok: true, status: to };
+    if (now !== from) return { ok: false, error: 'The status is ' + now + ' now. Please reload the page.' };
+    const key = id[2] + ' ' + id[0], old = String(x.r[19] || '').trim(), day = new Date();
+    sh.getRange(x.n, 10).setValue(to); sh.getRange(x.n, 20).setNumberFormat('@').setValue((old ? old + '; ' : '') + 'Website, ' + Utilities.formatDate(day, CONFIG.TZ, 'd MMM') + ': ' + from + ' → ' + to); SpreadsheetApp.flush();
+    const dec = book_().getSheetByName('Decisions'); if (dec) dec.appendRow([Utilities.formatDate(day, CONFIG.TZ, 'dd-MM-yyyy'), key, 'Status', to, 'Changed in the table on the website (was ' + from + ')', 'Website']);
+    try { DOUBTS.settle(key, to); } catch (e) { problem_('answer the weekly question after a change in the table', e); }
+    return { ok: true, status: to };
   } finally { l.releaseLock(); }
 }
 function sendDoubts_() { try { return DOUBTS.send(); } catch (e) { Logger.log('doubts: ' + e); alertUser('doubt DMs', e); return 0; } }
