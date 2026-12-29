@@ -937,8 +937,34 @@ function draftRows(keepClock) {
   hardRule_(all, PORTAL);                                                  // no proof = no join (never in a try: a draft without this rule must not be written)
   wrongCampaign_(all, PORTAL);
   try { pictureName_(all, PORTAL); } catch (e) { problem_('compare portal names with request pictures', e); }
+  try { elsewhere_(all, rows); } catch (e) { problem_('same brief in another channel', e); }
   all.forEach(o => { const c = SMART.igCode(o.live || ''); o.sourceFull = o.sourceHint === 'Portal' ? 'Portal' : (o.sourceHint || (c && PORTAL[c.code])) ? 'Portal + ' + o.source : o.source; });
   return { all: all, unsure: res.unsure || [], words: words, slack: slackReqs, wa: waReqs };
+}
+
+// (29 Dec 2026) The same brief is often sent to several pages' channels, and the talk about all of them goes on in only one of these threads
+// ("Sent on TIM group"). twins_: the other channels' copies of a message = same person, same beginning, at most 15 minutes apart.
+const ELSEWHERE = /\b(sent|shared|posted|given|put|dropped|uploaded|replied)\b[^\n?]{0,30}\b(group|grp|channel|chat|dm|whatsapp)\b/i;
+function twins_(rows, r) {
+  const at = x => Number(String(x[0]).split('|')[1]) || 0, ch = x => String(x[0]).split('|')[0], head = x => String(x[5] || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 60), h = head(r);
+  return h.length < 20 ? [] : rows.filter(x => x[10] !== 'Yes' && x[4] === r[4] && ch(x) !== ch(r) && Math.abs(at(x) - at(r)) <= 900 && head(x) === h && !/\|(edited|deleted)\b/.test(x[0]));
+}
+// The page's own thread says that the content is in another channel, the copy of the brief there was stopped, and that thread names this page too
+// ("Options for TIM and sarcaxmic as well" … "Client rejected it"): this page's request was stopped with it. Claude looks at it once.
+function elsewhere_(all, rows) {
+  const at = k => Number(String(k).split('|')[1]) || 0, ch = k => String(k).split('|')[0], byKey = {}, talk = {}, plain = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  rows.forEach(r => { byKey[r[0]] = r; if (r[10] === 'Yes') { const k = ch(r[0]) + '|' + Number(String(r[9]).replace(/^'/, '')); (talk[k] = talk[k] || []).push(r); } });
+  const said = r => talk[ch(r[0]) + '|' + at(r[0])] || [];
+  all.forEach(o => {
+    const r = byKey[o.key]; if (!r || o.source !== 'Slack' || !o.request) return;
+    const two = twins_(rows, r); if (!two.length) return;
+    const reqOf = t => all.filter(x => x !== o && x.source === 'Slack' && x.request && ch(x.key) === ch(t[0]) && x.from === o.from && Math.abs(at(x.key) - at(t[0])) <= 120);
+    if (/^not named$/i.test(o.campaign)) { const n = two.reduce((a, t) => a.concat(reqOf(t).map(x => x.campaign)), []).filter((x, i, a) => !/^not named$/i.test(x) && a.indexOf(x) === i); if (n.length === 1) { o.campaign = n[0]; o.why = String(o.why || '') + '; name from the same brief in another channel'; } }
+    if (o.live || o.status !== 'Pending' || !said(r).some(x => ELSEWHERE.test(x[5]))) return;
+    const me = plain(o.page), hit = two.map(t => ({ t: t, q: reqOf(t) })).filter(x => x.q.length === 1 && /^(Rejected by client|Cancelled|On hold)$/.test(x.q[0].status) && me.length > 5 && said(x.t).some(y => plain(y[5]).indexOf(me) >= 0));
+    if (hit.length !== 1) return;
+    const q = hit[0].q[0]; o.status = q.status; o.forClaude = 'To check'; o.notes = 'The talk went on in the ' + q.page + ' thread. ' + (q.notes || ''); o.why = String(o.why || '') + '; same brief in ' + hit[0].t[2] + ': ' + q.status;
+  });
 }
 
 // (29 Dec 2026) A post known only from its portal card, and an open request that names no brand in words: when EVERY word of the card's
@@ -4515,6 +4541,8 @@ var DOUBTS = (function () {
       payload: JSON.stringify(Object.assign({ channel: channel, text: t, unfurl_links: false, unfurl_media: false }, thread ? { thread_ts: thread } : {})) });
     const j = JSON.parse(res.getContentText()); if (!j.ok) throw new Error('chat.postMessage: ' + j.error); return j;
   }
+  // "Claude first" = the talk may have gone on somewhere else: the Claude check looks there, and only asks the user when it finds nothing (user, 29 Dec 2026)
+  const first_ = x => /^claude first$/i.test(x.r[C['Status']].trim());
   // "Sent to" cell: one line per person = user|DM channel|message time
   function sentOf(r) { return lines(r[C['Sent to']]).map(x => x.split('|')).filter(x => x.length >= 3 && x[2]); }
   function locked(fn) { const l = LockService.getScriptLock(); l.waitLock(30000); try { return fn(); } finally { l.releaseLock(); } }
@@ -4524,7 +4552,7 @@ var DOUBTS = (function () {
     const hour = Number(Utilities.formatDate(new Date(), CONFIG.TZ, 'H')); if (hour < 10 || hour >= 21) return 0;            // no DM to people at night: goes out from 10 AM
     if (!tab()) return 0;
     return locked(() => {
-      const sh = tab(), all = rows(sh).filter(x => !notYet_(x.r[C['Page']]) && x.r[C['ID']].trim() && x.r[C['Question']].trim() && !/^answered$/i.test(x.r[C['Status']].trim()) && !x.r[C['Used on']].trim());
+      const sh = tab(), all = rows(sh).filter(x => !notYet_(x.r[C['Page']]) && !first_(x) && x.r[C['ID']].trim() && x.r[C['Question']].trim() && !/^answered$/i.test(x.r[C['Status']].trim()) && !x.r[C['Used on']].trim());
       const fresh = all.filter(x => /^(new|sending)$/i.test(x.r[C['Status']].trim())).map(x => ({ x: x, done: sentOf(x.r), who: people(x.r[C['Page']]), bad: 0 }));
       const users = []; fresh.forEach(f => f.who.forEach(u => { if (users.indexOf(u) < 0 && !f.done.some(d => d[0] === u)) users.push(u); }));
       let n = 0;
@@ -4550,7 +4578,7 @@ var DOUBTS = (function () {
   // The website shows the same questions under All campaigns ("To check") and takes the answer there (user, 25 Dec 2026).
   // Used ones are sent too (the newest 300): the website keeps them under "Past questions", where an answer can still be changed (user, 28 Dec 2026).
   function list() {
-    const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && (x.r[C['Used on']].trim() || /^answered$/i.test(x.r[C['Status']].trim()) || !notYet_(x.r[C['Page']]))), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
+    const all = rows(tab()).filter(x => x.r[C['ID']].trim() && x.r[C['Question']].trim() && !first_(x) && (x.r[C['Used on']].trim() || /^answered$/i.test(x.r[C['Status']].trim()) || !notYet_(x.r[C['Page']]))), used = x => !!x.r[C['Used on']].trim(), old = all.filter(used).slice(-300);
     return all.filter(x => !used(x) || old.indexOf(x) >= 0).map(x => ({ used: used(x), id: x.r[C['ID']].trim(), page: x.r[C['Page']].trim(), campaign: x.r[C['Campaign']].trim(),
       timeline: lines(x.r[C['Timeline']]), question: x.r[C['Question']].trim(), options: lines(x.r[C['Options']]), answers: lines(x.r[C['Answers']]), answered: used(x) || /^answered$/i.test(x.r[C['Status']].trim()),
       managers: used(x) ? [] : managersOf(x.r[C['Page']]).map(first), sent: managersGot(x) }));
@@ -4627,7 +4655,7 @@ var DOUBTS = (function () {
         let news = t0, asked = 0, ans = '';
         mine.forEach(x => lines(x.r[C['Answers']]).forEach(a => { const m = /\((\d\d-\d\d-\d{4} \d{1,2}:\d\d [AP]M)\): \d+ = ([^–]+)/i.exec(a), t = m ? istEpoch(m[1]) : 0; if (t > asked) { asked = t; ans = m[2].trim(); } }));
         dec.forEach(d => { if (one(d[1]) === key) news = Math.max(news, istEpoch(one(d[0]) + ' 12:00 AM') || 0); });
-        const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(one(r[16])), tl = []; let last = [], till = 0;
+        const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(one(r[16])), tl = [], more = []; let last = [], till = 0, look = false;
         if (m) {
           const id = m[1] + '|' + Number(m[2] + '.' + (m[3] || '0')), msg = byId[id], who = msg ? msg[4] : '';
           // the answer can sit under any of the messages the request was sent in (brief, then the sample caption)
@@ -4635,11 +4663,17 @@ var DOUBTS = (function () {
           const body = msg && one(msg[5]).length < 40 ? near.concat([msg]).sort((a, b) => b[5].length - a[5].length)[0] : msg;       // "new brief" in one message, the brief itself in the next one
           const keys = [msg ? root(msg) : m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))].concat(who && !m[4] ? log.filter(x => String(x[0]).split('|')[0] === m[1] && x[4] === who && x[10] !== 'Yes' && at(x) > at(msg) && at(x) - at(msg) <= 900).map(root) : []);
           last = keys.filter((k, i) => keys.indexOf(k) === i).reduce((a, k) => a.concat(threads[k] || []), []).filter(x => !/^ops assistant$/i.test(one(x[4])) && at(x) > (msg ? at(msg) : t0 + 59)).sort((a, b) => at(a) - at(b));
-          last.forEach(x => { news = Math.max(news, at(x)); });
+          last.forEach(x => { news = Math.max(news, at(x)); }); look = last.some(x => ELSEWHERE.test(x[5]));
+          (body ? twins_(log, body) : []).forEach(t => {                                          // the same brief in another page's channel: is the talk there?
+            const th = (threads[root(t)] || []).filter(x => at(x) > at(t)).sort((a, b) => at(a) - at(b)); if (!th.length) return;
+            look = true; th.forEach(x => { news = Math.max(news, at(x)); });
+            more.push('Same brief in ' + one(t[2]) + ':', 'Open that thread: https://' + CONFIG.WORKSPACE + '.slack.com/archives/' + String(t[0]).split('|')[0] + '/p' + String(t[0]).split('|')[1].replace('.', '')); th.slice(-4).forEach(x => more.push(nice(at(x)) + ', ' + one(x[4]) + ': “' + (cut(x[5], 150) || 'a file') + '”'));
+          });
           tl.push('Request: ' + nice(t0) + ', by ' + one(r[15]) + ' (Slack' + (msg ? ', ' + one(msg[2]) : '') + ')'); if (body && one(body[5])) tl.push('“' + cut(body[5], 170) + '”');
           tl.push('Open in Slack: ' + one(r[16]));
           if (last.length) { tl.push('Last messages in this thread:'); last.slice(-2).forEach(x => tl.push(nice(at(x)) + ', ' + one(x[4]) + ': “' + (cut(x[5], 150) || 'a file') + '”')); }
           else tl.push('No replies in this thread.');
+          more.forEach(x => tl.push(x));
         } else {
           const g = one(r[17]), gs = groupsOf_(g), inG = x => gs.indexOf(String(x[2]).trim()) >= 0, nm = one(r[3]).toLowerCase(), f = one(r[15]).split(' ')[0].toLowerCase(), wt = x => Number(x[6]) || istEpoch(one(x[1]));
           const msg = wa.filter(x => inG(x) && Math.abs((wt(x) || 0) - t0) <= 90 && one(x[3]).split(' ')[0].toLowerCase() === f).sort((a, b) => b[4].length - a[4].length)[0];
@@ -4648,10 +4682,13 @@ var DOUBTS = (function () {
           tl.push('Request: ' + nice(t0) + ', by ' + one(r[15]) + ' (WhatsApp, group ' + g + ')'); if (msg && one(msg[4])) tl.push('“' + cut(msg[4], 170) + '”');
         }
         if (nowS - Math.max(news, asked) < WEEK) return;
+        // the campaign's name in another chat, from 2 days before to 4 days after the request
+        const nm2 = one(r[3]).toLowerCase(), here = m ? m[1] : '', near2 = (t, x) => t >= t0 - 2 * 86400 && t <= t0 + 4 * 86400 && String(x).toLowerCase().indexOf(nm2) >= 0;
+        if (!look && nm2.length > 4 && nm2 !== 'not named') look = log.some(x => String(x[0]).split('|')[0] !== here && near2(at(x), x[5])) || wa.some(x => (m || groupsOf_(one(r[17])).indexOf(String(x[2]).trim()) < 0) && near2(Number(x[6]) || istEpoch(one(x[1])) || 0, x[4]));
         if (ans) tl.push('Last answer: ' + ans + ' (' + nice(asked).split(',')[0] + ')');
         const nt = one(r[19]).replace(/\.$/, '');
         tl.push('Why not sure: No live link and no news since ' + nice(news).split(',')[0] + '.' + (till && nowS - till > 86400 ? ' The uploaded WhatsApp chat ends on ' + nice(till).split(',')[0] + '.' : '') + (nt ? ' ' + nt + '.' : ''));
-        no++; add.push([pre + ('0' + no).slice(-2), stamp(), page, one(r[3]) || 'Not named', key, tl.join('\n'), 'Is this request still pending on ' + page + '?', FOLLOWUP_OPTIONS.join('\n'), 'New', '', '', '']);
+        no++; add.push([pre + ('0' + no).slice(-2), stamp(), page, one(r[3]) || 'Not named', key, tl.join('\n'), 'Is this request still pending on ' + page + '?', FOLLOWUP_OPTIONS.join('\n'), look ? 'Claude first' : 'New', '', '', '']);
       });
       if (add.length) { const n = sh.getLastRow() + 1; if (sh.getMaxRows() < n + add.length) sh.insertRowsAfter(sh.getMaxRows(), add.length + 20); sh.getRange(n, 1, add.length, DOUBT_HEADERS.length).setNumberFormat('@').setValues(add); SpreadsheetApp.flush(); }
       p.setProperty('FOLLOWUP_DAY', day);
@@ -4860,6 +4897,7 @@ function adminPages(name) { const out = []; PAGE_ADMINS.forEach(a => { if (a[0].
 function cleanName(n) {
   let x = String(n || '').replace(/\s*[-–:]?\s*post link\b[\s\S]*$/i, '').replace(/https?:\/\/\S+/g, ' ').replace(/[*_]/g, '').replace(/\s+/g, ' ').replace(/[\s\-–:|]+$/, '').trim();
   if (!x || /^(ad|ads|brief|new brief|campaign|post|reel|story|carousel|not named|na|n\/a)$/i.test(x) || x.length < 2) return 'Not named';
+  if (/^(please |pls )?(go(ing)?|take (it|this)|make (it|this)|needs? to go) live( (today|now|asap|tomorrow|tonight|please|pls))*$/i.test(x)) return 'Not named';      // an instruction, not a name (29 Dec 2026: "GO LIVE TODAY")
   return x.slice(0, 90);
 }
 // Rulebook "What counts as a request": asking for Instagram's own Repost button or for comments is not a post on our page.

@@ -33,7 +33,7 @@ SHEETS
 
 STEP 0 – GATE (saves the user's limit; do this before anything else)
 Read "Daily check" (Date covered | Checked on | Status | What was done | Still pending), only the last rows. If it has no Done row yet, the first full check (1 October 2026 on) is being done with the user in chat: write nothing and STOP. Ignore rows starting with "PORTAL". Period = from the "Checked on" of the last Done row until now.
-Read ONLY column "Logged at" of Slack log and WhatsApp log, and "Read at" of Portal cards (last rows first). Also Doubts rows with Status "Answered" and an empty "Used on (IST)": an answer counts as new. Nothing new in the period → write the time in Sync log (step 6), append a Daily check row "Nothing new", and STOP. Do not open the rulebook.
+Read ONLY column "Logged at" of Slack log and WhatsApp log, and "Read at" of Portal cards (last rows first). Also Doubts rows with Status "Answered" and an empty "Used on (IST)": an answer counts as new, and so does every Doubts row with Status "Claude first". Nothing new in the period → write the time in Sync log (step 6), append a Daily check row "Nothing new", and STOP. Do not open the rulebook.
 
 STEP 1 – RULES
 Read apps-script/RULEBOOK.md in GitHub wldd-dp/campaign-bot (attach the repo with add_repo). It wins over anything here. Read "Decisions" and never re-decide something decided; rows "Open - ask user" stay untouched.
@@ -68,6 +68,11 @@ First use the answers: every Doubts row with Status "Answered" and empty "Used o
   - The answer to a follow-up settles it for everything written in the chat so far: write it in the row's Notes and in Decisions, and never ask a third time about the same messages.
   - Several lines in "Answers" = the answer was changed: the NEWEST line counts. An answer can also be changed after it was used (website, "Past questions": "Used on" is empty again): undo on the dashboard what the older answer did, then use the new one. Two questions about the same row: the answer given last counts.
   An answer always has a picked option ("… : 1 = Yes, …"; user, 27 Dec 2026). A text added to it is already in the row's Notes ("Website, 27 Dec: …"): keep it there. If an answer is not clear: leave the row "To check" and write a Decisions row "Open - ask user".
+"Claude first" rows (user, 29 Dec 2026: "why are you asking me, you can check there yourself"): the bot wrote a question "Is this request still pending on <page>?", but the talk may have gone on somewhere else. Look there BEFORE the user is asked: the thread named in the Timeline ("Same brief in …"), and in Slack log and WhatsApp log every message about this campaign, from 2 days before to 4 days after the request, on the other pages' channels and groups. Example: sarcaxmic's thread said "Sent on TIM group"; the theindianmemes thread said "Options for TIM and sarcaxmic as well" and then "Client rejected it" → Rejected by client, no question.
+  - Found and 100% sure → change the dashboard row (Notes: where it was found, in the exact words), a Decisions row, Doubts: Status "Answered", Answers "Chat (<dd-mm-yyyy h:mm AM/PM>): <what was found>", fill "Used on (IST)".
+  - Nothing found, or not sure → Status "New" (the bot then asks the user) and add to the Timeline, before "Why not sure", one line with what you found, if anything.
+  Never leave a row on "Claude first".
+Your own questions follow the same rule: a message that points to another place ("sent on TIM group", "shared in the other channel", "sent on WhatsApp") is always followed there first.
 Then new doubts: only when chat, caption, slides and portal card do not settle it. One row in Doubts (add the tab with this header once if missing: ID | Written at (IST) | Page | Campaign | Dashboard key | Timeline | Question | Options | Status | Sent to | Answers | Used on (IST)):
 - ID = "D-" + date + number. Page = our username. Dashboard key = the row's key, or page + request time if it has no link.
 - The same row is shown on the website under All campaigns ("To check"), where people also answer it (user, 25 Dec 2026). So the Timeline has a fixed form, one line each, in English:
