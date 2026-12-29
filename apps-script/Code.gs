@@ -262,9 +262,10 @@ function doPost_(e) {
   if (body.action === 'waUploadProgress') return out(WADRIVE.progress(body.hid, body.pct, body.failed));
   if (body.action === 'waDrive') return out(WADRIVE.queue(body.groups || [], body.from || '', body.to || '', body.channel || '', body.user || '', body.hid || ''));
   if (body.action === 'doubtReply') return out(Object.assign({ ok: true }, DOUBTS.reply({ user: String(body.user || ''), channel: String(body.channel || ''), thread: String(body.thread || ''), text: String(body.text || '') })));
-  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list(), names: true, status: true, rename: true });
+  if (body.action === 'doubts') return out({ ok: true, doubts: DOUBTS.list(), names: true, status: true, rename: true, foc: true });
   if (body.action === 'doubtToManager') return out(DOUBTS.toManager({ id: String(body.id || '') }));
   if (body.action === 'requestStatus') return out(requestStatus_(body));
+  if (body.action === 'requestFoc') return out(requestFoc_(body));
   if (body.action === 'campaignName') return out(campaignName_(body));
   if (body.action === 'doubtWeb') return out(DOUBTS.web({ id: String(body.id || ''), choice: body.choice, text: body.text }));
   if (body.action === 'status') return out({ ok: true, status: historyStatus(), info: syncInfo(), perChannel: perChannelInfo(body.channels || []) });
@@ -841,6 +842,15 @@ function opsAnswer_(text) {    // 'FOC', 'Paid' or '' (not a clear answer)
   const foc = /\bfoc\b(?!\s*\?)/i.test(t), paid = /\bpaid\b(?!\s*\?)/i.test(t);
   return foc === paid ? '' : foc ? 'FOC' : 'Paid';
 }
+// (user, 29 Dec 2026) the requester writes FOC in the request itself ("need a foc story") → FOC. "Not FOC", "Paid or FOC?" and somebody else's "FOC?" do not count.
+function saysFoc_(text) { return /\bfoc\b/i.test(String(text || '').replace(/@[A-Z][\w.]*( [A-Z][\w.]*)?/g, ' ').replace(/\bpaid\s+(?:or|ya)\s+foc\b|\bfoc\s+(?:or|ya)\s+paid\b|\b(?:not|no|non|nahi|nhi|isn.?t|don.?t do(?: any)?)\s+(?:an?\s+)?foc\b|\bfoc\s+(?:nahi|nhi|nahin|mat)\b/gi, ' ')); }
+let SLACK_SAID = null;         // 'channel|message time' → { foc, who, thread, paid: the requester said Paid later in that thread }
+function slackSaid_(rows) {
+  const out = {}, at = r => Number(String(r[0]).split('|')[1]) || 0, ch = r => String(r[0]).split('|')[0], th = r => ch(r) + '|' + (r[10] === 'Yes' ? Number(String(r[9] || '').replace(/^'/, '')) || at(r) : at(r)), paid = {};
+  rows.forEach(r => { if (r[10] === 'Yes' && opsAnswer_(r[5]) === 'Paid') { out['paid ' + th(r)] = true; const k = th(r) + '|' + r[4]; paid[k] = Math.max(paid[k] || 0, at(r)); } });
+  rows.forEach(r => { if (/\bfoc\b/i.test(String(r[5])) && saysFoc_(r[5]) && !/\|(edited|deleted)\b/.test(r[0]) && !/ops/i.test(String(r[4]))) out[ch(r) + '|' + at(r)] = (paid[th(r) + '|' + r[4]] || 0) <= at(r); });
+  return out;
+}
 function slackFoc_(rows) {     // rows of the "Slack log" tab
   const at = r => Number(String(r[0]).split('|')[1]) || 0, key = r => String(r[0]).split('|')[0] + '|' + (Number(String(r[9] || '').replace(/^'/, '')) || at(r));
   const asked = {}, out = {};
@@ -850,9 +860,13 @@ function slackFoc_(rows) {     // rows of the "Slack log" tab
   return out;
 }
 function slackType_(o) {
-  if (!SLACK_FOC) { const l = sheet(), n = l.getLastRow(); SLACK_FOC = slackFoc_(n > 1 ? l.getRange(2, 1, n - 1, 12).getValues() : []); }
+  if (!SLACK_FOC) { const l = sheet(), n = l.getLastRow(), v = n > 1 ? l.getRange(2, 1, n - 1, 12).getValues() : []; SLACK_FOC = slackFoc_(v); SLACK_SAID = slackSaid_(v); }
   const m = /archives\/(\w+)\/p(\d{10})(\d*)(?:\?thread_ts=([\d.]+))?/.exec(String(o.slack || ''));
-  return m && SLACK_FOC[m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))] ? 'FOC' : 'Internal';
+  if (!m) return 'Internal';
+  const ops = SLACK_FOC[m[1] + '|' + Number(m[4] || m[2] + '.' + (m[3] || '0'))];      // an answer to the Ops bot wins: true = FOC, false = Paid
+  const own = m[1] + '|' + Number(m[2] + '.' + (m[3] || '0')), said = SLACK_SAID || {};
+  // o.text = all messages of the ask ("Hii @name", "need a foc story", the link)
+  return (ops === undefined ? said[own] || (saysFoc_(o.text) && !said['paid ' + own]) : ops) ? 'FOC' : 'Internal';
 }
 // Phone numbers → names (WhatsApp exports show numbers for people not saved in the phone).
 const WA_NAMES_BASE = {};                         // the names are in the script's own settings (WA_ALIASES), never in this public code
@@ -894,7 +908,7 @@ function draftRows(keepClock) {
   let PORTAL = {};
   try { PORTAL = portalCards(); } catch (e) { problem_('portal cards', e); }
   Object.keys(PORTAL).forEach(c => { if (PORTAL[c].name) LINK_NAMES[c] = PORTAL[c].name; });
-  SLACK_FOC = slackFoc_(rows);
+  SLACK_FOC = slackFoc_(rows); SLACK_SAID = slackSaid_(rows);
   const bopts = { workspace: CONFIG.WORKSPACE, pageUsers: PAGE_USERS, words: words, team: words.team, portalNames: LINK_NAMES,
     ownerOf: code => (ig[code] && ig[code].user) || '', fimPages: FIM_PAGES.map(x => x[0]) };
   let res;
@@ -4741,6 +4755,26 @@ function campaignName_(m) {
     if (dec) dec.appendRow([Utilities.formatDate(new Date(), CONFIG.TZ, 'dd-MM-yyyy'), code || [one(x.r[2], 60), one(x.r[0], 40), one(x.r[15], 80)].filter(String).join(' | '), 'Campaign name', name, now ? 'Changed on the website (was ' + now + ')' : 'Typed on the website', 'Website']);
     try { DOUBTS.rename([code, at].filter(String), name); } catch (e) { problem_('new campaign name in the open question', e); }
     return { ok: true, name: name };
+  } finally { l.releaseLock(); }
+}
+// FOC Yes / No in the All campaigns table (user, 29 Dec 2026): everyone can change it there. FOC = Type "FOC" in the dashboard, so there is one place for it.
+// No = the Type the request has without FOC: External for Sid / Pradheeksha on WhatsApp, else Internal.
+// m: { key, request, post, page, by, slack, name, deliverable, from: 'Yes'|'No', to }
+function requestFoc_(m) {
+  const one = v => String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim(), from = one(m.from), to = one(m.to), yes = t => (/^foc$/i.test(one(t)) ? 'Yes' : 'No');
+  if (['Yes', 'No'].indexOf(from) < 0 || ['Yes', 'No'].indexOf(to) < 0 || from === to) return { ok: false, error: 'FOC can only be Yes or No.' };
+  const l = LockService.getScriptLock(); l.waitLock(30000);
+  try {
+    const sh = SpreadsheetApp.openById(CONFIG.DASH_ID).getSheetByName('Requests'), last = sh.getLastRow(), key = one(m.key), id = [m.request, m.post, m.page, m.by, m.slack].map(one);
+    if (!key && (!id[0] || !id[2])) return { ok: false, error: 'This row was not found. Please reload the page.' };
+    let hit = (last > 1 ? sh.getRange(2, 1, last - 1, 20).getDisplayValues() : []).map((r, i) => ({ r: r, n: i + 2 })).filter(x => key ? one(x.r[18]) === key : !one(x.r[18]) && [0, 1, 2, 15, 16].every((c, i) => one(x.r[c]) === id[i]));
+    if (hit.length > 1) hit = hit.filter(x => one(x.r[3]) === one(m.name) && one(x.r[4]) === one(m.deliverable));
+    if (hit.length !== 1) return { ok: false, error: hit.length ? 'Two rows look the same, so nothing was changed.' : 'This row was not found. Please reload the page.' };
+    const x = hit[0], now = yes(x.r[7]); if (now === to) return { ok: true, foc: to, type: one(x.r[7]) };
+    const type = to === 'Yes' ? 'FOC' : one(x.r[17]) && WA_EXTERNAL_PEOPLE.test(one(x.r[15])) ? 'External' : 'Internal', old = String(x.r[19] || '').trim(), day = new Date();
+    sh.getRange(x.n, 8).setValue(type); sh.getRange(x.n, 20).setNumberFormat('@').setValue((old ? old + '; ' : '') + 'Website, ' + Utilities.formatDate(day, CONFIG.TZ, 'd MMM') + ': FOC ' + from + ' → ' + to); SpreadsheetApp.flush();
+    const dec = book_().getSheetByName('Decisions'); if (dec) dec.appendRow([Utilities.formatDate(day, CONFIG.TZ, 'dd-MM-yyyy'), one(x.r[18]) || one(x.r[2]) + ' ' + one(x.r[0]), 'Type', type, 'FOC changed on the website: ' + from + ' → ' + to, 'Website']);
+    return { ok: true, foc: to, type: type };
   } finally { l.releaseLock(); }
 }
 // Pending <-> Cancelled in the All campaigns table (user, 29 Dec 2026): anyone can change it there and press Save. Only these two, only rows without a live link.

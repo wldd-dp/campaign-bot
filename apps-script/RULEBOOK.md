@@ -460,11 +460,11 @@ Example: Tyohaar Maxxing (sarcastic.ind): two links went up; “Which link is th
 
 ## Type and Source
 
-**Type has three values: Internal, External, FOC.** FOC comes from only two places: the WhatsApp group, or a FOC answer to the Ops bot on Slack. A missing portal card does not change the Type.
+**Type has three values: Internal, External, FOC.** FOC comes from the WhatsApp group, from a FOC answer to the Ops bot on Slack, or (user, 29 Dec 2026) from the request itself when the requester clearly writes FOC (“need a foc story”). A missing portal card does not change the Type. The website shows it as its own column **FOC: Yes / No** (Yes = Type FOC), and anyone can change it there; that change stays.
 
 | Where the request came from | Type |
 | --- | --- |
-| Slack | Internal; **FOC** when someone answers “FOC” to the Ops bot’s “Is it Paid or FOC?” in the request’s thread. Paid or no answer = Internal. The last clear answer wins |
+| Slack | Internal; **FOC** when someone answers “FOC” to the Ops bot’s “Is it Paid or FOC?” in the request’s thread, or when the requester writes FOC in the request. Paid = Internal, also when the requester says it later. The last clear answer wins |
 | Rahul DP Campaign (WhatsApp) | Internal (whoever shares it) |
 | Any card on the portal | By its request |
 | DP (all pages) and DP Pages x Meme’d (WhatsApp) | **FOC**, whoever shares it (Sid and Pradheeksha too) |
@@ -580,7 +580,7 @@ The dashboard sheet’s **Requests** tab is the final data. The dashboard and th
 | Pradheeksha, 22 Dec, Masters’ Union thread: first live link 8:20 PM, then “revised live link” 9:38 PM after a logo fix. Also Ridhima’s OfBusiness thread (sarcaxmic): post DhHrNnYkq\_x on 19 Dec, “pls take this down, client ne bola”, then reposted as a reel DhNa6-ZSpEi on 21 Dec | **One** row: new link in Live Link, first link in Old link | A post removed (or taken down) and reposted is the same campaign |
 | Gautami, 22 Dec Avengers Doomsday mandates; Shivalika (page team) replies “This on hold” | Request, stays **Pending** | Only the requester’s side sets On hold |
 | Aditi, 22 Dec, in her old sarcaxmic thread: “we will have to do another post” (1:04 PM) + “can we do another meme dump… before 7 pm” (1:07 PM) | **One new** request (Pending), time 1:04 PM | A replacement post the client asks for is a new request; the second message only adds details |
-| Vishwas, 22 Dec Slack: “This is going to be a FOC Story” (FIM, TIC) | Request, Type **Internal** | On Slack only a FOC answer to the Ops bot makes it FOC, not the word in the message |
+| Vishwas, 22 Dec Slack: “This is going to be a FOC Story” (FIM, TIC) | Request, Type **FOC** | The requester says FOC in the request (rule of 29 Dec 2026; before that it was Internal) |
 | Ritik, 15 Dec, The Indian Memes Internal: shares a theindianmemes post (Dg-WZ0pE\_SP) and asks Pradheeksha “will this work?” | **Not** the live link of her request | A link shared as an example is not a live link |
 | Rutvik’s 18 Dec IST ask; Aaditya’s own 19 Dec message “I’ll post this now”; Rutvik “Link ?” and the link in that message’s thread | The link fills **Rutvik’s 18 Dec** row (Live) | A page-team reply that answers an open ask joins it, so links in its thread belong to that ask |
 | Aditya, 18 Oct: “Pls post on TIM”, a tag, then caption + video, 37 seconds in all; the link is under the video message | **One** request, Live and closed | One batch; the link in any of its threads closes it, so his later asks are new requests |
