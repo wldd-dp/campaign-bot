@@ -381,9 +381,9 @@ function cleanText(t) {
 function slack(method, params) {
   const qs = Object.keys(params || {}).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
   for (let attempt = 0; attempt < 5; attempt++) {
-    const res = UrlFetchApp.fetch(`https://slack.com/api/${method}?${qs}`, {
-      headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true,
-    });
+    const o = { headers: { Authorization: 'Bearer ' + CONFIG.SLACK_BOT_TOKEN }, muteHttpExceptions: true }, long = qs.length > 1500;
+    if (long) { o.method = 'post'; o.contentType = 'application/x-www-form-urlencoded; charset=utf-8'; o.payload = qs; }   // Google allows only short addresses (28 Dec 2026: the night report was not sent)
+    const res = UrlFetchApp.fetch('https://slack.com/api/' + method + (long ? '' : '?' + qs), o);
     if (res.getResponseCode() === 429) {
       const wait = Number(res.getHeaders()['Retry-After'] || 5);
       Utilities.sleep((wait + 1) * 1000);
