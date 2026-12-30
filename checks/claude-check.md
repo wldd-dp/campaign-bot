@@ -92,6 +92,7 @@ Then new doubts: only when chat, caption, slides and portal card do not settle i
 - Never write "is it still pending?" questions yourself (the bot does it every week) and never ask "are these two requests the same campaign?" (HARD RULE 6).
 - Questions only for requests and posts from 1 Nov 2026 on (user, 29 Dec 2026: "only November and December, remove October"). Older ones get no question; their dashboard row stays as it is. The October questions he took off are in the tab "Doubts removed": never put them back.
 - Never ask the same thing twice (only the one follow-up above): look for the same Dashboard key first. The dashboard row stays "To check" until there is an answer.
+- A row that is "To check" only because the page of its link was not confirmed yet: look its code up in IG cache at EVERY check, also when nothing new came in. Account filled in and the same page as the row → Match "Claude checked", take the "To check" sentence out of Notes, and name the campaign from the caption if it is "Not named" (found late on 30 Dec 2026: Dfg6KaaIAr8 was confirmed at 12:10 AM and stayed "To check" for three checks). Another page → the wrong-link rule.
 
 NEW MESSAGES BEAT OLD ANSWERS (user, 28 Dec 2026). An answer is about the chat as it was at that time. When something new comes in the same thread later, the row follows it by itself, without asking, whatever was answered before:
   - a live link (HARD RULES 1 and 3 still hold) → status Live, link and post time filled in, also when the row was answered "Cancelled";
